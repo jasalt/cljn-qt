@@ -1,0 +1,80 @@
+(ns handles.circles
+  "Circle Drawer, imperative. The history (domain.circles) is one atom; the
+   canvas paints from it and the undo/redo buttons are refreshed after every
+   change. Mouse input arrives through qt/on-event! on a cljn-qt.paint
+   widget, the context menu is a native QMenu, and the diameter dialog
+   previews live but commits once, when it closes."
+  (:require [domain.circles :as circles] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]
+            [cljn-qt.native :as n] [cljn-qt.paint :as paint]))
+
+(n/defnative QMenu)
+(n/defnative QAction)
+(n/defctor QMenu [QWidget*])
+
+(def layout
+  [:QWidget {:layout :vbox :window-title "Circle Drawer"}
+   [:QWidget {:layout [:hbox {:margins 0}]}
+    [:QWidget {:stretch 1}]
+    [:QPushButton {:id :undo :object-name "undo" :text "Undo"}]
+    [:QPushButton {:id :redo :object-name "redo" :text "Redo"}]
+    [:QWidget {:stretch 1}]]])
+
+(defn- adjust-dialog!
+  "Open a modal dialog adjusting circle id; (done!) runs when it closes."
+  [parent history id refresh!]
+  (let [{:keys [x y d]} (circles/find-circle @history id)
+        {:keys [root ids]}
+        (ui/build [:QDialog {:layout :vbox :window-modality :window-modal :object-name "adjust"
+                             :window-title "Adjust diameter"}
+                   [:QLabel {:text (str "Adjust diameter of circle at (" (long x) ", " (long y) ").")}]
+                   [:QSlider {:id :slider :object-name "diameter" :orientation :horizontal
+                              :minimum circles/min-diameter :maximum circles/max-diameter :value d}]])]
+    (n/with [dialog QDialog root, p QWidget parent] (cpp/.setParent dialog p (cpp/.windowFlags dialog)))
+    (swap! history circles/start-adjust id)
+    (qt/on! (:slider ids) :value-changed #(do (swap! history circles/preview-diameter %) (refresh!)))
+    (qt/on! root :finished (fn [_] (swap! history circles/finish-adjust) (refresh!) (qt/destroy! root)))
+    (qt/show! root)
+    root))
+
+(defn open! []
+  (let [history (atom circles/initial)
+        {:keys [root ids]} (ui/build layout)
+        canvas (paint/make (fn [_ _ _] (circles/draw-commands @history))
+                           {:object-name "canvas" :mouse-tracking true
+                            :minimum-size {:width 400 :height 300}}
+                           root)
+        menu (n/make QMenu root)
+        adjust (n/with [m QMenu menu] (cpp/.addAction m (cpp/cast cpp/QString (str "Adjust diameter..."))))
+        target (atom nil)  ; the circle the menu was opened on
+        refresh! (fn []
+                   (qt/set! (:undo ids) :enabled (boolean (circles/can-undo? @history)))
+                   (qt/set! (:redo ids) :enabled (boolean (circles/can-redo? @history)))
+                   (paint/update! canvas))]
+    (qt/set! menu :object-name "menu")
+    (qt/set! adjust :object-name "adjust-action")
+    (qt/add! root canvas {:stretch 1})
+    (qt/on-event! canvas :mouse-move
+                  (fn [{:keys [x y]}]
+                    (when-not (:preview @history)
+                      (swap! history circles/hover x y)
+                      (paint/update! canvas))))
+    (qt/on-event! canvas :mouse-button-press
+                  (fn [{:keys [x y button]}]
+                    (let [hit (circles/nearest @history x y)]
+                      (case button
+                        :left (when-not hit (swap! history circles/add-circle x y) (refresh!))
+                        :right (when hit
+                                 (reset! target hit)
+                                 (n/with [m QMenu menu, c QWidget canvas]
+                                   (cpp/.popup m (cpp/.mapToGlobal c (cpp/cast cpp/QPoint {:x (long x) :y (long y)})))))
+                        nil)
+                      true)))
+    (qt/on! adjust :triggered (fn [] (when-let [id @target] (adjust-dialog! root history id refresh!))))
+    (qt/on! (:undo ids) :clicked #(do (swap! history circles/undo) (refresh!)))
+    (qt/on! (:redo ids) :clicked #(do (swap! history circles/redo) (refresh!)))
+    (qt/assoc-state! root :history history)
+    (refresh!)
+    (qt/show! root)
+    root))
+
+(defn -main [& _] (qt/run! open!))

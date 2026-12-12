@@ -1,0 +1,46 @@
+(ns checks.circles
+  (:require [handles.circles :as h] [checks.user :as u] [domain.circles :as circles]
+            [cljn-qt.core :as qt] [cljn-qt.native :as n]))
+
+
+(defn -main [& _]
+  (u/run-check! "Circle Drawer: handles"
+    (fn [done]
+      (let [root (h/open!)
+            w #(u/find! root %)
+            canvas (w "canvas")
+            history (qt/state root :history)
+            enabled? #(qt/get (w %) :enabled)
+            ds #(mapv :d (circles/circles @history))]
+        (try
+          (assert (not (or (enabled? "undo") (enabled? "redo"))))
+          (u/press! canvas 50 50 :left)
+          (u/press! canvas 150 50 :left)
+          (u/press! canvas 55 50 :left)          ; inside a circle: no new one
+          (assert (= [30 30] (ds)))
+          (assert (enabled? "undo"))
+          (u/mouse! canvas :move 52 50 :none)
+          (assert (= 0 (:selected @history)) "hover selects the nearest")
+          (u/press! canvas 100 100 :right)       ; not on a circle: no menu
+          (assert (not (qt/get (w "menu") :visible)))
+          (u/press! canvas 52 50 :right)
+          (assert (qt/get (w "menu") :visible))
+          (n/with [a QAction (w "adjust-action")] (cpp/.trigger a))
+          (let [dialog (w "adjust") slider (u/find! dialog "diameter")]
+            (assert (qt/get dialog :visible))
+            (u/drag! slider 60)
+            (u/drag! slider 80)
+            (assert (= [80 30] (ds)) "live preview")
+            (assert (not (enabled? "undo")) "no undo while adjusting")
+            (n/with [d QDialog dialog] (cpp/.close d)))
+          (assert (= [80 30] (ds)))
+          (u/click! (w "undo"))
+          (assert (= [30 30] (ds)) "two slider moves undo as one step")
+          (u/click! (w "undo"))
+          (assert (= [30] (ds)))
+          (u/click! (w "redo"))
+          (assert (= [30 30] (ds)))
+          (u/press! canvas 250 150 :left)
+          (assert (not (enabled? "redo")) "a new circle discards redo")
+          (finally (qt/destroy! root))))
+      (done))))
