@@ -56,6 +56,18 @@
     (is "redo" (= 90 (:d (first (:present (ci/redo (ci/undo h2)))))))
     (is "no undo while preview" (not (ci/can-undo? (ci/start-adjust h 0))))
     (is "new edit clears redo" (empty? (:future (ci/add-circle (ci/undo h2) 10 10))))
-    (is "draw" (= 4 (count (ci/draw-commands (ci/hover h 50 50))))))
+    (is "draw" (= 4 (count (ci/draw-commands (ci/hover h 50 50)))))
+    ;; Selection follows the pointer, not only mouse moves.
+    (is "leave clears" (nil? (:selected (ci/leave (ci/hover h 50 50)))))
+    (is "undo drops removed" (nil? (:selected (ci/undo (ci/add-circle ci/initial 50 50)))))
+    (is "redo reselects at pointer"
+        (= 0 (:selected (-> ci/initial (ci/add-circle 50 50) ci/undo ci/redo))))
+    (is "redo away from pointer"
+        (nil? (:selected (-> ci/initial (ci/add-circle 50 50) ci/undo (ci/hover 300 300) ci/redo))))
+    (is "redo after leave" (nil? (:selected (-> ci/initial (ci/add-circle 50 50) ci/undo ci/leave ci/redo))))
+    (is "adjusted stays selected"
+        (= 0 (:selected (-> h (ci/hover 50 50) (ci/start-adjust 0) (ci/hover 200 50) ci/leave))))
+    (is "finish reselects at pointer"
+        (= 1 (:selected (-> h (ci/hover 50 50) (ci/start-adjust 0) (ci/hover 200 50) ci/finish-adjust)))))
   (assert (empty? @fails) (pr-str @fails))
   (println "Cells and circle checks passed"))

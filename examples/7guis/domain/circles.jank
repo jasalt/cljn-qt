@@ -12,7 +12,8 @@
    :present []       ; committed circles: [{:id :x :y :d}]
    :future []        ; undone circle vectors, for redo
    :preview nil      ; {:id :d} while the diameter dialog is open
-   :selected nil     ; id of the circle under the mouse
+   :pointer nil      ; [x y] while the mouse is over the canvas
+   :selected nil     ; id of the circle under the pointer, derived from it
    :next-id 0})
 
 (defn- commit [h circles]
@@ -37,12 +38,23 @@
   (let [hits (filter #(< (dist2 % px py) (let [r (/ (:d %) 2.0)] (* r r))) (circles h))]
     (when (seq hits) (:id (apply min-key #(dist2 % px py) hits)))))
 
-(defn hover [h px py] (assoc h :selected (nearest h px py)))
+(defn- reselect
+  "Derive :selected from the pointer, so it can't outlive the circles under
+   it (undo, redo) or the pointer leaving. While a diameter is previewed,
+   the circle being adjusted stays selected."
+  [h]
+  (if (:preview h)
+    h
+    (assoc h :selected (when-let [[px py] (:pointer h)] (nearest h px py)))))
+
+(defn hover [h px py] (reselect (assoc h :pointer [px py])))
+(defn leave [h] (reselect (assoc h :pointer nil)))
 
 (defn add-circle [h px py]
   (let [id (:next-id h)]
     (-> (commit h (conj (:present h) {:id id :x px :y py :d default-diameter}))
-        (assoc :next-id (inc id) :selected id))))
+        (assoc :next-id (inc id) :pointer [px py])
+        reselect)))
 
 (defn find-circle [h id] (first (filter #(= id (:id %)) (circles h))))
 
@@ -56,7 +68,7 @@
   "Commit the previewed diameter as one undoable change."
   [h]
   (if (:preview h)
-    (-> (commit h (circles h)) (assoc :preview nil))
+    (-> (commit h (circles h)) (assoc :preview nil) reselect)
     h))
 
 (defn can-undo? [h] (and (seq (:past h)) (nil? (:preview h))))
@@ -64,14 +76,14 @@
 
 (defn undo [h]
   (if (can-undo? h)
-    (assoc h :past (pop (:past h)) :present (peek (:past h))
-             :future (conj (:future h) (:present h)))
+    (reselect (assoc h :past (pop (:past h)) :present (peek (:past h))
+                       :future (conj (:future h) (:present h))))
     h))
 
 (defn redo [h]
   (if (can-redo? h)
-    (assoc h :past (conj (:past h) (:present h)) :present (peek (:future h))
-             :future (pop (:future h)))
+    (reselect (assoc h :past (conj (:past h) (:present h)) :present (peek (:future h))
+                       :future (pop (:future h))))
     h))
 
 (def circle-segments 48)

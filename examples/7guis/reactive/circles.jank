@@ -16,7 +16,8 @@
   "Apply one command. Point commands carry x y; :preview carries a diameter."
   [h [op a b]]
   (case op
-    :hover (if (:preview h) h (c/hover h a b))
+    :hover (c/hover h a b)
+    :leave (c/leave h)
     :add (if (c/nearest h a b) h (c/add-circle h a b))
     :menu (assoc h :target (c/nearest h a b))
     :adjust (c/start-adjust h (:target h))
@@ -43,6 +44,7 @@
     (qt/add! root canvas {:stretch 1})
     (add-watch history ::ui (fn [_ _ old new] (when (not= old new) (render! new))))
     (qt/on-event! canvas :mouse-move (fn [{:keys [x y]}] (send! [:hover x y]) nil))
+    (qt/on-event! canvas :leave (fn [_] (send! [:leave]) nil))
     (qt/on-event! canvas :mouse-button-press
       (fn [{:keys [x y button]}]
         (case button

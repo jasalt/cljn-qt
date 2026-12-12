@@ -17,6 +17,9 @@ inline void mouse(long long id, int type, double x, double y, int button) {
   QMouseEvent e(QEvent::Type(type), p, w->mapToGlobal(p), b,
                 type == QEvent::MouseMove ? Qt::NoButton : b, Qt::NoModifier);
   QApplication::sendEvent(w, &e); }
+inline void leave(long long id) {
+  QEvent e(QEvent::Leave);
+  QApplication::sendEvent(jqt::widget(id), &e); }
 inline void settle() { QCoreApplication::processEvents(); }
 inline void key(long long id, int key) {
   QKeyEvent e(QEvent::KeyPress, key, Qt::NoModifier);
@@ -53,6 +56,12 @@ inline void key(long long id, int key) {
   (qt/gui #(cpp/sevenguis_user.mouse (cpp/cast cpp/long id) (cpp/cast cpp/int (event-types kind))
                                      (cpp/cast cpp/double x) (cpp/cast cpp/double y)
                                      (cpp/cast cpp/int (buttons button))))
+  nil)
+
+(defn leave!
+  "The pointer leaves widget id."
+  [id]
+  (qt/gui #(cpp/sevenguis_user.leave (cpp/cast cpp/long id)))
   nil)
 
 (defn press! [id x y button]
