@@ -28,7 +28,7 @@
                       (reset! last-status status)))
          edit! (fn [k v] (project! (swap! state assoc k v)))]
      (n/with [c QComboBox (:kind ids)] (cpp/.addItems c (mapv flight/kind-labels flight/kinds)))
-     (qt/on! (:kind ids) :current-index-changed #(edit! :kind (nth flight/kinds %)))
+     (qt/on! (:kind ids) :current-index-changed #(when-let [k (get flight/kinds %)] (edit! :kind k)))
      (doseq [k [:start :return]] (qt/on! (ids k) :text-edited #(edit! k %)))
      ;; Submit is an occurrence, not a binding: sample once even if two clicks agree.
      (qt/on! (:book ids) :clicked #(qt/set! (:message ids) :text (:booked (submit @state))))
