@@ -1,0 +1,302 @@
+(ns checks.crud-trace
+  "Seeded CRUD traces against a pure oracle. A trace is a scripted prefix plus
+   seeded random create/update/delete/filter/select commands. Commands name
+   records by domain id; select resolves the id to its visible row when it
+   is replayed, so dropping or reordering commands keeps it meaningful.
+   After each command every GUI must agree with the oracle (built from
+   domain.crud only, not from another GUI): visible rows, current row, form
+   text, and Update/Delete enabled iff a visible record is selected. The
+   cljn-qt.model lists also run under QAbstractItemModelTester, and a
+   changed projection must come with notifications covering it. On a
+   failure, the trace is shortened by dropping single commands while it
+   still fails, and the seed, step and shortened trace are reported."
+  (:require [domain.crud :as crud] [handles.crud :as h] [mounted.crud :as m]
+            [reactive.crud :as r] [checks.user :as u]
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.model :as model]
+            [cljn-qt.native :as n]))
+
+(n/defnative QAbstractItemView)
+
+;; ---------------------------------------------------------------- oracle
+
+(def initial {:db crud/initial :prefix "" :selected nil :name "" :surname ""})
+
+(defn visible "[[id display] ...] in list order." [s]
+  (mapv (fn [[id p]] [id (crud/display p)]) (crud/filtered (:db s) (:prefix s))))
+
+(defn- row-of [s id] (or (first (keep-indexed #(when (= id (first %2)) %1) (visible s))) -1))
+
+(defn- reselect [s] (assoc s :selected (crud/visible-selection (:db s) (:prefix s) (:selected s))))
+
+(defn- form [s n sn] (assoc s :name n :surname sn))
+
+(defn- person [s] {:name (:name s) :surname (:surname s)})
+
+(defn step
+  "[outcome state'] for one command. :blocked means the GUI offers no way to
+   do it (the record isn't listed, or no record is selected); the state is
+   unchanged. Selecting the record that is already current is :ok and
+   changes nothing, as Qt emits no currentChanged for it."
+  [s [op a b]]
+  (case op
+    :filter [:ok (reselect (assoc s :prefix a))]
+    :select (cond (neg? (row-of s a)) [:blocked s]
+                  (= a (:selected s)) [:ok s]
+                  :else (let [p (get-in s [:db :people a])]
+                          [:ok (form (assoc s :selected a) (:name p) (:surname p))]))
+    :create (let [s (form s a b)] [:ok (reselect (update s :db crud/create (person s)))])
+    :update (if (:selected s)
+              (let [s (form s a b)] [:ok (reselect (update s :db crud/update-person (:selected s) (person s)))])
+              [:blocked s])
+    :delete (if (:selected s)
+              [:ok (reselect (update s :db crud/delete (:selected s)))]
+              [:blocked s])))
+
+(defn expected [s]
+  {:rows (mapv second (visible s)) :row (row-of s (:selected s))
+   :name (:name s) :surname (:surname s)
+   :update (some? (:selected s)) :delete (some? (:selected s))})
+
+;; --------------------------------------------------------------- traces
+
+;; Duplicate surnames, removal of a preceding row, a deleted target (blocked,
+;; not retargeted to its successor) and a surname crossing the filter.
+(def prefix
+  [[:create "Erika" "Mustermann"]        ; id 3, same surname as id 1
+   [:filter "mu"]
+   [:select 3]                           ; row 1 under the filter
+   [:update "Erik" "Mustermann"]
+   [:filter ""]
+   [:select 0]
+   [:delete]                             ; removes the row before id 3
+   [:select 3]                           ; resolved to its new row
+   [:delete]
+   [:select 3]                           ; blocked: deleted
+   [:filter "mu"]
+   [:select 1]
+   [:update "Max" "Smith"]               ; leaves the filter: deselected
+   [:update "X" "Y"]                     ; blocked: nothing selected
+   [:filter ""]])
+
+(def seeds [1 2 3 5 8 13 21 34])
+(def suffix-length 40)
+
+(def ^:private names ["Ann" "Bo" "Max" "Erika" " "])
+(def ^:private surnames ["Mustermann" "Muller" "Tisch" "Emil" "Mu" ""])
+(def ^:private prefixes ["" "" "m" "mu" "mus" "t" "e" "x"])
+
+(defn- lcg [x] (mod (+ (* 1103515245 x) 12345) 2147483648))
+
+(defn- suffix
+  "n commands from seed. Select ids range over every id handed out so far,
+   so deleted and filtered-out targets occur."
+  [seed n]
+  (loop [x (lcg seed) s (second (reduce (fn [[_ s] c] (step s c)) [nil initial] prefix)) out []]
+    (if (= n (count out))
+      out
+      (let [x1 (lcg x) x2 (lcg x1) x3 (lcg x2)
+            pick (fn [y coll] (nth coll (mod (quot y 65536) (count coll))))
+            cmd (case (pick x [:create :update :update :delete :filter :select :select :select])
+                  :create [:create (pick x1 names) (pick x2 surnames)]
+                  :update [:update (pick x1 names) (pick x2 surnames)]
+                  :delete [:delete]
+                  :filter [:filter (pick x1 prefixes)]
+                  :select [:select (pick x1 (vec (range (:next-id (:db s)))))])]
+        (recur x3 (second (step s cmd)) (conj out cmd))))))
+
+;; --------------------------------------------------------------- systems
+
+(defn- list-model [root]
+  (n/with [v QAbstractItemView (u/find! root "people")] (cpp/.model v)))
+
+(defn- items [list]
+  (n/with [v QAbstractItemView list]
+    (let [mdl (cpp/.model v)]
+      (mapv (fn [i] (cpp/jqt.str (cpp/.toString (cpp/.data (cpp/.index mdl (cpp/cast cpp/int i) (cpp/cast cpp/int 0))))))
+            (range (cpp/.rowCount mdl))))))
+
+(defn- select-row! [list row]
+  (n/with [v QAbstractItemView list]
+    (cpp/.setCurrentIndex v (cpp/.index (cpp/.model v) (cpp/cast cpp/int row) (cpp/cast cpp/int 0)))))
+
+(defn- record-notifications! [mdl log]
+  (qt/on! mdl :data-changed ::trace (fn [from to] (swap! log conj [:change (:row from) (:row to)])))
+  (qt/on! mdl :rows-removed ::trace (fn [_ a b] (swap! log conj [:remove a b])))
+  (qt/on! mdl :rows-inserted ::trace (fn [_ a b] (swap! log conj [:insert a b])))
+  (qt/on! mdl :model-reset ::trace (fn [] (swap! log conj [:reset]))))
+
+(defn- mounted-system [label open! opts]
+  (let [mount (open!)
+        root (ui/root mount)
+        log (atom [])
+        mdl (list-model root)]
+    (when (:tester? opts) (u/attach-tester! mdl))
+    (record-notifications! mdl log)
+    (merge {:label label :root root :render! #(ui/render! mount) :close! #(ui/unmount! mount)
+            :log log}
+           opts)))
+
+(defn systems
+  "Fresh windows for a trace. Each is {:label :root :render! :close!}, plus
+   :log (model notifications) for the model-backed lists."
+  ([] (systems nil))
+  ([mutant]
+   (if mutant
+     [(mounted-system "mutant" #(m/open-with! mutant) {})]
+     [(let [win (h/open!)] {:label "handles" :root win :render! (fn []) :close! #(qt/destroy! win)})
+      (mounted-system "mounted" m/open! {:tester? true})
+      (mounted-system "reactive" r/open! {:tester? true :no-reset? true})])))
+
+(defn- observe [{:keys [root]}]
+  (let [w #(u/find! root %)
+        current (model/current-index (w "people"))]
+    {:rows (items (w "people")) :row (if current (:row current) -1)
+     :name (qt/get (w "name") :text) :surname (qt/get (w "surname") :text)
+     :update (qt/get (w "update") :enabled) :delete (qt/get (w "delete") :enabled)}))
+
+(defn- drive!
+  "Do cmd through the GUI as a user would. Returns :blocked when the GUI
+   offers no way to do it: the record isn't listed (resolved against the
+   oracle state s, which the previous step showed the GUI agrees with) or
+   the button is disabled."
+  [{:keys [root]} s [op a b]]
+  (let [w #(u/find! root %)
+        type-person! #(do (u/type! (w "name") a) (u/type! (w "surname") b))]
+    (case op
+      :filter (do (u/type! (w "prefix") a) :ok)
+      :select (let [row (row-of s a)]
+                (if (neg? row) :blocked (do (select-row! (w "people") row) :ok)))
+      :create (do (type-person!) (u/click! (w "create")) :ok)
+      :update (if (qt/get (w "update") :enabled)
+                (do (type-person!) (u/click! (w "update")) :ok)
+                :blocked)
+      :delete (if (qt/get (w "delete") :enabled) (do (u/click! (w "delete")) :ok) :blocked))))
+
+(defn- changed-rows
+  "Rows a notification must cover when the ids listed are unchanged."
+  [old new]
+  (set (keep-indexed (fn [i [o nw]] (when (not= o nw) i)) (map vector old new))))
+
+(defn- notification-problem
+  "nil when notes validly cover the projection change old -> new. Also
+   returns the number of redundant notifications."
+  [old new notes no-reset?]
+  (let [reset? (some #(= :reset (first %)) notes)
+        changes (filter #(= :change (first %)) notes)
+        covers? (fn [i] (some (fn [[_ a b]] (<= a i b)) changes))
+        same-ids? (= (map first old) (map first new))
+        survivors (set (map first new))
+        changed-survivors (count (filter (fn [[id d]] (and (survivors id) (some #(and (= id (first %)) (not= d (second %))) new)))
+                                         old))
+        redundant (cond (= old new) (count notes)
+                        (and same-ids? (not reset?)) (count (remove (fn [[_ a b]] (some #(<= a % b) (changed-rows old new))) changes))
+                        :else 0)]
+    [(cond
+       (and reset? no-reset?) :unexpected-reset
+       (= old new) nil
+       reset? nil
+       same-ids? (when-not (every? covers? (changed-rows old new)) :missing-change)
+       (not-any? #(#{:insert :remove} (first %)) notes) :missing-insert-or-remove
+       (< (count changes) changed-survivors) :missing-change)
+     redundant]))
+
+(defn run-trace
+  "Replay trace on fresh systems. nil when every step agrees with the
+   oracle, else a failure map. stats (an atom) accumulates outcome and
+   notification counts per system."
+  ([trace stats] (run-trace trace stats nil))
+  ([trace stats mutant]
+   (let [syss (systems mutant)]
+     (try
+       (loop [s initial [cmd & more :as cmds] (seq trace) i 0]
+         (if-not cmds
+           nil
+           (let [[outcome s'] (step s cmd)
+                 failure
+                 (some (fn [{:keys [label render! log no-reset?] :as sys}]
+                         (when log (reset! log []))
+                         (let [gui-outcome (drive! sys s cmd)
+                               _ (render!)
+                               actual (observe sys)
+                               want (expected s')
+                               [problem redundant] (if log
+                                                     (notification-problem (visible s) (visible s') @log no-reset?)
+                                                     [nil 0])]
+                           (swap! stats update-in [label gui-outcome] (fnil inc 0))
+                           (swap! stats update-in [label :redundant] (fnil + 0) redundant)
+                           (when log (swap! stats update-in [label :notifications] (fnil + 0) (count @log)))
+                           (cond
+                             (not= outcome gui-outcome)
+                             {:step i :command cmd :system label :outcome {:oracle outcome :gui gui-outcome}}
+                             (not= want actual)
+                             {:step i :command cmd :system label
+                              :diff (into {} (keep (fn [k] (when (not= (want k) (actual k)) [k {:oracle (want k) :gui (actual k)}])))
+                                          (keys want))}
+                             problem
+                             {:step i :command cmd :system label :notification problem :notes @log
+                              :projection {:before (visible s) :after (visible s')}})))
+                       syss)]
+             (or failure (recur s' more (inc i))))))
+       (finally (doseq [{:keys [close!]} syss] (close!)))))))
+
+(defn shrink
+  "Drop single commands from trace while it still fails; the result fails
+   and no single command can be dropped from it."
+  [trace fails?]
+  (loop [t trace i 0]
+    (if (>= i (count t))
+      t
+      (let [shorter (into (subvec t 0 i) (subvec t (inc i)))]
+        (if (fails? shorter) (recur shorter i) (recur t (inc i)))))))
+
+(defn check-trace
+  "nil or a report {:seed :failure :trace}, with the trace cut after the
+   failing step and shortened."
+  [seed trace stats mutant]
+  (when-let [{:keys [step] :as failure} (run-trace trace stats mutant)]
+    (let [cut (subvec trace 0 (inc step))
+          short (shrink cut #(some? (run-trace % (atom {}) mutant)))]
+      {:seed seed :failure failure :trace short :final (run-trace short (atom {}) mutant)})))
+
+(defn- report! [{:keys [seed failure trace final]}]
+  (println "CRUD trace failed: seed" seed "step" (:step failure) "system" (:system failure))
+  (println "  failure:" (pr-str failure))
+  (println "  shortened trace (" (count trace) "commands ):" (pr-str trace))
+  (println "  shortened failure:" (pr-str final)))
+
+(defn- missing-notifications
+  "Mutant: change the backing rows without telling Qt."
+  [_ rows target]
+  (reset! rows target))
+
+(defn- wrong-row
+  "Mutant: when only displayed values change, notify row 0 instead of the
+   changed rows."
+  [mdl rows target]
+  (if (and (seq target) (= (map first @rows) (map first target)))
+    (do (reset! rows target) (model/changed! mdl 0 0))
+    (r/update-rows! mdl rows target)))
+
+(defn- assert-caught [mutant problem length]
+  (let [r (check-trace :mutant prefix (atom {}) mutant)]
+    (assert r "mutant passed")
+    (assert (= problem (:notification (:final r))) (pr-str r))
+    (assert (= length (count (:trace r))) (pr-str r))))
+
+(defn -main [& _]
+  (u/run-check! "CRUD: seeded traces against the domain oracle"
+    (fn [done]
+      ;; The check must be able to fail. Each mutant is caught on the
+      ;; prefix, and the trace shrinks to the commands that show it:
+      ;; one create; or create, select, update of a row other than 0.
+      (assert-caught missing-notifications :missing-insert-or-remove 1)
+      (assert-caught wrong-row :missing-change 3)
+      (let [stats (atom {})]
+        (doseq [seed seeds]
+          (when-let [rep (check-trace seed (into prefix (suffix seed suffix-length)) stats nil)]
+            (report! rep)
+            (throw (ex-info "CRUD trace failed" rep))))
+        (println "  " (count seeds) "seeds x" (+ (count prefix) suffix-length) "commands; per system:" (pr-str @stats))
+        (doseq [[label {:keys [blocked ok]}] @stats]
+          (assert (and (pos? (or blocked 0)) (pos? (or ok 0))) (str label ": traces must include blocked and done commands"))))
+      (done))))

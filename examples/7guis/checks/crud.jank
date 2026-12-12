@@ -11,6 +11,9 @@
       (mapv (fn [i] (cpp/jqt.str (cpp/.toString (cpp/.data (cpp/.index mdl (cpp/cast cpp/int i) (cpp/cast cpp/int 0))))))
             (range (cpp/.rowCount mdl))))))
 
+(defn- list-model [root]
+  (n/with [v QAbstractItemView (u/find! root "people")] (cpp/.model v)))
+
 (defn- select-row! [list row]
   (n/with [v QAbstractItemView list]
     (cpp/.setCurrentIndex v (cpp/.index (cpp/.model v) (cpp/cast cpp/int row) (cpp/cast cpp/int 0)))))
@@ -73,6 +76,7 @@
                        :data (fn [_ {:keys [row]} role] (when (= role :display) (str (get @rows row))))})
         kinds #(set (map first @log))
         to! (fn [target] (reset! log []) (r/update-rows! m rows target) (assert (= target @rows) (pr-str target @rows)))]
+    (u/attach-tester! m)
     (qt/on! m :data-changed (fn [_ _] (swap! log conj [:change])))
     (qt/on! m :rows-removed (fn [_ a _] (swap! log conj [:remove a])))
     (qt/on! m :rows-inserted (fn [_ a _] (swap! log conj [:insert a])))
@@ -82,6 +86,11 @@
     (to! [[7 :x] [5 :a] [9 :c2] [1 :y]])               ; insert, remove, change
     (assert (not (contains? (kinds) :reset)) (pr-str @log))
     (assert (= 4 (count @log)) (pr-str @log))
+    ;; An update to a person outside the filter leaves the projection equal:
+    ;; no notification at all. The GUI can't select a hidden person, so this
+    ;; case is only reachable here.
+    (to! @rows)
+    (assert (= [] @log) (pr-str @log))
     (to! [[9 :c2] [5 :a] [1 :y]])                      ; survivors 5 and 9 swap
     (assert (= [[:reset]] @log))
     (to! [])
@@ -93,6 +102,10 @@
     (fn [done]
       (row-diff-check!)
       (let [win (h/open!) mount (m/open!) inc-mount (r/open!)]
+        ;; The cljn-qt.model lists only. QListWidget's internal model emits
+        ;; modelReset from its own destructor, where the tester's probe of
+        ;; the half-destroyed model crashes; that model isn't under test.
+        (doseq [mt [mount inc-mount]] (u/attach-tester! (list-model (ui/root mt))))
         (try (check! win (fn [] nil) false)
              (check! (ui/root mount) #(ui/render! mount) false)
              (check! (ui/root inc-mount) #(ui/render! inc-mount) true)

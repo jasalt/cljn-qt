@@ -7,6 +7,7 @@
 
 (cpp/raw "#include <QApplication>
 #include <QMouseEvent>
+#include <QAbstractItemModelTester>
 #ifndef SEVENGUIS_CHECKS_USER
 #define SEVENGUIS_CHECKS_USER
 namespace sevenguis_user {
@@ -27,6 +28,10 @@ inline void settle() { QCoreApplication::processEvents(); }
 inline void key(long long id, int key) {
   QKeyEvent e(QEvent::KeyPress, key, Qt::NoModifier);
   QApplication::sendEvent(jqt::widget(id), &e); }
+inline void attach_tester(long long id) {
+  auto *m{ qobject_cast<QAbstractItemModel *>(jqt::object(id)) };
+  if(!m) throw std::runtime_error{ \"check: not an item model\" };
+  new QAbstractItemModelTester(m, QAbstractItemModelTester::FailureReportingMode::Fatal, m); }
 }
 #endif
 ")
@@ -96,6 +101,19 @@ inline void key(long long id, int key) {
   (qt/gui #(do (cpp/sevenguis_user.key (cpp/cast cpp/long id) (cpp/cast cpp/int (key-codes k)))
                (cpp/sevenguis_user.settle)))
   nil)
+
+(defn attach-tester!
+  "Check every later transition of item model id against Qt's item-model
+   contract (row counts consistent with begin/end pairs, valid indexes,
+   stable data). A violation aborts the process (qFatal), so a check can't
+   recover from it or shrink the trace. The tester is a child of the model.
+   With stderr redirected, Qt logs the reason to journald; set
+   QT_FORCE_STDERR_LOGGING=1 to see it. Don't attach it to QListWidget's
+   internal model: it emits modelReset from its destructor and the tester
+   crashes probing it."
+  [id]
+  (qt/gui #(cpp/sevenguis_user.attach_tester (cpp/cast cpp/long id)))
+  id)
 
 (defn steps!
   "Run (f) for each f with delay-ms between them on the GUI thread, then
