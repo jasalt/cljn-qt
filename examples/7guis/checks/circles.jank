@@ -1,12 +1,20 @@
 (ns checks.circles
-  (:require [handles.circles :as h] [checks.user :as u] [domain.circles :as circles]
+  (:require [handles.circles :as h] [reactive.circles :as r] [checks.user :as u] [domain.circles :as circles]
             [cljn-qt.core :as qt] [cljn-qt.native :as n]))
 
 
 (defn -main [& _]
-  (u/run-check! "Circle Drawer: handles"
+  (let [commands [[:add 50 50] [:add 150 50] [:menu 52 50] [:hover 150 50]
+                  [:adjust] [:preview 60] [:preview 80] [:finish]]
+        resized (reduce r/step circles/initial commands)
+        undone (r/step resized [:undo])]
+    (assert (= [80 30] (mapv :d (circles/circles resized))))
+    (assert (= [30 30] (mapv :d (circles/circles undone))))
+    (assert (= (:past undone) (:past (reduce r/step undone [[:adjust] [:finish]])))))
+  (u/run-check! "Circle Drawer: handles and command replay"
     (fn [done]
-      (let [root (h/open!)
+      (doseq [open! [h/open! r/open!]]
+       (let [root (open!)
             w #(u/find! root %)
             canvas (w "canvas")
             history (qt/state root :history)
@@ -25,6 +33,7 @@
           (assert (not (qt/get (w "menu") :visible)))
           (u/press! canvas 52 50 :right)
           (assert (qt/get (w "menu") :visible))
+          (u/mouse! canvas :move 150 50 :none) ; menu target stays A
           (n/with [a QAction (w "adjust-action")] (cpp/.trigger a))
           (let [dialog (w "adjust") slider (u/find! dialog "diameter")]
             (assert (qt/get dialog :visible))
@@ -42,5 +51,12 @@
           (assert (= [30 30] (ds)))
           (u/press! canvas 250 150 :left)
           (assert (not (enabled? "redo")) "a new circle discards redo")
-          (finally (qt/destroy! root))))
+          (u/press! canvas 50 50 :right)
+          (n/with [a QAction (w "adjust-action")] (cpp/.trigger a))
+          (let [past (:past @history)
+                dialog (first (filter #(and (= "adjust" (qt/get % :object-name)) (qt/get % :visible))
+                                      (qt/children root)))]
+            (n/with [d QDialog dialog] (cpp/.close d))
+            (assert (= past (:past @history)) "closing unchanged adds no history"))
+          (finally (qt/destroy! root)))))
       (done))))

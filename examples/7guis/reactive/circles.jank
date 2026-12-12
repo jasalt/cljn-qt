@@ -1,0 +1,54 @@
+(ns reactive.circles
+  (:require [domain.circles :as c] [handles.circles :as widgets]
+            [cljn-qt.core :as qt] [cljn-qt.native :as n] [cljn-qt.ui :as ui]
+            [cljn-qt.paint :as paint]))
+
+(defn step [h [op x y]]
+  (case op
+    :hover (if (:preview h) h (c/hover h x y))
+    :add (if (c/nearest h x y) h (c/add-circle h x y))
+    :menu (assoc h :target (c/nearest h x y))
+    :adjust (c/start-adjust h (:target h))
+    :preview (c/preview-diameter h x)
+    :finish (c/finish-adjust h)
+    :undo (c/undo h)
+    :redo (c/redo h)))
+
+(defn open! []
+  (let [history (atom c/initial)
+        {:keys [root ids]} (ui/build widgets/layout)
+        canvas (paint/make (fn [_ _ _] (c/draw-commands @history))
+                           {:object-name "canvas" :mouse-tracking true
+                            :minimum-size {:width 400 :height 300}} root)
+        menu (n/make QMenu root)
+        action (n/with [m QMenu menu] (cpp/.addAction m (cpp/cast cpp/QString (str "Adjust diameter..."))))
+        send! (fn [command] (swap! history step command))
+        render! (fn [s]
+                  (qt/set! (:undo ids) :enabled (boolean (c/can-undo? s)))
+                  (qt/set! (:redo ids) :enabled (boolean (c/can-redo? s)))
+                  (paint/update! canvas))]
+    (qt/set! menu :object-name "menu")
+    (qt/set! action :object-name "adjust-action")
+    (qt/add! root canvas {:stretch 1})
+    (add-watch history ::ui (fn [_ _ old new] (when (not= old new) (render! new))))
+    (qt/on-event! canvas :mouse-move (fn [{:keys [x y]}] (send! [:hover x y]) nil))
+    (qt/on-event! canvas :mouse-button-press
+      (fn [{:keys [x y button]}]
+        (case button
+          :left (send! [:add x y])
+          :right (when (:target (send! [:menu x y]))
+                   (n/with [m QMenu menu, w QWidget canvas]
+                     (cpp/.popup m (cpp/.mapToGlobal w (cpp/cast cpp/QPoint {:x (long x) :y (long y)})))))
+          nil)
+        true))
+    (qt/on! action :triggered
+      (fn [] (let [s (send! [:adjust])]
+               (when-let [circle (c/find-circle s (:target s))]
+                 (widgets/adjust-dialog! root circle #(send! [:preview %]) #(send! [:finish]))))))
+    (doseq [op [:undo :redo]] (qt/on! (ids op) :clicked #(send! [op])))
+    (qt/assoc-state! root :history history)
+    (render! @history)
+    (qt/show! root)
+    root))
+
+(defn -main [& _] (qt/run! open!))
