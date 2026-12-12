@@ -33,3 +33,9 @@
     db))
 
 (defn delete [db id] (update db :people dissoc id))
+
+(defn visible-selection
+  "id when it is still listed under prefix, else nil: a filtered-out person
+   can't stay selected, or Update/Delete would act on an invisible row."
+  [db prefix id]
+  (when (some #(= id (first %)) (filtered db prefix)) id))

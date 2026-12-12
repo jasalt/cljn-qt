@@ -1,0 +1,69 @@
+(ns handles.crud
+  "CRUD, imperative wiring over a layout built once from data. The database
+   is an atom; a QListWidget shows the filtered rows. After every change the
+   list is rebuilt and the selected person (an id, not a row number) is
+   re-selected when still listed."
+  (:require [domain.crud :as crud] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]
+            [cljn-qt.native :as n]))
+
+(def layout
+  [:QWidget {:layout :grid :window-title "CRUD"}
+   [:QLabel {:text "Filter prefix:" :cell [0 0]}]
+   [:QLineEdit {:id :prefix :object-name "prefix" :cell [0 1]}]
+   [:QListWidget {:id :list :object-name "people" :cell [1 0]}]
+   [:QWidget {:layout :grid :cell [1 1]}
+    [:QLabel {:text "Name:" :cell [0 0]}]
+    [:QLineEdit {:id :name :object-name "name" :cell [0 1]}]
+    [:QLabel {:text "Surname:" :cell [1 0]}]
+    [:QLineEdit {:id :surname :object-name "surname" :cell [1 1]}]
+    [:QWidget {:cell [2 0 1 2]}]]
+   [:QWidget {:layout [:hbox {:margins 0}] :cell [2 0 1 2]}
+    [:QPushButton {:id :create :object-name "create" :text "Create"}]
+    [:QPushButton {:id :update :object-name "update" :text "Update"}]
+    [:QPushButton {:id :delete :object-name "delete" :text "Delete"}]
+    [:QWidget {:stretch 1}]]])
+
+(defn- fill-list!
+  "Replace the list items and current row without emitting selection
+   signals: repopulating is not the user choosing someone."
+  [list labels current-row]
+  (n/with [l QListWidget list]
+    (let [blocked (cpp/.blockSignals l true)]
+      (cpp/.clear l)
+      (cpp/.addItems l labels)
+      (cpp/.setCurrentRow l (cpp/cast cpp/int current-row))
+      (cpp/.blockSignals l blocked))))
+
+(defn open! []
+  (let [{:keys [root ids]} (ui/build layout)
+        {:keys [prefix list name surname create update delete]} ids
+        db (atom crud/initial)
+        selected (atom nil)
+        rows (atom [])                  ; person ids in list order
+        refresh! (fn []
+                   (let [p (qt/get prefix :text)
+                         people (crud/filtered @db p)
+                         sel (reset! selected (crud/visible-selection @db p @selected))]
+                     (reset! rows (mapv first people))
+                     (fill-list! list (mapv (comp crud/display second) people)
+                                 (or (first (keep-indexed #(when (= sel %2) %1) @rows)) -1))
+                     (qt/set! update :enabled (some? sel))
+                     (qt/set! delete :enabled (some? sel))))
+        person (fn [] {:name (qt/get name :text) :surname (qt/get surname :text)})]
+    (qt/on! prefix :text-changed (fn [_] (refresh!)))
+    (qt/on! list :current-row-changed
+            (fn [row]
+              (when-let [id (get @rows row)]
+                (reset! selected id)
+                (let [p (get-in @db [:people id])]
+                  (qt/set! name :text (:name p))
+                  (qt/set! surname :text (:surname p))))
+              (refresh!)))
+    (qt/on! create :clicked #(do (swap! db crud/create (person)) (refresh!)))
+    (qt/on! update :clicked #(do (swap! db crud/update-person @selected (person)) (refresh!)))
+    (qt/on! delete :clicked #(do (swap! db crud/delete @selected) (refresh!)))
+    (refresh!)
+    (qt/show! root)
+    root))
+
+(defn -main [& _] (qt/run! open!))
