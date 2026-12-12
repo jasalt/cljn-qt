@@ -3,7 +3,9 @@
    selected id; the view derives everything else. The list is a QListView
    over a cljn-qt.model list model, because item views aren't reconciled as
    children. A watch is the bridge: when the listed rows or the selection
-   change it resets the model and restores the current row."
+   change it updates the model (open! resets it; reactive.crud passes a
+   function that emits row notifications instead) and restores the current
+   row."
   (:require [domain.crud :as crud] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]
             [cljn-qt.model :as model] [cljn-qt.native :as n]))
 

@@ -1,4 +1,10 @@
 (ns reactive.flight
+  "Flight Booker with example-local property bindings. Unlike handles.flight,
+   state lives in an atom, not in the widgets. Unlike mounted.flight, there is
+   no view function: each edit derives flight/status from one snapshot and
+   writes only the bound properties whose value changed. Book stays an
+   occurrence that samples the snapshot. Takes an optional submit function so
+   checks can count bookings."
   (:require [domain.flight :as flight] [cljn-qt.core :as qt]
             [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
 
@@ -9,12 +15,12 @@
   ([submit]
    (let [state (atom flight/initial)
          {:keys [root ids]} (ui/build
-           [:QWidget {:layout :vbox :window-title "Flight Booker"}
+           [:QWidget {:layout :vbox :window-title "Book Flight"}
             [:QComboBox {:id :kind :object-name "kind"}]
             [:QLineEdit {:id :start :object-name "start" :text (:start @state)}]
             [:QLineEdit {:id :return :object-name "return" :text (:return @state)}]
             [:QPushButton {:id :book :object-name "book" :text "Book"}]
-            [:QLabel {:id :message :object-name "message"}]])
+            [:QLabel {:id :message :object-name "message" :word-wrap true}]])
          bindings [[:start-valid? :start :style-sheet style]
                    [:return-valid? :return :style-sheet style]
                    [:return-enabled? :return :enabled identity]

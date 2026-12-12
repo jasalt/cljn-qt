@@ -1,15 +1,26 @@
 (ns reactive.circles
+  "Circle Drawer as a fold over commands. In handles.circles, each handler
+   calls domain functions and then refresh!. Here, handlers only
+   translate Qt events into commands such as [:menu x y] or [:preview d], and
+   step folds them into the history, so a command trace replays without Qt.
+   One watch repaints and updates Undo/Redo after any change. The menu target
+   is part of the state, captured as a circle id when the menu opens. Reuses
+   the layout and diameter dialog of handles.circles."
   (:require [domain.circles :as c] [handles.circles :as widgets]
             [cljn-qt.core :as qt] [cljn-qt.native :as n] [cljn-qt.ui :as ui]
             [cljn-qt.paint :as paint]))
 
-(defn step [h [op x y]]
+;; QMenu's native declarations come from handles.circles, required above.
+
+(defn step
+  "Apply one command. Point commands carry x y; :preview carries a diameter."
+  [h [op a b]]
   (case op
-    :hover (if (:preview h) h (c/hover h x y))
-    :add (if (c/nearest h x y) h (c/add-circle h x y))
-    :menu (assoc h :target (c/nearest h x y))
+    :hover (if (:preview h) h (c/hover h a b))
+    :add (if (c/nearest h a b) h (c/add-circle h a b))
+    :menu (assoc h :target (c/nearest h a b))
     :adjust (c/start-adjust h (:target h))
-    :preview (c/preview-diameter h x)
+    :preview (c/preview-diameter h a)
     :finish (c/finish-adjust h)
     :undo (c/undo h)
     :redo (c/redo h)))

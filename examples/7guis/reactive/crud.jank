@@ -1,4 +1,8 @@
 (ns reactive.crud
+  "CRUD with incremental list updates. This is mounted.crud with one change:
+   instead of resetting the list model when the listed rows change, it emits
+   row insert, remove and change notifications computed from the old and new
+   rows. Views keep their state, and a person stays selected while visible."
   (:require [mounted.crud :as form] [cljn-qt.model :as model]
             [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
