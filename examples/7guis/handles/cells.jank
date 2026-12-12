@@ -1,0 +1,89 @@
+(ns handles.cells
+  "Cells, imperative: a QTableWidget shows display values; the sheet
+   (formulas, values, dependencies) is a domain.cells atom.
+
+   Double-clicking a cell swaps in its formula and opens Qt's editor. On
+   commit, cellChanged carries the formula into domain.cells/edit, which
+   returns the cells whose value changed; only those cells are rewritten,
+   with signals blocked so a display update is not read back as an edit.
+   Escape also restores the display text, via the delegate's closeEditor.
+
+   QTableWidget is not in cljn-qt's class list, and its items aren't
+   QObjects, so they have no handles; the two item operations below are
+   C++."
+  (:require [domain.cells :as cells] [cljn-qt.core :as qt] [cljn-qt.native :as n])
+  (:include "cljn_qt/kernel.hpp"))
+
+(n/defnative QTableWidget)
+(n/defctor QTableWidget [int int QWidget*])
+
+(cpp/raw "#include <QTableWidget>
+#ifndef SEVENGUIS_CELLS
+#define SEVENGUIS_CELLS
+namespace sevenguis_cells {
+// Set a cell's text without emitting cellChanged; create the item if needed
+// (Qt deletes items with the table).
+inline void put(long long id, int row, int col, QString const &text) {
+  auto *t{ qobject_cast<QTableWidget *>(jqt::object(id)) };
+  QSignalBlocker blocker{ t };
+  if(auto *item{ t->item(row, col) }) item->setText(text);
+  else t->setItem(row, col, new QTableWidgetItem{ text });
+}
+inline jqt::object_ref text(long long id, int row, int col) {
+  auto *item{ qobject_cast<QTableWidget *>(jqt::object(id))->item(row, col) };
+  return jqt::str(item ? item->text() : QString{});
+}
+inline void setup(long long id) {
+  auto *t{ qobject_cast<QTableWidget *>(jqt::object(id)) };
+  t->setEditTriggers(QAbstractItemView::NoEditTriggers);
+}
+}
+#endif
+")
+
+(defn- put! [table [col row] text]
+  (cpp/sevenguis_cells.put (cpp/cast cpp/long table) (cpp/cast cpp/int row) (cpp/cast cpp/int col) (str text)))
+
+(defn cell-text
+  "What the table currently shows at [col row]."
+  [table [col row]]
+  (qt/gui #(cpp/sevenguis_cells.text (cpp/cast cpp/long table) (cpp/cast cpp/int row) (cpp/cast cpp/int col))))
+
+(defn open! []
+  (let [win (qt/make :QWidget {:layout :vbox :window-title "Cells"})
+        table (n/make QTableWidget (cpp/cast cpp/int cells/rows) (cpp/cast cpp/int cells/columns) win)
+        sheet (atom (cells/load-cells cells/empty-sheet cells/example))
+        editing (atom nil)
+        show-value! (fn [cell] (put! table cell (cells/display (cells/value @sheet cell))))]
+    (qt/set! table :object-name "cells")
+    (qt/add! win table {:stretch 1})
+    (qt/gui #(cpp/sevenguis_cells.setup (cpp/cast cpp/long table)))
+    (n/with [t QTableWidget table]
+      (cpp/.setHorizontalHeaderLabels t (mapv cells/col-name (range cells/columns)))
+      (cpp/.setVerticalHeaderLabels t (mapv str (range cells/rows))))
+    (qt/gui #(doseq [cell (keys (:values @sheet))] (show-value! cell)))
+    (qt/on! table :cell-double-clicked
+            (fn [row col]
+              (let [cell [col row]]
+                (reset! editing cell)
+                (put! table cell (cells/formula @sheet cell))
+                (n/with [t QTableWidget table]
+                  (cpp/.editItem t (cpp/.item t (cpp/cast cpp/int row) (cpp/cast cpp/int col)))))))
+    (qt/on! table :cell-changed
+            (fn [row col]
+              (let [cell [col row]
+                    result (cells/edit @sheet cell (cell-text table cell))]
+                (reset! sheet (:sheet result))
+                (reset! editing nil)
+                (doseq [c (conj (:changed result) cell)] (show-value! c)))))
+    (let [delegate (n/with [t QTableWidget table] (cpp/.itemDelegate t))]
+      (qt/on! delegate :close-editor
+              (fn [_] (when-let [cell @editing]
+                        (reset! editing nil)
+                        (show-value! cell)))))
+    (qt/assoc-state! win :sheet sheet)
+    (qt/set! win :minimum-size {:width 640 :height 420})
+    (qt/show! win)
+    win))
+
+(defn -main [& _] (qt/run! open!))

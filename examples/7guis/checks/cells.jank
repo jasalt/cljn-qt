@@ -1,0 +1,60 @@
+(ns checks.cells
+  "Cells through the real editor: double-click shows the formula, Return
+   commits it, Escape restores the display value."
+  (:require [handles.cells :as h] [checks.user :as u] [domain.cells :as cells]
+            [cljn-qt.core :as qt] [cljn-qt.native :as n]))
+
+(defn- open-editor!
+  "Double-click [col row]; returns Qt's editor widget."
+  [table [col row]]
+  (n/with [t QTableWidget table]
+    (cpp/.cellDoubleClicked t (cpp/cast cpp/int row) (cpp/cast cpp/int col)))
+  (or (n/with [t QTableWidget table]
+        (cpp/.indexWidget t (cpp/.indexFromItem t (cpp/.item t (cpp/cast cpp/int row) (cpp/cast cpp/int col)))))
+      (throw (ex-info "check: no editor" {:cell [col row]}))))
+
+(defn- edit! [table cell text]
+  (let [editor (open-editor! table cell)]
+    (u/type! editor text)
+    (u/key! editor :return)))
+
+(defn -main [& _]
+  (u/run-check! "Cells: handles"
+    (fn [done]
+      (let [win (h/open!)
+            table (u/find! win "cells")
+            shown #(h/cell-text table %)
+            sheet (qt/state win :sheet)]
+        (try
+          (assert (= ["Price" "2.5" "10" "Total" "40"] (mapv shown [[0 0] [0 1] [0 2] [2 0] [2 3]])))
+          ;; Double-click shows the formula for editing; Escape restores the value.
+          (let [editor (open-editor! table [2 3])]
+            (assert (= "=sum(C1:C2)" (qt/get editor :text)))
+            (assert (= "=sum(C1:C2)" (shown [2 3])))
+            (u/key! editor :escape))
+          (assert (= "40" (shown [2 3])))
+          (assert (= "=sum(C1:C2)" (cells/formula @sheet [2 3])) "escape keeps the formula")
+          ;; Editing an input updates its dependents' display.
+          (edit! table [0 1] "5")
+          (assert (= ["5" "20" "50"] (mapv shown [[0 1] [2 1] [2 3]])))
+          ;; A diamond: D0 and D1 both read A0; D2 reads both.
+          (edit! table [0 0] "1")
+          (edit! table [3 0] "=mul(A0, 2)")
+          (edit! table [3 1] "=add(A0, 1)")
+          (edit! table [3 2] "=add(D0, D1)")
+          (assert (= "4" (shown [3 2])))
+          (edit! table [0 0] "3")
+          (assert (= ["6" "4" "10"] (mapv shown [[3 0] [3 1] [3 2]])))
+          ;; Malformed input and a cycle are shown as errors, and recover.
+          (edit! table [3 1] "=add(A0,")
+          (assert (re-find #"^#" (shown [3 1])) (shown [3 1]))
+          (assert (re-find #"^#" (shown [3 2])) "errors propagate")
+          (edit! table [3 1] "=D2")
+          (assert (= "#cycle" (shown [3 1])))
+          (edit! table [3 1] "=add(A0, 1)")
+          (assert (= ["4" "10"] (mapv shown [[3 1] [3 2]])))
+          ;; Clearing a referenced cell.
+          (edit! table [0 0] "")
+          (assert (= "" (shown [0 0])))
+          (finally (qt/destroy! win))))
+      (done))))
