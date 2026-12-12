@@ -1,0 +1,31 @@
+(ns reactive.crud
+  (:require [mounted.crud :as form] [cljn-qt.model :as model]
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+
+(defn- splice [v i n items]
+  (into (into (subvec v 0 i) items) (subvec v (+ i n))))
+
+(defn update-rows! [m rows target]
+  ;; Both vectors are sorted by persistent person ID. The prefix before i
+  ;; already agrees. Mutate the backing vector *inside* each begin/end pair.
+  (loop [i 0]
+    (let [[old-id :as old] (get @rows i)
+          [new-id :as new] (get target i)]
+      (cond
+        (and (nil? old) (nil? new)) nil
+        (= old-id new-id)
+        (do (when (not= old new)
+              (swap! rows assoc i new)
+              (model/changed! m i i [:display]))
+            (recur (inc i)))
+        (or (nil? new) (and old (< old-id new-id)))
+        (do (model/remove! m i i #(swap! rows splice i 1 [])) (recur i))
+        :else
+        (do (model/insert! m i i #(swap! rows splice i 0 [new])) (recur (inc i)))))))
+
+(defn open! [] (form/open-with! update-rows!))
+
+(defn -main [& _]
+  (let [mount (atom nil)]
+    (try (qt/run! #(reset! mount (open!)))
+         (finally (when @mount (ui/unmount! @mount))))))

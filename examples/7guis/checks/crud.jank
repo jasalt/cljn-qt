@@ -1,5 +1,5 @@
 (ns checks.crud
-  (:require [handles.crud :as h] [mounted.crud :as m] [checks.user :as u]
+  (:require [handles.crud :as h] [mounted.crud :as m] [reactive.crud :as r] [checks.user :as u]
             [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.model :as model]
             [cljn-qt.native :as n]))
 
@@ -15,16 +15,24 @@
   (n/with [v QAbstractItemView list]
     (cpp/.setCurrentIndex v (cpp/.index (cpp/.model v) (cpp/cast cpp/int row) (cpp/cast cpp/int 0)))))
 
-(defn check! [root render!]
+(defn check! [root render! incremental?]
   (let [w #(u/find! root %)
+        notifications (atom [])
         text #(qt/get (w %) :text)
         enabled? #(qt/get (w %) :enabled)
         step! (fn [f] (f) (render!))]
+    (when incremental?
+      (let [mdl (n/with [v QListView (w "people")] (cpp/.model v))]
+        (qt/on! mdl :data-changed (fn [from to] (swap! notifications conj [:change (:row from) (:row to)])))
+        (qt/on! mdl :rows-removed (fn [_ a b] (swap! notifications conj [:remove a b])))
+        (qt/on! mdl :rows-inserted (fn [_ a b] (swap! notifications conj [:insert a b])))
+        (qt/on! mdl :model-reset (fn [] (swap! notifications conj [:reset])))))
     (assert (= ["Emil, Hans" "Mustermann, Max" "Tisch, Roman"] (items (w "people"))))
     (assert (not (enabled? "update")))
     ;; Two people with the same surname, then filter to them.
     (step! #(do (u/type! (w "name") "Erika") (u/type! (w "surname") "Mustermann")
                 (u/click! (w "create"))))
+    (when incremental? (assert (= [[:insert 3 3]] @notifications)))
     (step! #(u/type! (w "prefix") "mu"))
     (assert (= ["Mustermann, Max" "Mustermann, Erika"] (items (w "people"))))
     ;; Select the second row: the person with that id, not row 1 of the
@@ -32,8 +40,16 @@
     (step! #(select-row! (w "people") 1))
     (assert (= ["Erika" "Mustermann"] [(text "name") (text "surname")]))
     (assert (enabled? "update"))
+    (reset! notifications [])
     (step! #(do (u/type! (w "name") "Erik") (u/click! (w "update"))))
     (assert (= ["Mustermann, Max" "Mustermann, Erik"] (items (w "people"))))
+    (when incremental?
+      (assert (= [[:change 1 1]] @notifications))
+      (assert (= 1 (:row (model/current-index (w "people")))))
+      (step! #(do (u/type! (w "surname") "Smith") (u/click! (w "update"))))
+      (assert (= [[:change 1 1] [:remove 1 1]] @notifications))
+      (assert (nil? (model/current-index (w "people"))))
+      (assert (not (enabled? "delete"))))
     ;; Filtering the selection away clears it: Delete can't hit a hidden row.
     (step! #(u/type! (w "prefix") "t"))
     (assert (= ["Tisch, Roman"] (items (w "people"))))
@@ -41,17 +57,18 @@
     (step! #(u/type! (w "prefix") ""))
     (step! #(select-row! (w "people") 0))
     (step! #(u/click! (w "delete")))
-    (assert (= ["Mustermann, Max" "Tisch, Roman" "Mustermann, Erik"] (items (w "people"))))
+    (assert (= ["Mustermann, Max" "Tisch, Roman" (if incremental? "Smith, Erik" "Mustermann, Erik")] (items (w "people"))))
     (assert (not (enabled? "delete")))
     ;; Blank names are refused.
     (step! #(do (u/type! (w "name") " ") (u/click! (w "create"))))
     (assert (= 3 (count (items (w "people")))))))
 
 (defn -main [& _]
-  (u/run-check! "CRUD: both approaches"
+  (u/run-check! "CRUD: handles, model reset and incremental notifications"
     (fn [done]
-      (let [win (h/open!) mount (m/open!)]
-        (try (check! win (fn [] nil))
-             (check! (ui/root mount) #(ui/render! mount))
-             (finally (qt/destroy! win) (ui/unmount! mount))))
+      (let [win (h/open!) mount (m/open!) inc-mount (r/open!)]
+        (try (check! win (fn [] nil) false)
+             (check! (ui/root mount) #(ui/render! mount) false)
+             (check! (ui/root inc-mount) #(ui/render! inc-mount) true)
+             (finally (qt/destroy! win) (ui/unmount! mount) (ui/unmount! inc-mount))))
       (done))))

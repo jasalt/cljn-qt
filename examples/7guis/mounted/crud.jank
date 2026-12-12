@@ -39,7 +39,7 @@
       [:QPushButton {:object-name "create" :text "Create"
                      :on {:clicked #(swap! state (fn [s] (deselect-hidden (update s :db crud/create (person s)))))}}]
       [:QPushButton {:object-name "update" :text "Update" :enabled (some? selected)
-                     :on {:clicked #(swap! state (fn [s] (update s :db crud/update-person (:selected s) (person s))))}}]
+                     :on {:clicked #(swap! state (fn [s] (deselect-hidden (update s :db crud/update-person (:selected s) (person s)))))}}]
       [:QPushButton {:object-name "delete" :text "Delete" :enabled (some? selected)
                      :on {:clicked #(swap! state (fn [s] (deselect-hidden (update s :db crud/delete (:selected s)))))}}]
       [:QWidget {:stretch 1}]]]))
@@ -58,7 +58,7 @@
         sync! (fn [s]
                 (reset! syncing true)
                 (try (when (not= @rows (listed s))
-                       (model/reset! m #(reset! rows (listed s))))
+                       (update-rows! m rows (listed s)))
                      (model/set-current! view (row-of (:selected s)))
                      (finally (reset! syncing false))))]
     (model/attach! view m)
@@ -74,12 +74,14 @@
                    (sync! new))))
     (sync! @state)))
 
-(defn open! []
+(defn open-with! [update-rows!]
   (let [state (atom initial)
         mount (ui/mount! nil #(view state) {:watch [state]})]
-    (bind-list! state (:list (ui/ids mount)) (ui/root mount))
+    (bind-list! state (:list (ui/ids mount)) (ui/root mount) update-rows!)
     (qt/show! (ui/root mount))
     mount))
+
+(defn open! [] (open-with! (fn [m rows target] (model/reset! m #(reset! rows target)))))
 
 (defn -main [& _]
   (let [mount (atom nil)]
