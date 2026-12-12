@@ -28,7 +28,11 @@
     (assert (= "" (qt/get (w :message) :text)) "no message before submit")
     (step! #(u/click! (w :book)))
     (assert (= "You have booked a return flight from 28.02.2014 to 28.02.2014."
-               (qt/get (w :message) :text)))))
+               (qt/get (w :message) :text)))
+    ;; Switch to one-way and book in the same turn, with no render between:
+    ;; Book must read the current kind, not the last rendered one.
+    (step! #(do (u/choose! (w :kind) 0) (u/click! (w :book))))
+    (assert (= "You have booked a one-way flight on 28.02.2014." (qt/get (w :message) :text)))))
 
 (defn -main [& _]
   (u/run-check! "Flight Booker: handles, mounted and bindings"
@@ -38,10 +42,7 @@
         (try (check! win (fn [] nil))
              (check! (ui/root mount) #(ui/render! mount))
              (check! bound (fn [] nil))
-             (u/choose! (u/find! bound "kind") 0)
-             (u/click! (u/find! bound "book"))
-             (assert (= [:return :one-way] @bookings))
-             (assert (= "You have booked a one-way flight on 28.02.2014."
-                        (qt/get (u/find! bound "message") :text)))
+             ;; Only this variant takes a submit function, so only it can count calls.
+             (assert (= [:return :one-way] @bookings) "one booking per click")
              (finally (qt/destroy! bound) (qt/destroy! win) (ui/unmount! mount))))
       (done))))
