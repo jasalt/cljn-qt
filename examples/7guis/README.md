@@ -23,6 +23,17 @@ The local runner uses JIT and adds this directory to the module path. It doesn't
 | [`support/`](support) | Effects shared across styles, so no style imports another: the steady clock used by every Timer. |
 | [`checks/`](checks) | Offscreen checks. [`checks.user`](checks/user.jank) types, clicks, drags, sends mouse and key events and runs timed steps. Each GUI check runs the same steps against every approach, plus the steps that distinguish a reactive experiment. |
 
+## Implementation handoff
+
+Start with [#1: CRUD model contract and seeded traces](https://github.com/jasalt/cljn-qt/issues/1). The tester was **probed**, not integrated. No new public API or extra GUI variant is needed. From the repository root:
+
+1. Run `QT_QPA_PLATFORM=offscreen devenv shell -- examples/7guis/run checks.crud` for the baseline. Add `Qt6Test` flags in [`run`](run) and a helper in [`checks/user.jank`](checks/user.jank) to attach a fatal `QAbstractItemModelTester`. Attach it to the mounted reset model and the reactive diff model in [`checks/crud.jank`](checks/crud.jank).
+2. Drive both GUIs with the same scripted prefix and seeded create/update/delete/filter/select commands. Resolve record ids to visible rows at replay time. Cover duplicate surnames, removal of a preceding row, a deleted target (blocked, not retargeted), and a surname crossing the filter boundary.
+3. After **each** command, flush the mounted render and compare visible rows and selection against [`domain/crud.jank`](domain/crud.jank), not just against the other GUI. Update/Delete must be enabled iff a visible record is selected. A changed projection must have valid model notifications; count redundant valid refreshes separately. Use the existing row-diff fixture for an update outside the filter if the GUI cannot select that record.
+4. On an oracle failure, report the seed, step and replayable trace shortened by dropping commands. Before accepting the check, inject a wrong-row or missing-notification bug, observe failure, revert it and run `devenv shell -- examples/7guis/run checks` with the fixed seeds. Run a deliberately fatal tester violation in a separate process if testing that path.
+
+**After #1:** #2 (parse cache plus full-recompute oracle) → #9 (one drag, one undo step) → #3 → #4 → #5 → #10 → #6. [Reviewed order and scope](research-proposal.md#suggested-order) and [tracker #8](https://github.com/jasalt/cljn-qt/issues/8) give the later acceptance criteria; #7 is parked. [Reactive reading](reactive-reading.md) explains the experiments already built. The [first](research-proposal.md) and [second](research-proposal-2.md) proposals preserve alternatives and review decisions; their original recommendations are not additional backlog items. [Literature](literature.md) is the evidence record.
+
 ## Task notes
 
 **Counter.** `handles/` writes the field in the click handler. `mounted/` only increments; three clicks before a render yield `3` in **one** render because each occurrence is folded into the atom. A boolean or "latest event" signal would miss clicks. This is REScala's `fold` over an event.
@@ -81,8 +92,8 @@ Measured with the examples here. Line counts are non-blank, non-comment lines pe
 
 ## Not implemented yet
 
-- **Mounted Circle Drawer and Cells.** In both, most of the state is in a non-child Qt object: the canvas painting and menu, or table items. A mounted version would mostly duplicate `handles/` around a `ui/mount!` shell until items, models and owned effects exist (findings 2, 3 and 5).
-- **A general signals/events library.** The `reactive/` experiments are deliberately separate and example-local. None needed `hold`/`snapshot` adapters, and none of them shrank the wiring enough to justify one. The likeliest API candidates are a fold-commands pattern for windows with modal sub-interactions, and incremental notifications for `cljn-qt.model` (finding 2). Representing the count with an atom does not require REScala.
+- **Mounted Circle Drawer and Cells.** In both, most of the state is in a non-child Qt object: the canvas painting and menu, or table items. A mounted version would mostly duplicate `handles/` around a `ui/mount!` shell without better table-item and mount-owned effect support (the existing list model does not cover either task) (findings 2, 3 and 5).
+- **A general signals/events library.** The `reactive/` experiments are deliberately separate and example-local. None needed `hold`/`snapshot` adapters, and none of them shrank the wiring enough to justify one. The likeliest API candidates are a fold-commands pattern for windows with modal sub-interactions, and a row-move operation for `cljn-qt.model` (insert/remove/change notifications already exist; see #4). Representing the count with an atom does not require REScala.
 - `defclass :generated` widgets, `:moc` objects and the `:runtime` backend are alternatives for virtual overrides and Qt-visible properties. None of the tasks needs them yet.
 
 API references: [core](../../docs/qt-api/core.md), [declarative UI](../../docs/qt-api/ui.md), [typed native access](../../docs/qt-api/native.md), [model](../../docs/qt-api/model.md), [paint](../../docs/qt-api/paint.md), [class backends](../../docs/qt-api/class.md).

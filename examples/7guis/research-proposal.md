@@ -1,3 +1,7 @@
+# Research proposal and review
+
+For implementation, start at the [current handoff](README.md#implementation-handoff) and [reviewed order](#suggested-order). The original proposal below is retained alongside its review notes.
+
 Generated with kimi-3.1-pro
 
 > "Read examples/7guis/ current implementations and the related research. Don't focus on code review but structural improvement ideas of the experiment setting or worthwhile new variants that the cljn-qt binding development could make possible to produce in this unique setting with direct interop with C++ from functional language. Consider full implementation a draft and imagine plausible new approaches for UI development that could be suitable here."

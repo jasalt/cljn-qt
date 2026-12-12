@@ -1,5 +1,7 @@
 # Research proposal 2: gaps beyond the literature scan
 
+Design review, not a second implementation queue. See the [current handoff](README.md#implementation-handoff) for the next change and its acceptance checks.
+
 > **Review status (2026-12-12).** An external review of `research-proposal.md` §6 and [literature.md](literature.md). Each paper claim below was checked against the full text (paths in [literature.md](literature.md)), and each cljn-qt claim against the code and `docs/qt-api/`. Notes marked **Review** give the result. Summary: the paper readings are mostly accurate, and several correct our earlier summary. Most proposals fold into existing issues as checks rather than new tracks. Native specialization, lowering, static analysis and the workbench conflict with "evidence before API" at 7GUIs scale and are parked with [#7](https://github.com/jasalt/cljn-qt/issues/7).
 
 Yes. The current plan is strong on **individual UI semantics**—propagation, models, constraints, gestures, effects, and reload—but the full papers suggest several larger gaps: **incremental computation beyond Cells, non-atomic evolution, composition, and the programming system itself**.
