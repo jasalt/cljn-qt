@@ -1,12 +1,7 @@
 (ns reactive.timer
   "A fixed input stream folded into one state. No history or signal runtime."
-  (:require [domain.timer :as timer] [cljn-qt.ui :as ui]
-            [cljn-qt.core :as qt] [cljn-qt.native :as n]))
-
-(cpp/raw "#include <chrono>
-inline double sevenguis_steady_seconds() {
-  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}")
+  (:require [domain.timer :as timer] [handles.timer :refer [now-seconds]]
+            [cljn-qt.ui :as ui] [cljn-qt.core :as qt] [cljn-qt.native :as n]))
 
 (defn initial [at] (assoc timer/initial :at at))
 
@@ -16,7 +11,7 @@ inline double sevenguis_steady_seconds() {
     (case kind :tick s :reset (timer/reset s) :duration (timer/set-duration s value))))
 
 (defn open!
-  ([] (open! #(cpp/sevenguis_steady_seconds)))
+  ([] (open! now-seconds))
   ([clock]
    (let [state (atom (initial (clock)))
          send! (fn [kind value] (swap! state step [(clock) kind value]))

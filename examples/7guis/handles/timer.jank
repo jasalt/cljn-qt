@@ -4,7 +4,14 @@
    is parented to the window, so closing the window stops it."
   (:require [domain.timer :as timer] [cljn-qt.core :as qt] [cljn-qt.native :as n]))
 
-(defn now-seconds [] (/ (double (cpp/jank.runtime.current_time)) 1.0e9))
+;; Not jank.runtime.current_time: it reads high_resolution_clock, which is
+;; system_clock on libstdc++ and jumps when the wall clock is adjusted.
+(cpp/raw "#include <chrono>
+inline double sevenguis_steady_seconds() {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}")
+
+(defn now-seconds [] (cpp/sevenguis_steady_seconds))
 
 (defn open! []
   (let [win (qt/make :QWidget {:layout :vbox :window-title "Timer"})
