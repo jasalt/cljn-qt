@@ -1,0 +1,41 @@
+(ns support.trace
+  "Seeded command generation and shrinking for the trace checks.
+   ClojureNative's rand is seeded once from std::random_device, so a
+   failing trace couldn't be regenerated from its seed with it.")
+
+(defn next-seed
+  "The next state of a linear congruential generator (glibc's constants)."
+  [x]
+  (mod (+ (* 1103515245 x) 12345) 2147483648))
+
+(defn pick
+  "An element of coll chosen by generator state x (its high bits)."
+  [x coll]
+  (nth coll (mod (quot x 65536) (count coll))))
+
+(defn generate
+  "n commands from seed. (command x state) returns a command chosen with
+   generator state x; (step state command) gives the next state, so
+   commands can depend on what earlier ones did."
+  [seed n state command step]
+  (loop [x (next-seed seed) s state out []]
+    (if (= n (count out))
+      out
+      (let [cmd (command x s)]
+        (recur (next-seed (next-seed (next-seed x))) (step s cmd) (conj out cmd))))))
+
+(defn rng
+  "Generator states for one command: three values derived from x, so a
+   command can make independent choices."
+  [x]
+  (take 3 (iterate next-seed x)))
+
+(defn shrink
+  "Drop single commands from trace (a vector) while (fails? trace) holds.
+   The result still fails, and no single command can be dropped from it."
+  [trace fails?]
+  (loop [t trace i 0]
+    (if (>= i (count t))
+      t
+      (let [shorter (into (subvec t 0 i) (subvec t (inc i)))]
+        (if (fails? shorter) (recur shorter i) (recur t (inc i)))))))

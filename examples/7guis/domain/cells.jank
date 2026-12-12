@@ -8,8 +8,10 @@
      =add(A1, 3)      function call: add sub mul div mod sum prod
      =sum(A0:A9)      range (column-major rectangle)
 
-   A sheet is {:formulas {[col row] text}, :values {[col row] value},
-   :deps {[col row] #{cells it reads}}, :users {[col row] #{cells reading it}}}.
+   A sheet is {:formulas {[col row] text}, :parsed {[col row] expression},
+   :values {[col row] value}, :deps {[col row] #{cells it reads}},
+   :users {[col row] #{cells reading it}}}. A formula is parsed once, when
+   it is edited; propagation evaluates the stored expression.
    Editing one cell re-evaluates only that cell and, transitively, the cells
    whose inputs changed value."
   (:require [clojure.string :as str]))
@@ -20,7 +22,7 @@
 (defn col-name [c] (str (char (+ 65 c))))
 (defn cell-name [[c r]] (str (col-name c) r))
 
-(def empty-sheet {:formulas {} :values {} :deps {} :users {}})
+(def empty-sheet {:formulas {} :parsed {} :values {} :deps {} :users {}})
 
 ;; --- parsing ---------------------------------------------------------------
 
@@ -161,12 +163,13 @@
             :else (recur (conj seen x) (into (vec more) (get-in sheet [:deps x]))))
       false)))
 
+(defn value [sheet cell] (get-in sheet [:values cell]))
+
 (defn- set-value [sheet cell v]
   (if (nil? v) (update sheet :values dissoc cell) (assoc-in sheet [:values cell] v)))
 
 (defn- recompute [sheet cell]
-  (let [e (parse (get-in sheet [:formulas cell]))]
-    (evaluate e #(get-in sheet [:values %]))))
+  (evaluate (get-in sheet [:parsed cell] [:empty]) #(get-in sheet [:values %])))
 
 (defn- propagate
   "Re-evaluate the users of changed cells, breadth first, until no value
@@ -209,10 +212,10 @@
                   [(set-value s c v) (conj changed c) trace]))))
           [sheet (set roots) []] (users-in-order sheet roots)))
 
-(defn- edit-with
-  "Set cell's formula text and propagate. Returns {:sheet :changed :evaluated}:
-   the cells whose value changed (cell included when it did) and every cell
-   evaluated, in order."
+(defn- edit-one
+  "Set cell's formula text and propagate. A formula that would close a
+   reference cycle is stored as [:error \"cycle\"] with no dependencies, and
+   the cell joins :cyclic."
   [propagate! sheet cell text]
   (let [e (parse text)
         old-deps (get-in sheet [:deps cell] #{})
@@ -221,7 +224,9 @@
         e (if cyclic? [:error "cycle"] e)
         new-deps (if cyclic? #{} new-deps)
         sheet (-> sheet
+                  (update :cyclic (fnil (if cyclic? conj disj) #{}) cell)
                   (assoc-in [:formulas cell] text)
+                  (assoc-in [:parsed cell] e)
                   (assoc-in [:deps cell] new-deps))
         sheet (reduce (fn [s d] (update-in s [:users d] disj cell)) sheet old-deps)
         sheet (reduce (fn [s d] (update-in s [:users d] (fnil conj #{}) cell)) sheet new-deps)
@@ -231,11 +236,69 @@
       (let [[sheet changed evaluated] (propagate! (set-value sheet cell new) [cell])]
         {:sheet sheet :changed changed :evaluated (into [cell] evaluated)}))))
 
+(defn- breaks-free
+  "A cell marked cyclic whose formula no longer closes a cycle, or nil."
+  [sheet]
+  (first (filter (fn [c] (not-any? #(or (= % c) (reaches? sheet % c))
+                                   (references (parse (get-in sheet [:formulas c])))))
+                 (sort (:cyclic sheet)))))
+
+(defn- edit-with
+  "Set cell's formula text and propagate. Returns {:sheet :changed :evaluated}:
+   the cells whose value changed (cell included when it did) and every cell
+   evaluated, in order. An edit can break a cycle that another cell closed;
+   that cell is then rewired from its formula, as if edited again."
+  [propagate! sheet cell text]
+  (loop [{s :sheet :as r} (edit-one propagate! sheet cell text)]
+    (if-let [c (breaks-free s)]
+      (let [r2 (edit-one propagate! s c (get-in s [:formulas c]))]
+        (recur (assoc r2 :changed (into (:changed r) (:changed r2))
+                         :evaluated (into (:evaluated r) (:evaluated r2)))))
+      (assoc r :changed (set (filter #(not= (value sheet %) (value s %)) (:changed r)))))))
+
 (defn edit [sheet cell text] (edit-with propagate sheet cell text))
 
 (defn edit-ordered [sheet cell text] (edit-with propagate-ordered sheet cell text))
 
-(defn value [sheet cell] (get-in sheet [:values cell]))
+(defn- topological
+  "[order leftover]: cells of graph (cell -> #{inputs within graph}) with
+   each input before its users, and the cells left unordered because they
+   are on, or downstream of, a cycle."
+  [graph]
+  (let [users (reduce-kv (fn [m c ins] (reduce #(update %1 %2 (fnil conj []) c) m ins)) {} graph)]
+    (loop [pending (into {} (map (fn [[c ins]] [c (count ins)])) graph)
+           ready (into (sorted-set) (keep (fn [[c n]] (when (zero? n) c))) pending)
+           order []]
+      (if-let [c (first ready)]
+        (let [[pending ready] (reduce (fn [[p r] u]
+                                        (let [n (dec (p u))]
+                                          [(assoc p u n) (if (zero? n) (conj r u) r)]))
+                                      [(dissoc pending c) (disj ready c)] (users c))]
+          (recur pending ready (conj order c)))
+        [order (set (keys pending))]))))
+
+(defn cycle-closing
+  "Cells whose formula was refused because it would close a reference cycle.
+   Which cell of a cycle that is depends on edit order: the one edited last."
+  [sheet]
+  (:cyclic sheet #{}))
+
+(defn recompute-all
+  "Values of every cell, evaluated in dependency order from formulas alone,
+   except that the cycle-closing cells are [:error \"cycle\"]: the oracle the
+   incremental edits must agree with. Cells reading those cells see the
+   error. Throws if a cycle remains without a cycle-closing cell on it."
+  [formulas cycle-closing]
+  (let [parsed (into {} (map (fn [[c t]] [c (if (cycle-closing c) [:error "cycle"] (parse t))])) formulas)
+        graph (into {} (map (fn [[c e]] [c (set (filter parsed (references e)))])) parsed)
+        [order leftover] (topological graph)]
+    (when (seq leftover)
+      (throw (ex-info "recompute-all: unbroken cycle" {:cells (sort leftover)})))
+    (reduce (fn [values c]
+              (let [v (evaluate (parsed c) #(get values %))]
+                (if (nil? v) values (assoc values c v))))
+            {} order)))
+
 (defn formula [sheet cell] (get-in sheet [:formulas cell] ""))
 
 (def example

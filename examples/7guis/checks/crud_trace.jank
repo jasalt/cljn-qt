@@ -11,7 +11,7 @@
    failure, the trace is shortened by dropping single commands while it
    still fails, and the seed, step and shortened trace are reported."
   (:require [domain.crud :as crud] [handles.crud :as h] [mounted.crud :as m]
-            [reactive.crud :as r] [checks.user :as u]
+            [reactive.crud :as r] [checks.user :as u] [support.trace :as tr]
             [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.model :as model]
             [cljn-qt.native :as n]))
 
@@ -85,24 +85,22 @@
 (def ^:private surnames ["Mustermann" "Muller" "Tisch" "Emil" "Mu" ""])
 (def ^:private prefixes ["" "" "m" "mu" "mus" "t" "e" "x"])
 
-(defn- lcg [x] (mod (+ (* 1103515245 x) 12345) 2147483648))
+(defn- command
+  "Select ids range over every id handed out so far, so deleted and
+   filtered-out targets occur."
+  [x s]
+  (let [[_ x1 x2] (tr/rng x)
+        pick tr/pick]
+    (case (pick x [:create :update :update :delete :filter :select :select :select])
+      :create [:create (pick x1 names) (pick x2 surnames)]
+      :update [:update (pick x1 names) (pick x2 surnames)]
+      :delete [:delete]
+      :filter [:filter (pick x1 prefixes)]
+      :select [:select (pick x1 (vec (range (:next-id (:db s)))))])))
 
-(defn- suffix
-  "n commands from seed. Select ids range over every id handed out so far,
-   so deleted and filtered-out targets occur."
-  [seed n]
-  (loop [x (lcg seed) s (second (reduce (fn [[_ s] c] (step s c)) [nil initial] prefix)) out []]
-    (if (= n (count out))
-      out
-      (let [x1 (lcg x) x2 (lcg x1) x3 (lcg x2)
-            pick (fn [y coll] (nth coll (mod (quot y 65536) (count coll))))
-            cmd (case (pick x [:create :update :update :delete :filter :select :select :select])
-                  :create [:create (pick x1 names) (pick x2 surnames)]
-                  :update [:update (pick x1 names) (pick x2 surnames)]
-                  :delete [:delete]
-                  :filter [:filter (pick x1 prefixes)]
-                  :select [:select (pick x1 (vec (range (:next-id (:db s)))))])]
-        (recur x3 (second (step s cmd)) (conj out cmd))))))
+(defn- suffix [seed n]
+  (tr/generate seed n (second (reduce (fn [[_ s] c] (step s c)) [nil initial] prefix))
+               command (fn [s c] (second (step s c)))))
 
 ;; --------------------------------------------------------------- systems
 
@@ -239,23 +237,13 @@
              (or failure (recur s' more (inc i))))))
        (finally (doseq [{:keys [close!]} syss] (close!)))))))
 
-(defn shrink
-  "Drop single commands from trace while it still fails; the result fails
-   and no single command can be dropped from it."
-  [trace fails?]
-  (loop [t trace i 0]
-    (if (>= i (count t))
-      t
-      (let [shorter (into (subvec t 0 i) (subvec t (inc i)))]
-        (if (fails? shorter) (recur shorter i) (recur t (inc i)))))))
-
 (defn check-trace
   "nil or a report {:seed :failure :trace}, with the trace cut after the
    failing step and shortened."
   [seed trace stats mutant]
   (when-let [{:keys [step] :as failure} (run-trace trace stats mutant)]
     (let [cut (subvec trace 0 (inc step))
-          short (shrink cut #(some? (run-trace % (atom {}) mutant)))]
+          short (tr/shrink cut #(some? (run-trace % (atom {}) mutant)))]
       {:seed seed :failure failure :trace short :final (run-trace short (atom {}) mutant)})))
 
 (defn- report! [{:keys [seed failure trace final]}]

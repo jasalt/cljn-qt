@@ -1,0 +1,110 @@
+(ns checks.cells-oracle
+  "Seeded Cells edit sequences against full recomputation. After each edit,
+   domain.cells/edit and edit-ordered must hold the values that
+   recompute-all derives from the formulas alone, and :changed must be
+   exactly the cells whose value changed. Which cell of a cycle shows
+   #cycle depends on edit order, so the oracle takes the refused
+   (cycle-closing) cells from the sheet and checks them separately: each
+   one's formula must close a cycle with the formulas in force, and no
+   cycle may remain without one. Edits stay in a 3x3 corner so
+   references, ranges, cycles, errors and mod/div by zero are frequent.
+   On a failure the seed, step and a shortened edit trace are reported."
+  (:require [domain.cells :as c] [support.trace :as tr]))
+
+(def seeds (range 1 41))
+(def length 30)
+
+(def ^:private refs ["A0" "A1" "A2" "B0" "B1" "B2" "C0" "C1" "C2"])
+(def ^:private cells (vec (for [col (range 3) row (range 3)] [col row])))
+
+(defn- formula [x]
+  (let [[x1 x2 x3] (tr/rng x)
+        r #(tr/pick % refs)]
+    (case (tr/pick x [:num :num :text :empty :ref :ref :add :sum :div :mod :junk])
+      :num (str (tr/pick x1 [0 1 2 -3 2.5]))
+      :text "hi"
+      :empty ""
+      :ref (str "=" (r x1))
+      :add (str "=add(" (r x1) ", " (r x2) ")")
+      :sum (str "=sum(" (r x1) ":" (r x2) ")")
+      :div (str "=div(" (r x1) ", " (r x2) ")")
+      :mod (str "=mod(" (r x1) ", " (tr/pick x3 ["0" "2" (r x2)]) ")")
+      :junk "=add(A0,")))
+
+(defn- command [x _]
+  (let [[_ x1] (tr/rng x)]
+    [(tr/pick (tr/next-seed (tr/next-seed (tr/next-seed x1))) cells) (formula x1)]))
+
+(defn- diff [a b]
+  (into {} (keep (fn [k] (when (not= (get a k) (get b k)) [(c/cell-name k) {:oracle (get a k) :incremental (get b k)}])))
+        (into (set (keys a)) (keys b))))
+
+(defn run-trace
+  "nil, or the first step where an incremental sheet disagrees with full
+   recomputation."
+  [trace]
+  (loop [sheets {:edit c/empty-sheet :edit-ordered c/empty-sheet} i 0 [[cell text :as cmd] & more] trace]
+    (when cmd
+      (let [results {:edit (c/edit (:edit sheets) cell text)
+                     :edit-ordered (c/edit-ordered (:edit-ordered sheets) cell text)}
+            failure (some (fn [[k {:keys [sheet changed]}]]
+                            (let [before (:values (get sheets k))
+                                  moved (set (filter #(not= (get before %) (get (:values sheet) %))
+                                                     (into (set (keys before)) (keys (:values sheet)))))
+                                  closing (c/cycle-closing sheet)
+                                  want (try (c/recompute-all (:formulas sheet) closing)
+                                            (catch cpp/jank.runtime.object_ref e (ex-data e)))
+                                  needless (filter #(map? (try (c/recompute-all (:formulas sheet) (disj closing %))
+                                                               (catch cpp/jank.runtime.object_ref _ nil)))
+                                                   closing)]
+                              (cond (contains? want :cells)
+                                    {:step i :edit cmd :variant k :unbroken-cycle (:cells want)}
+                                    (seq needless)
+                                    {:step i :edit cmd :variant k :refused-without-cycle (mapv c/cell-name needless)}
+                                    (not= want (:values sheet))
+                                    {:step i :edit cmd :variant k :diff (diff want (:values sheet))}
+                                    (not= moved changed)
+                                    {:step i :edit cmd :variant k :changed changed :moved moved})))
+                          results)]
+        (or failure
+            (recur (into {} (map (fn [[k r]] [k (:sheet r)])) results) (inc i) more))))))
+
+(defn -main [& _]
+  ;; The oracle itself, on cases with known values.
+  (assert (= {[0 0] [:error "cycle"] [1 0] [:error "cycle"] [2 0] [:error "cycle"] [3 0] 1.0}
+             (c/recompute-all {[0 0] "=B0" [1 0] "=A0" [2 0] "=A0" [3 0] "1"} #{[1 0]})))
+  (assert (= {[0 0] 1.0 [1 0] 2.0 [2 0] 3.0}
+             (c/recompute-all {[2 0] "=add(B0, 1)" [1 0] "=add(A0, 1)" [0 0] "1"} #{})))
+  ;; A refused formula is reconsidered once the cycle it closed is broken.
+  (let [s (reduce (fn [s [cell text]] (:sheet (c/edit s cell text))) c/empty-sheet
+                  [[[0 0] "=B0"] [[1 0] "=A0"] [[0 0] "5"]])]
+    (assert (= 5.0 (c/value s [1 0])) (pr-str (:values s)))
+    (assert (empty? (c/cycle-closing s))))
+  ;; The check must be able to fail: an edit that skips propagation.
+  (let [skip (fn [trace] (some? (run-trace (map (fn [[cell text]] [cell text]) trace))))]
+    (with-redefs [c/edit (fn [sheet cell text]
+                           {:sheet (-> sheet (assoc-in [:formulas cell] text)
+                                       (assoc-in [:values cell] (c/evaluate (c/parse text) #(get-in sheet [:values %]))))
+                            :changed #{cell}})]
+      (assert (skip [[[0 0] "1"] [[1 0] "=A0"] [[0 0] "2"]]) "a non-propagating edit passed")))
+  (let [evaluated (atom 0) edits (atom 0) nonempty (atom 0)]
+    (doseq [seed seeds]
+      (let [trace (tr/generate seed length nil command (fn [s _] s))]
+        (when-let [failure (run-trace trace)]
+          (let [cut (subvec trace 0 (inc (:step failure)))
+                short (tr/shrink cut #(some? (run-trace %)))]
+            (println "Cells oracle failed: seed" seed "step" (:step failure))
+            (println "  failure:" (pr-str failure))
+            (println "  shortened trace:" (pr-str (mapv (fn [[cell text]] [(c/cell-name cell) text]) short)))
+            (println "  shortened failure:" (pr-str (run-trace short)))
+            (throw (ex-info "Cells oracle failed" {:seed seed :trace short}))))
+        (reduce (fn [s [cell text]]
+                  (let [{:keys [sheet] :as r} (c/edit s cell text)]
+                    (swap! evaluated + (count (:evaluated r)))
+                    (swap! edits inc)
+                    (swap! nonempty + (count (filter #(not= "" (second %)) (:formulas sheet))))
+                    sheet))
+                c/empty-sheet trace)))
+    (println "  " @edits "edits (" (count seeds) "seeds x" length "):" @evaluated
+             "cells evaluated by edit; summed over edits," @nonempty "non-empty cells"))
+  (println "Cells: incremental edits agree with full recomputation passed"))

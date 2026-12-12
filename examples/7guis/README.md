@@ -20,14 +20,15 @@ The local runner uses JIT and adds this directory to the module path. It doesn't
 | [`handles/`](handles) | Imperative: `qt/make` (or `ui/build` once for a static layout), `qt/on!`, `qt/set!`. Widgets, or an atom beside them, hold state; handlers write whichever widgets change. |
 | [`mounted/`](mounted) | Reconciled: one atom per window, a view function of it, `ui/mount! … {:watch [state]}`. Handlers only update the atom. |
 | [`reactive/`](reactive) | One experiment per task, each a variation of a named baseline rather than a shared library. Timer and CRUD vary `mounted/`; Circle Drawer and Cells vary `handles/` and reuse its widgets; Flight sits between the two. See [Reactive experiments](#reactive-experiments). |
-| [`support/`](support) | Effects shared across styles, so no style imports another: the steady clock used by every Timer. |
+| [`support/`](support) | Effects shared across styles, so no style imports another: the steady clock used by every Timer. Also the seeded command generator and trace shrinking used by the trace checks. |
+| [`bench/`](bench) | Measurements run by hand, not checks: [`bench.cells`](bench/cells.jank) times and counts a full-sheet Cells edit. |
 | [`checks/`](checks) | Offscreen checks. [`checks.user`](checks/user.jank) types, clicks, drags, sends mouse and key events, runs timed steps and attaches a fatal `QAbstractItemModelTester` to a model. Each GUI check runs the same steps against every approach, plus the steps that distinguish a reactive experiment. [`checks.crud-trace`](checks/crud_trace.jank) replays seeded command traces against a pure oracle. |
 
 ## Implementation handoff
 
-[#1](https://github.com/jasalt/cljn-qt/issues/1) is done: see [CRUD traces](#task-notes). Next is [#2: Cells parse cache and full-recompute oracle](https://github.com/jasalt/cljn-qt/issues/2). Reuse the seeded generator and shrinking in [`checks.crud-trace`](checks/crud_trace.jank) for random edit sequences.
+[#1](https://github.com/jasalt/cljn-qt/issues/1) and steps 1–2 of [#2](https://github.com/jasalt/cljn-qt/issues/2) are done: see [CRUD traces](#task-notes) and [Cells oracle](#task-notes). The pull-based Cells variant (#2 step 3) is a separate decision. It needs a table model, which is [#4](https://github.com/jasalt/cljn-qt/issues/4). Next is [#9: drag circles as one undoable gesture](https://github.com/jasalt/cljn-qt/issues/9). [`support.trace`](support/trace.jank) has the seeded generator and shrinking for its command traces.
 
-**After #2:** #9 (one drag, one undo step) → #3 → #4 → #5 → #10 → #6. [Reviewed order and scope](research-proposal.md#suggested-order) and [tracker #8](https://github.com/jasalt/cljn-qt/issues/8) give the later acceptance criteria; #7 is parked. [Reactive reading](reactive-reading.md) explains the experiments already built. The [first](research-proposal.md) and [second](research-proposal-2.md) proposals preserve alternatives and review decisions; their original recommendations are not additional backlog items. [Literature](literature.md) is the evidence record.
+**After #9:** → #3 → #4 → #5 → #10 → #6. [Reviewed order and scope](research-proposal.md#suggested-order) and [tracker #8](https://github.com/jasalt/cljn-qt/issues/8) give the later acceptance criteria; #7 is parked. [Reactive reading](reactive-reading.md) explains the experiments already built. The [first](research-proposal.md) and [second](research-proposal-2.md) proposals preserve alternatives and review decisions; their original recommendations are not additional backlog items. [Literature](literature.md) is the evidence record.
 
 ## Task notes
 
@@ -46,6 +47,18 @@ The local runner uses JIT and adds this directory to the module path. It doesn't
 **Circle Drawer** (`handles/` and `reactive/`). The canvas is a `cljn-qt.paint` widget. Input arrives through `qt/on-event!`, the menu is a native `QMenu`, and the diameter dialog is built with `ui/build`. Undo comes from persistent data: [`domain.circles`](domain/circles.jank) keeps the history as a vector of circle vectors. The dialog previews a diameter outside the history and commits once when it closes. The check drags the slider twice and requires a single undo to restore the original circle. Undo and Redo are disabled while a preview is open. The selection is derived from the last pointer position, so leaving the canvas, undo and redo can't leave a removed or distant circle gray. The paint API has no ellipse or fill command, so circles are 48-segment polylines and the selection fill is a thick ring.
 
 **Cells** (`handles.cells` and `reactive.cells`). A `QTableWidget` shows values. Double-click swaps in the formula and opens Qt's editor; Escape restores the value through the delegate's `closeEditor`. On commit, [`domain.cells/edit`](domain/cells.jank) rewires dependencies and returns the cells whose values changed. Only those cells are rewritten, with signals blocked. The domain check shows that its breadth-first propagation is **not glitch-free**: in a diamond, one cell is evaluated twice and sees an old input once. That intermediate value never reaches Qt, because the table receives only the final sheet.
+
+**Cells oracle** ([`checks.cells-oracle`](checks/cells_oracle.jank)). A formula is parsed once when edited and stored under `:parsed`; propagation evaluates the stored expression. `domain.cells/recompute-all` evaluates a whole sheet from formulas alone in dependency order. Forty seeded sequences of 30 edits run in a 3×3 corner, so references, ranges, cycles, errors and `mod`/`div` by zero are frequent. After each edit, `edit` and `edit-ordered` must hold the recomputed values, and `:changed` must be exactly the cells whose value changed. Which cell of a cycle shows `#cycle` depends on edit order. The oracle therefore takes the refused cells from the sheet and requires each one to close a cycle under the formulas in force, and no cycle to remain without a refused cell. The oracle found a real bug: a refused formula stayed refused after its cycle was broken, so `A0 = B0`, `B0 = A0`, `A0 = 5` left B0 as `#cycle` until it was edited again. An edit now rewires refused cells whose cycle it broke. An injected bug that skips cells with two inputs in `edit-ordered` failed at seed 2 and shrank to four edits. Over the 1200 seeded edits, `edit` evaluated 1847 cells in total, while the sheets held 7554 non-empty cells summed over edits. [Bock et al.](literature.md)' minimal cost is that evaluation count, since the formulas have no `IF`.
+
+Full-sheet edit ([`bench.cells`](bench/cells.jank), JIT, best of three; 26×100 formula chains from A0, so all 2600 cells change):
+
+| | Parses per edit | `edit` | `edit-ordered` |
+|---|---|---|---|
+| Before (re-parse on evaluation) | 2600 | 141 ms | 154 ms |
+| After (`:parsed`) | 1 | 36–41 ms | 39–42 ms |
+| `recompute-all` (parses every cell) | 2600 | 173–177 ms | |
+
+Parsing all 2599 formulas alone takes about 111 ms. With parsing removed, the two propagation orders are within noise of each other on this chain sheet. A push/pull timing would now compare evaluation strategies rather than parse caching.
 
 ## Reactive experiments
 

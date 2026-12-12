@@ -1,0 +1,39 @@
+(ns bench.cells
+  "Cost of a Cells edit on a 26x100 sheet where every cell is a formula and
+   each column is a chain from A0, so editing A0 changes all 2600 cells.
+   Reports counts (cells evaluated, formulas parsed) next to milliseconds:
+   counts don't depend on the machine. Not a check; run it by hand:
+     examples/7guis/run bench.cells"
+  (:require [domain.cells :as c] [support.clock :as clock]))
+
+(def chain
+  (vec (for [col (range c/columns) row (range c/rows)
+             :when (not= [col row] [0 0])]
+         [[col row] (if (zero? row)
+                      (str "=add(" (c/col-name (dec col)) "0, 1)")
+                      (str "=add(" (c/col-name col) (dec row) ", 1)"))])))
+
+(defn- ms [f]
+  (let [t0 (clock/now-seconds) r (f)]
+    [r (* 1000 (- (clock/now-seconds) t0))]))
+
+(defn- best-of [n f]
+  (let [runs (repeatedly n #(ms f))]
+    [(first (first runs)) (apply min (map second runs))]))
+
+(defn -main [& _]
+  (let [base (c/load-cells c/empty-sheet (into [[[0 0] "1"]] chain))
+        texts (mapv second chain)]
+    (println "cells:" (count (:values base)))
+    (let [[_ t] (best-of 3 #(doall (map c/parse texts)))]
+      (println (format "parse 2599 formulas: {} ms" (long t))))
+    (doseq [[label f] [["edit" c/edit] ["edit-ordered" c/edit-ordered]]]
+      (let [[r t] (best-of 3 #(f base [0 0] "2"))
+            parses (atom 0)
+            parse c/parse]
+        (with-redefs [c/parse (fn [s] (swap! parses inc) (parse s))]
+          (f base [0 0] "2"))
+        (println (format "{} A0: {} ms, {} evaluated, {} changed, {} parsed"
+                         label (long t) (count (:evaluated r)) (count (:changed r)) @parses))))
+    (let [[r t] (best-of 3 #(c/recompute-all (:formulas base) #{}))]
+      (println (format "recompute-all: {} ms, {} values, {} parsed" (long t) (count r) (count (:formulas base)))))))
