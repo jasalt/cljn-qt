@@ -1,0 +1,36 @@
+(ns handles.timer
+  "Timer, imperative: a QTimer wakes the handler, which samples a monotonic
+   clock, advances the domain state and writes gauge and label. The QTimer
+   is parented to the window, so closing the window stops it."
+  (:require [domain.timer :as timer] [cljn-qt.core :as qt] [cljn-qt.native :as n]))
+
+(defn now-seconds [] (/ (double (cpp/jank.runtime.current_time)) 1.0e9))
+
+(defn open! []
+  (let [win (qt/make :QWidget {:layout :vbox :window-title "Timer"})
+        gauge (qt/make :QProgressBar {:object-name "gauge" :minimum 0 :maximum 1000 :text-visible false} win)
+        label (qt/make :QLabel {:object-name "elapsed"} win)
+        slider (qt/make :QSlider {:object-name "duration" :orientation :horizontal :minimum 0
+                                  :maximum (timer/->slider timer/max-duration)
+                                  :value (timer/->slider (:duration timer/initial))} win)
+        reset (qt/make :QPushButton {:object-name "reset" :text "Reset"} win)
+        ticker (qt/make :QTimer {:interval timer/tick-ms} win)
+        state (atom timer/initial)
+        last (atom (now-seconds))
+        show! (fn [s]
+                (qt/set! gauge :value (long (* 1000 (timer/progress s))))
+                (qt/set! label :text (timer/label s)))]
+    ;; A timeout is a wakeup, not a measured interval: use the clock.
+    (qt/on! ticker :timeout
+            (fn [] (let [t (now-seconds) dt (- t @last)]
+                     (reset! last t)
+                     (show! (swap! state timer/tick dt)))))
+    ;; valueChanged, not sliderReleased: the gauge follows the drag.
+    (qt/on! slider :value-changed #(show! (swap! state timer/set-duration (timer/<-slider %))))
+    (qt/on! reset :clicked #(show! (swap! state timer/reset)))
+    (show! @state)
+    (n/with [t QTimer ticker] (cpp/.start t))
+    (qt/show! win)
+    win))
+
+(defn -main [& _] (qt/run! open!))

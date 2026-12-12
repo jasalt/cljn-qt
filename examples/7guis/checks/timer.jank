@@ -1,0 +1,38 @@
+(ns checks.timer
+  "Timer behaviour over real time: progress, stop at the duration, resume
+   when the duration is raised, reset while running."
+  (:require [handles.timer :as h] [mounted.timer :as m] [checks.user :as u]
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+
+(defn- seconds [root] (parse-double (re-find #"[\d.]+" (qt/get (u/find! root "elapsed") :text))))
+(defn- gauge [root] (qt/get (u/find! root "gauge") :value))
+
+(defn steps
+  "Steps 300 ms apart, checking one window."
+  [root render!]
+  (let [slider #(u/find! root "duration")
+        seen (atom {})]
+    [;; Start from zero: compilation before the event loop counts as time.
+     ;; Then shorten to 0.2 s by dragging: it fills, then stops.
+     #(do (u/click! (u/find! root "reset")) (u/drag! (slider) 2))
+     #(do (assert (= 0.2 (seconds root)) (str "stopped at duration: " (seconds root)))
+          (assert (= 1000 (gauge root))))
+     ;; Raising the duration resumes from where it stopped.
+     #(do (assert (= 0.2 (seconds root)) "no time accrues while stopped")
+          (u/drag! (slider) 300))
+     #(do (assert (< 0.3 (seconds root) 1.5) (str "resumed: " (seconds root)))
+          (assert (< 0 (gauge root) 1000))
+          (u/click! (u/find! root "reset"))
+          (render!)
+          (swap! seen assoc :after-reset (seconds root)))
+     #(do (assert (= 0.0 (:after-reset @seen)) "reset is immediate")
+          (assert (< 0.0 (seconds root) 1.0) "still running after reset"))]))
+
+(defn -main [& _]
+  (u/run-check! "Timer: both approaches"
+    (fn [done]
+      (let [win (h/open!) mount (m/open!)
+            all (interleave (steps win (fn [] nil))
+                            (steps (ui/root mount) #(ui/render! mount)))]
+        (u/steps! 150 all
+                  (fn [] (qt/destroy! win) (ui/unmount! mount) (done)))))))
