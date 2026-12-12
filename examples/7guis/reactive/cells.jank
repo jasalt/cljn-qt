@@ -1,0 +1,5 @@
+(ns reactive.cells
+  "Use the same table and formula language; change only propagation order."
+  (:require [domain.cells :as cells] [handles.cells :as table] [cljn-qt.core :as qt]))
+
+(defn -main [& _] (qt/run! #(table/open-with! cells/edit-ordered)))

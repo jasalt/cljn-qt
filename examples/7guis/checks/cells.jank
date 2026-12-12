@@ -19,10 +19,10 @@
     (u/key! editor :return)))
 
 (defn -main [& _]
-  (u/run-check! "Cells: handles"
+  (u/run-check! "Cells: breadth-first and dependency-ordered"
     (fn [done]
-      (let [win (h/open!)
-            table (u/find! win "cells")
+      (doseq [win [(h/open!) (h/open-with! cells/edit-ordered)]]
+       (let [table (u/find! win "cells")
             shown #(h/cell-text table %)
             sheet (qt/state win :sheet)]
         (try
@@ -56,5 +56,5 @@
           ;; Clearing a referenced cell.
           (edit! table [0 0] "")
           (assert (= "" (shown [0 0])))
-          (finally (qt/destroy! win))))
+          (finally (qt/destroy! win)))))
       (done))))

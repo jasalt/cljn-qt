@@ -170,11 +170,34 @@
         (recur sheet queue changed evaluated))
       [sheet changed evaluated])))
 
-(defn edit
+(defn- users-in-order [sheet roots]
+  ;; Reverse DFS postorder on user edges puts each input before its users.
+  ;; Keep the stack explicit: a sheet may have a long chain of references.
+  (loop [stack (mapv #(vector % false) roots) seen #{} order ()]
+    (if-let [[c exiting?] (peek stack)]
+      (let [rest-stack (pop stack)]
+        (cond exiting? (recur rest-stack seen (conj order c))
+              (seen c) (recur rest-stack seen order)
+              :else (recur (into (conj rest-stack [c true])
+                                 (map #(vector % false) (sort (get-in sheet [:users c]))))
+                           (conj seen c) order)))
+      order)))
+
+(defn- propagate-ordered [sheet roots]
+  (reduce (fn [[s changed trace :as result] c]
+            (if (or (changed c) (not-any? changed (get-in s [:deps c])))
+              result
+              (let [v (recompute s c) trace (conj trace c)]
+                (if (= v (get-in s [:values c]))
+                  [s changed trace]
+                  [(set-value s c v) (conj changed c) trace]))))
+          [sheet (set roots) []] (users-in-order sheet roots)))
+
+(defn- edit-with
   "Set cell's formula text and propagate. Returns {:sheet :changed :evaluated}:
    the cells whose value changed (cell included when it did) and every cell
    evaluated, in order."
-  [sheet cell text]
+  [propagate! sheet cell text]
   (let [e (parse text)
         old-deps (get-in sheet [:deps cell] #{})
         new-deps (references e)
@@ -189,8 +212,12 @@
         new (evaluate e #(get-in sheet [:values %]))]
     (if (= new (get-in sheet [:values cell]))
       {:sheet sheet :changed #{} :evaluated [cell]}
-      (let [[sheet changed evaluated] (propagate (set-value sheet cell new) [cell])]
+      (let [[sheet changed evaluated] (propagate! (set-value sheet cell new) [cell])]
         {:sheet sheet :changed changed :evaluated (into [cell] evaluated)}))))
+
+(defn edit [sheet cell text] (edit-with propagate sheet cell text))
+
+(defn edit-ordered [sheet cell text] (edit-with propagate-ordered sheet cell text))
 
 (defn value [sheet cell] (get-in sheet [:values cell]))
 (defn formula [sheet cell] (get-in sheet [:formulas cell] ""))

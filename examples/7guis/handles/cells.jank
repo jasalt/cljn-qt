@@ -49,7 +49,7 @@ inline void setup(long long id) {
   [table [col row]]
   (qt/gui #(cpp/sevenguis_cells.text (cpp/cast cpp/long table) (cpp/cast cpp/int row) (cpp/cast cpp/int col))))
 
-(defn open! []
+(defn open-with! [edit]
   (let [win (qt/make :QWidget {:layout :vbox :window-title "Cells"})
         table (n/make QTableWidget (cpp/cast cpp/int cells/rows) (cpp/cast cpp/int cells/columns) win)
         sheet (atom (cells/load-cells cells/empty-sheet cells/example))
@@ -72,7 +72,7 @@ inline void setup(long long id) {
     (qt/on! table :cell-changed
             (fn [row col]
               (let [cell [col row]
-                    result (cells/edit @sheet cell (cell-text table cell))]
+                    result (edit @sheet cell (cell-text table cell))]
                 (reset! sheet (:sheet result))
                 (reset! editing nil)
                 (doseq [c (conj (:changed result) cell)] (show-value! c)))))
@@ -85,5 +85,7 @@ inline void setup(long long id) {
     (qt/set! win :minimum-size {:width 640 :height 420})
     (qt/show! win)
     win))
+
+(defn open! [] (open-with! cells/edit))
 
 (defn -main [& _] (qt/run! open!))
