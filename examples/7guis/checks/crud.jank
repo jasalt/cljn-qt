@@ -63,9 +63,35 @@
     (step! #(do (u/type! (w "name") " ") (u/click! (w "create"))))
     (assert (= 3 (count (items (w "people")))))))
 
+(defn- row-diff-check!
+  "update-rows! against a model directly: the backing rows end equal to the
+   target, and only a reorder of surviving people resets the model."
+  []
+  (let [rows (atom [])
+        log (atom [])
+        m (model/make {:row-count (fn [_] (count @rows))
+                       :data (fn [_ {:keys [row]} role] (when (= role :display) (str (get @rows row))))})
+        kinds #(set (map first @log))
+        to! (fn [target] (reset! log []) (r/update-rows! m rows target) (assert (= target @rows) (pr-str target @rows)))]
+    (qt/on! m :data-changed (fn [_ _] (swap! log conj [:change])))
+    (qt/on! m :rows-removed (fn [_ a _] (swap! log conj [:remove a])))
+    (qt/on! m :rows-inserted (fn [_ a _] (swap! log conj [:insert a])))
+    (qt/on! m :model-reset (fn [] (swap! log conj [:reset])))
+    (to! [[5 :a] [2 :b] [9 :c]])                       ; not sorted by id
+    (assert (= [[:insert 0] [:insert 1] [:insert 2]] @log))
+    (to! [[7 :x] [5 :a] [9 :c2] [1 :y]])               ; insert, remove, change
+    (assert (not (contains? (kinds) :reset)) (pr-str @log))
+    (assert (= 4 (count @log)) (pr-str @log))
+    (to! [[9 :c2] [5 :a] [1 :y]])                      ; survivors 5 and 9 swap
+    (assert (= [[:reset]] @log))
+    (to! [])
+    (assert (= #{:remove} (kinds)))
+    (qt/destroy! m)))
+
 (defn -main [& _]
   (u/run-check! "CRUD: handles, model reset and incremental notifications"
     (fn [done]
+      (row-diff-check!)
       (let [win (h/open!) mount (m/open!) inc-mount (r/open!)]
         (try (check! win (fn [] nil) false)
              (check! (ui/root mount) #(ui/render! mount) false)

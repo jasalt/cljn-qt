@@ -9,23 +9,33 @@
 (defn- splice [v i n items]
   (into (into (subvec v 0 i) items) (subvec v (+ i n))))
 
-(defn update-rows! [m rows target]
-  ;; Both vectors are sorted by persistent person ID. The prefix before i
-  ;; already agrees. Mutate the backing vector *inside* each begin/end pair.
-  (loop [i 0]
-    (let [[old-id :as old] (get @rows i)
-          [new-id :as new] (get target i)]
-      (cond
-        (and (nil? old) (nil? new)) nil
-        (= old-id new-id)
-        (do (when (not= old new)
-              (swap! rows assoc i new)
-              (model/changed! m i i [:display]))
-            (recur (inc i)))
-        (or (nil? new) (and old (< old-id new-id)))
-        (do (model/remove! m i i #(swap! rows splice i 1 [])) (recur i))
-        :else
-        (do (model/insert! m i i #(swap! rows splice i 0 [new])) (recur (inc i)))))))
+(defn update-rows!
+  "Turn the listed rows into target with row notifications. Rows are matched
+   by person id, so no particular order is assumed. If the people present in
+   both keep their relative order, every step is an insert, remove or change.
+   Otherwise it resets the model, the one case notifications can't express
+   without row moves. Mutates the backing vector inside each begin/end pair,
+   as Qt requires."
+  [m rows target]
+  (let [ids (fn [v] (set (map first v)))
+        survivors (fn [v keep] (filterv keep (map first v)))
+        old-ids (ids @rows) new-ids (ids target)]
+    (if (not= (survivors @rows new-ids) (survivors target old-ids))
+      (model/reset! m #(reset! rows target))
+      (loop [i 0]
+        (let [[old-id :as old] (get @rows i)
+              [new-id :as new] (get target i)]
+          (cond
+            (and (nil? old) (nil? new)) nil
+            (and old (not (new-ids old-id)))
+            (do (model/remove! m i i #(swap! rows splice i 1 [])) (recur i))
+            (and new (not (old-ids new-id)))
+            (do (model/insert! m i i #(swap! rows splice i 0 [new])) (recur (inc i)))
+            :else ; same id: survivors are in the same order
+            (do (when (not= old new)
+                  (swap! rows assoc i new)
+                  (model/changed! m i i [:display]))
+                (recur (inc i)))))))))
 
 (defn open! [] (form/open-with! update-rows!))
 
