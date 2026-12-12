@@ -407,6 +407,14 @@ These belong in `reactive-reading.md` as the comparison set for README findings.
 
 > **Review (follow-up papers):** Order unchanged. Start [#1](https://github.com/jasalt/cljn-qt/issues/1) by resolving stable record ids at replay time. After the parse-cache oracle, compare [#2](https://github.com/jasalt/cljn-qt/issues/2) pull against one current cached value, not mandatory historical reuse. Specify per-order observations for #3; test removed relations and amortized planning cost for #5; specify a migration policy as well as an invariant for #6. Only the replay-debugger pilot in #7 can start from #1 alone. See the [checks and paper evidence](literature.md#follow-up-checks-that-distinguish-the-variants).
 
+> **Review (eight later P1 readings):** Two checks change; priority and API scope do not. See the [paper comparisons and distinguishing traces](literature.md#eight-later-p1-readings-which-experiments-change).
+>
+> - [#1](https://github.com/jasalt/cljn-qt/issues/1) / [#4](https://github.com/jasalt/cljn-qt/issues/4): for each CRUD command compare the ordered visible `(id, displayed value)` pairs with the domain oracle and check that model notifications cover the change. Exercise a surname crossing the filter boundary and an edit outside the filter. Fail on missed updates or invalid Qt signals; count redundant but valid refreshes separately. Reserve Riffle-style query maintenance for a demonstrated costly projection.
+> - [#3](https://github.com/jasalt/cljn-qt/issues/3): start requests under two owners; cancel one while its worker ignores cancellation. Assert no result/error reaches that owner, its terminal cleanup runs once, and the other request completes normally. This tests delivery and cleanup, not forced worker termination.
+> - [#9](https://github.com/jasalt/cljn-qt/issues/9): keep one gesture as one linear undo step. Selective undo would require choosing between applying an inverse now and replaying history with a command omitted.
+> - [#5](https://github.com/jasalt/cljn-qt/issues/5): keep resize then agenda. Only if reuse across topologies becomes the question, add a grade grid and compare column averages after row insertion/removal with full recomputation.
+> - [#7](https://github.com/jasalt/cljn-qt/issues/7): keep the first replay pilot read-only. If useful, test adapting a trace projection without changing the recorder. Only a later panel that edits a spec needs to check incremental preview against fresh evaluation of the patched spec.
+
 The original order was manifests and traces, transition results, pull Cells, the three-way converter, scene backends and UI lowering, then async and collaborative variants. After review, it is reordered by cost and by what can be measured at 7GUIs scale ([#8](https://github.com/jasalt/cljn-qt/issues/8)):
 
 | P | Step | Issue |
