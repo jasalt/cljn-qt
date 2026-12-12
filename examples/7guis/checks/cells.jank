@@ -49,6 +49,8 @@
           (edit! table [3 1] "=add(A0,")
           (assert (re-find #"^#" (shown [3 1])) (shown [3 1]))
           (assert (re-find #"^#" (shown [3 2])) "errors propagate")
+          (edit! table [3 3] "=mod(A0, 0)")
+          (assert (= "#division by zero" (shown [3 3])) (shown [3 3]))
           (edit! table [3 1] "=D2")
           (assert (= "#cycle" (shown [3 1])))
           (edit! table [3 1] "=add(A0, 1)")

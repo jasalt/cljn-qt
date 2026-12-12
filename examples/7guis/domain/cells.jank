@@ -93,6 +93,11 @@
 (def ^:private functions
   {"add" + "sub" - "mul" * "div" / "mod" mod "sum" + "prod" *})
 
+;; Checked before applying: a native arity or division error is not an
+;; ex-info, so it would escape the catch in evaluate.
+(def ^:private arities {"mod" 2})
+(def ^:private divides #{"div" "mod"})
+
 (defn- error? [v] (and (vector? v) (= :error (first v))))
 
 (defn- eval-expr
@@ -113,7 +118,9 @@
                                        [(eval-expr a lookup)]))
                              args)]
               (when-not op (throw (ex-info (str "unknown function " f) {})))
-              (when (and (= op /) (some zero? (rest xs))) (throw (ex-info "division by zero" {})))
+              (when-let [n (arities f)]
+                (when (not= n (count xs)) (throw (ex-info (str f " takes " n " arguments") {}))))
+              (when (and (divides f) (some zero? (rest xs))) (throw (ex-info "division by zero" {})))
               (if (seq xs) (double (apply op xs)) 0.0)))))
 
 (defn evaluate
