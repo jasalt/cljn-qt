@@ -1,14 +1,15 @@
 (ns checks.timer
   "Timer behaviour over real time: progress, stop at the duration, resume
    when the duration is raised, reset while running."
-  (:require [handles.timer :as h] [mounted.timer :as m] [checks.user :as u]
+  (:require [handles.timer :as h] [mounted.timer :as m] [reactive.timer :as r] [checks.user :as u]
             [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
 (defn- seconds [root] (parse-double (re-find #"[\d.]+" (qt/get (u/find! root "elapsed") :text))))
 (defn- gauge [root] (qt/get (u/find! root "gauge") :value))
 
 (defn steps
-  "Steps 300 ms apart, checking one window."
+  "Steps for one window. Windows' steps are interleaved 150 ms apart, so
+   one window's steps are 150 ms × the number of windows apart."
   [root render!]
   (let [slider #(u/find! root "duration")
         seen (atom {})]
@@ -29,10 +30,11 @@
           (assert (< 0.0 (seconds root) 1.0) "still running after reset"))]))
 
 (defn -main [& _]
-  (u/run-check! "Timer: both approaches"
+  (u/run-check! "Timer: handles, mounted and timestamped"
     (fn [done]
-      (let [win (h/open!) mount (m/open!)
+      (let [win (h/open!) mount (m/open!) stamped (:mount (r/open!))
             all (interleave (steps win (fn [] nil))
-                            (steps (ui/root mount) #(ui/render! mount)))]
+                            (steps (ui/root mount) #(ui/render! mount))
+                            (steps (ui/root stamped) #(ui/render! stamped)))]
         (u/steps! 150 all
-                  (fn [] (qt/destroy! win) (ui/unmount! mount) (done)))))))
+                  (fn [] (qt/destroy! win) (ui/unmount! mount) (ui/unmount! stamped) (done)))))))
