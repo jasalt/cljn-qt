@@ -47,7 +47,7 @@
 (defn- bind-list!
   "Show (listed @state) in view and keep Qt's current row and :selected in
    step, in both directions."
-  [state view root]
+  [state view root update-rows!]
   (let [rows (atom (listed @state))
         syncing (atom false)
         m (model/make {:row-count (fn [_] (count @rows))
