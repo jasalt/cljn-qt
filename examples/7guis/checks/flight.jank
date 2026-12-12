@@ -1,5 +1,5 @@
 (ns checks.flight
-  (:require [handles.flight :as h] [mounted.flight :as m] [checks.user :as u]
+  (:require [handles.flight :as h] [mounted.flight :as m] [reactive.flight :as r] [checks.user :as u]
             [domain.flight :as flight] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
 (defn check! [root render!]
@@ -31,10 +31,17 @@
                (qt/get (w :message) :text)))))
 
 (defn -main [& _]
-  (u/run-check! "Flight Booker: both approaches"
+  (u/run-check! "Flight Booker: handles, mounted and bindings"
     (fn [done]
-      (let [win (h/open!) mount (m/open!)]
+      (let [win (h/open!) mount (m/open!) bookings (atom [])
+            bound (r/open! (fn [s] (swap! bookings conj (:kind s)) (flight/book s)))]
         (try (check! win (fn [] nil))
              (check! (ui/root mount) #(ui/render! mount))
-             (finally (qt/destroy! win) (ui/unmount! mount))))
+             (check! bound (fn [] nil))
+             (u/choose! (u/find! bound "kind") 0)
+             (u/click! (u/find! bound "book"))
+             (assert (= [:return :one-way] @bookings))
+             (assert (= "You have booked a one-way flight on 28.02.2014."
+                        (qt/get (u/find! bound "message") :text)))
+             (finally (qt/destroy! bound) (qt/destroy! win) (ui/unmount! mount))))
       (done))))
