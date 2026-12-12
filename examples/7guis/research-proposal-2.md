@@ -271,7 +271,7 @@ Direct manipulation could update pure data descriptions, effect plans, or source
 
 It also creates a natural way to dogfood the other experiments: the trace explorer, constraint editor, and migration preview can all be built with cljn-qt.
 
-> **Review: parked, except one item for [#6](https://github.com/jasalt/cljn-qt/issues/6).**
+> **Review: parked in [#7](https://github.com/jasalt/cljn-qt/issues/7#issuecomment-7659564627), except one item for [#6](https://github.com/jasalt/cljn-qt/issues/6).**
 > - *Paper claims:* accurate.
 >   - Burckhardt et al. navigate between boxes and code.
 >   - SwingStates has a state-machine visualizer.
