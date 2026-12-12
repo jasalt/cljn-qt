@@ -1,6 +1,6 @@
 (ns checks.temperature
   (:require [handles.temperature :as h] [mounted.temperature :as m]
-            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
+            [checks.user :as u] [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
 
 (defn replace-text! [id text]
   (n/with [e QLineEdit id] (cpp/.selectAll e) (cpp/.insert e (str text))))
@@ -16,7 +16,18 @@
                                     [c "0.01" ["0.01" "32.018"]]]]
       (replace-text! source text)
       (render!)
-      (assert (= expected (pair))))))
+      (assert (= expected (pair))))
+    ;; Key by key: every prefix is an edit, and "-" leaves the other field.
+    (replace-text! f "")
+    (let [seen (atom [])]
+      (u/keys! f "-40" #(do (render!) (swap! seen conj (pair))))
+      (assert (= [["0.01" "-"] ["-20" "-4"] ["-40" "-40"]] @seen) (pr-str @seen)))
+    ;; Typing inside the text keeps the cursor where the user put it.
+    (qt/set! f :cursor-position 1)
+    (u/keys! f "1" render!)
+    (assert (= "-140" (second (pair))) (pr-str (pair)))
+    (assert (= "-95.555556" (first (pair))) (pr-str (pair)))
+    (assert (= 2 (qt/get f :cursor-position)))))
 
 (defn -main [& _]
   (qt/run! (fn []

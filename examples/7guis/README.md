@@ -77,7 +77,7 @@ Measured with the examples here. Line counts are non-blank, non-comment lines pe
 5. **Effects beside a mount.** Mounted Timer and CRUD attach a `QTimer` or model to `ui/root` themselves, outside the view. A mount option for owned effects with cleanup, or keyed non-widget children, would make the ownership explicit.
 6. **Painting.** Circle Drawer needs ellipses and fills; polylines approximate them.
 7. **Slots.** Starting a `QTimer` needs `native/with` and `cpp/.start`. Reflection reaches properties and signals, not slots. A `qt/invoke!` for slots and `Q_INVOKABLE`s would cover the remaining common no-argument calls (`start`, `close`, `selectAll`).
-8. **Testing.** User-level input helpers ([`checks/user.jank`](checks/user.jank)) belong in the library's test support. Qt 6 delegates commit on Return through a queued call, so a synchronous check must process events after the key press.
+8. **Testing.** User-level input helpers ([`checks/user.jank`](checks/user.jank)) belong in the library's test support. Qt 6 delegates commit on Return through a queued call, so a synchronous check must process events after the key press. `type!` replaces a field's text in one edit; `keys!` sends one key press per character at the cursor, which the Temperature check uses to show that a mounted render keeps the cursor and that every prefix (`-`, `-4`) is handled.
 
 ## Not implemented yet
 

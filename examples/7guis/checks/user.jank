@@ -17,6 +17,9 @@ inline void mouse(long long id, int type, double x, double y, int button) {
   QMouseEvent e(QEvent::Type(type), p, w->mapToGlobal(p), b,
                 type == QEvent::MouseMove ? Qt::NoButton : b, Qt::NoModifier);
   QApplication::sendEvent(w, &e); }
+inline void text_key(long long id, char32_t c) {
+  QKeyEvent e(QEvent::KeyPress, 0, Qt::NoModifier, QString::fromUcs4(&c, 1));
+  QApplication::sendEvent(jqt::widget(id), &e); }
 inline void leave(long long id) {
   QEvent e(QEvent::Leave);
   QApplication::sendEvent(jqt::widget(id), &e); }
@@ -32,9 +35,23 @@ inline void key(long long id, int key) {
   (or (qt/find root object-name)
       (throw (ex-info "check: no widget" {:object-name object-name}))))
 
-(defn type! [id text]
+(defn type!
+  "Replace the whole text in one edit, like a paste over a selection. See
+   keys! for per-character typing."
+  [id text]
   (n/with [e QLineEdit id] (cpp/.selectAll e) (cpp/.insert e (str text)))
   nil)
+
+(defn keys!
+  "Type text one key press at a time at the cursor, as a user does: each
+   character goes through the widget's keyPressEvent and emits its own
+   textEdited. (f) runs after each key, e.g. a render."
+  ([id text] (keys! id text (fn [])))
+  ([id text f]
+   (doseq [ch text]
+     (qt/gui #(cpp/sevenguis_user.text_key (cpp/cast cpp/long id) (cpp/cast cpp/char32_t (int ch))))
+     (f))
+   nil))
 
 (defn click! [id] (n/with [b QPushButton id] (cpp/.click b)) nil)
 
