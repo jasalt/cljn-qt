@@ -4,3 +4,7 @@ target/
 .devenv.flake.nix
 .direnv/
 devenv.local.nix
+
+# Papers and transcripts used for the 7GUIs research; link to them instead.
+*.pdf
+examples/7guis/Czaplicki-ControllingTimeAndSpaceFRP.txt
