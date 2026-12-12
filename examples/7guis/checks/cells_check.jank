@@ -17,6 +17,11 @@
     (is "cycle2" (= [:error "cycle"] (c/value (:sheet (c/edit s [0 1] "=C1")) [0 1])))
     (is "err prop" (= "#not a number" (c/display (c/value (:sheet (c/edit s [0 1] "abc")) [2 1]))))
     (is "parse err" (= :error (first (c/parse "=add(1,"))))
+    ;; Unrecognized characters are errors, not skipped between tokens.
+    (is "trailing junk" (= [:error "unexpected $"] (c/parse "=1$")))
+    (is "junk after call" (= [:error "unexpected #"] (c/parse "=add(1, 2)#")))
+    (is "inner junk" (= [:error "unexpected ;"] (c/parse "=add(1; 2)")))
+    (is "spaces ok" (= [:call "add" [[:num 1.0] [:ref [0 1]]]] (c/parse "= add ( 1 , A1 ) ")))
     (is "div0" (= [:error "division by zero"] (c/value (:sheet (c/edit s [3 3] "=div(1, 0)")) [3 3])))
     ;; Native arity and division errors must become cell errors too.
     (is "mod0" (= [:error "division by zero"] (c/value (:sheet (c/edit s [3 3] "=mod(1, 0)")) [3 3])))
