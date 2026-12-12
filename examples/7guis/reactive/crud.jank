@@ -15,7 +15,8 @@
    both keep their relative order, every step is an insert, remove or change.
    Otherwise it resets the model, the one case notifications can't express
    without row moves. Mutates the backing vector inside each begin/end pair,
-   as Qt requires."
+   as Qt requires. Each step copies the vector: this preserves view state
+   (selection, scroll), it doesn't save work over a reset."
   [m rows target]
   (let [ids (fn [v] (set (map first v)))
         survivors (fn [v keep] (filterv keep (map first v)))
