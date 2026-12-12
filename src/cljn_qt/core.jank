@@ -222,6 +222,9 @@
                    :let [[n signature params] info]]
                {:name (keyword (c/kebab n)) :index i :signature signature :params params})
         signals (update-vals (group-by :name sigs) #(vec (sort-by (comp count :params) %)))
+        ;; A subclass may redeclare a property (QDialog's writable modal
+        ;; over QWidget's read-only one); like Qt, the last one wins.
+        ps (vals (into {} (map (juxt first identity)) ps))
         spec {:class class
               :props (into {} (map (fn [[k kind _]] [k kind]) ps))
               :read-only (set (keep (fn [[k _ w]] (when-not w k)) ps))

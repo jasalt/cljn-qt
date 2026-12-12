@@ -61,6 +61,7 @@ inline void resize(long long id, int w, int h) { static_cast<QWidget*>(jqt::obje
                    (let [e (thrown (fn [] (qt/set! slider :maximum "ten")))] [(:prop (ex-data e)) (:suggestions (ex-data e))]))
            #(do (check "describe" true (contains? (:signals (qt/describe :QSlider)) :value-changed))
                 (check "read-only kind" :read-only (get-in (qt/describe :QLabel) [:props :size-hint]))
+                (check "redeclared property is writable" :bool (get-in (qt/describe :QDialog) [:props :modal]))
                 (check "read-only value converts" true (map? (qt/get l :size-hint)))
                 (check "read-only write throws" :size-hint
                        (:prop (ex-data (thrown (fn [] (qt/set! l :size-hint {:width 1 :height 1}))))))
