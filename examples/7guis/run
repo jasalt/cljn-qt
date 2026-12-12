@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Run inside the repository's devenv shell.
+# Run a 7GUIs namespace in JIT mode inside the repository's devenv shell:
+#   examples/7guis/run handles.counter
+#   QT_QPA_PLATFORM=offscreen examples/7guis/run checks.counter
+#   examples/7guis/run checks          # every check, offscreen
 set -euo pipefail
-cd "$(dirname "$0")/../.."
-case ${1:-} in
-  handles.temperature|mounted.temperature|checks.temperature|checks.cells-check|checks.domain-check) module=$1 ;;
-  *) echo 'usage: examples/7guis/run handles.temperature|mounted.temperature|checks.temperature|checks.cells-check|checks.domain-check' >&2; exit 2 ;;
-esac
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here/../.."
+
 flags=()
 for f in $(pkg-config --cflags --libs Qt6Widgets); do
   case $f in
@@ -13,4 +14,21 @@ for f in $(pkg-config --cflags --libs Qt6Widgets); do
     -l*) flags+=("$f") ;;
   esac
 done
-exec "${JANK:-jank}" "${flags[@]}" -I src --module-path src:examples/7guis run-main "$module"
+run() { "${JANK:-jank}" "${flags[@]}" -I src --module-path src:examples/7guis run-main "$1"; }
+
+case ${1:-} in
+  checks)
+    export QT_QPA_PLATFORM=offscreen
+    for f in "$here"/checks/*.jank; do
+      ns=$(basename "$f" .jank)
+      [ "$ns" = user ] && continue
+      run "checks.${ns//_/-}"
+    done ;;
+  [a-z]*.[a-z]*)
+    [ -f "$here/$(echo "${1//-/_}" | tr . /).jank" ] || { echo "no such namespace: $1" >&2; exit 2; }
+    run "$1" ;;
+  *)
+    echo "usage: examples/7guis/run <approach>.<task> | checks" >&2
+    (cd "$here" && ls -1 */*.jank | sed 's/\.jank$//; s|/|.|; s/_/-/g' | grep -v '^domain\.\|^checks\.user$' | column) >&2
+    exit 2 ;;
+esac

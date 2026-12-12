@@ -1,0 +1,87 @@
+(ns checks.user
+  "Simulated user input for offscreen checks. Each helper uses the path a
+   user's action takes (typing, clicking, dragging, mouse events) rather
+   than writing the property the application reads."
+  (:require [cljn-qt.core :as qt] [cljn-qt.native :as n])
+  (:include "cljn_qt/kernel.hpp"))
+
+(cpp/raw "#include <QApplication>
+#include <QMouseEvent>
+#ifndef SEVENGUIS_CHECKS_USER
+#define SEVENGUIS_CHECKS_USER
+namespace sevenguis_user {
+inline void mouse(long long id, int type, double x, double y, int button) {
+  auto *w{ jqt::widget(id) };
+  QPointF p(x, y);
+  auto b{ Qt::MouseButton(button) };
+  QMouseEvent e(QEvent::Type(type), p, w->mapToGlobal(p), b,
+                type == QEvent::MouseMove ? Qt::NoButton : b, Qt::NoModifier);
+  QApplication::sendEvent(w, &e); }
+inline void settle() { QCoreApplication::processEvents(); }
+inline void key(long long id, int key) {
+  QKeyEvent e(QEvent::KeyPress, key, Qt::NoModifier);
+  QApplication::sendEvent(jqt::widget(id), &e); }
+}
+#endif
+")
+
+(defn find! [root object-name]
+  (or (qt/find root object-name)
+      (throw (ex-info "check: no widget" {:object-name object-name}))))
+
+(defn type! [id text]
+  (n/with [e QLineEdit id] (cpp/.selectAll e) (cpp/.insert e (str text)))
+  nil)
+
+(defn click! [id] (n/with [b QPushButton id] (cpp/.click b)) nil)
+
+(defn drag!
+  "Drag a slider to v: valueChanged arrives while the slider is down."
+  [id v]
+  (n/with [s QSlider id]
+    (cpp/.setSliderDown s true)
+    (cpp/.setSliderPosition s (cpp/cast cpp/int v))
+    (cpp/.setSliderDown s false))
+  nil)
+
+(defn choose! [id index] (n/with [c QComboBox id] (cpp/.setCurrentIndex c (cpp/cast cpp/int index))) nil)
+
+(def ^:private event-types {:press 2 :release 3 :move 5})
+(def ^:private buttons {:none 0 :left 1 :right 2})
+
+(defn mouse! [id kind x y button]
+  (qt/gui #(cpp/sevenguis_user.mouse (cpp/cast cpp/long id) (cpp/cast cpp/int (event-types kind))
+                                     (cpp/cast cpp/double x) (cpp/cast cpp/double y)
+                                     (cpp/cast cpp/int (buttons button))))
+  nil)
+
+(defn press! [id x y button]
+  (mouse! id :move x y :none)
+  (mouse! id :press x y button)
+  (mouse! id :release x y button))
+
+(def ^:private key-codes {:return 0x01000004 :escape 0x01000000})
+
+(defn key!
+  "Press a key in widget id (through its event filters, as delegates need),
+   then process the events it posted: Qt 6 item delegates commit on Return
+   through a queued call."
+  [id k]
+  (qt/gui #(do (cpp/sevenguis_user.key (cpp/cast cpp/long id) (cpp/cast cpp/int (key-codes k)))
+               (cpp/sevenguis_user.settle)))
+  nil)
+
+(defn steps!
+  "Run (f) for each f with delay-ms between them on the GUI thread, then
+   (done). Checks that need the event loop (timers) are a chain of these."
+  [delay-ms fs done]
+  (if-let [[f & more] (seq fs)]
+    (qt/later! delay-ms (fn [] (f) (steps! delay-ms more done)))
+    (qt/later! 0 done)))
+
+(defn run-check!
+  "Run (setup done) in an offscreen-capable app; setup calls (done) when
+   finished. Any assertion error quits with a failure."
+  [title setup]
+  (qt/run! (fn [] (setup (fn [] (qt/stop!)))) {:on-error :quit})
+  (println title "passed"))
