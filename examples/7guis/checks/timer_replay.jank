@@ -1,0 +1,25 @@
+(ns checks.timer-replay
+  (:require [reactive.timer :as t] [checks.user :as u]
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+
+(def events [[1 :tick] [1.5 :reset] [2 :tick] [3 :duration 2] [4 :tick]
+             [10 :duration 8] [10.5 :tick]])
+
+(defn -main [& _]
+  (assert (= [0.0 1.0 0.0 0.5 1.5 2.0 2.0 2.5]
+             (mapv :elapsed (reductions t/step (t/initial 0) events))))
+  (u/run-check! "Timer: timestamped replay"
+    (fn [done]
+      (let [clock (atom 0)
+            {:keys [mount wake!]} (t/open! #(deref clock))
+            find! #(u/find! (ui/root mount) %)]
+        (try
+          (doseq [[at kind value] events]
+            (reset! clock at)
+            (case kind :tick (wake!) :reset (u/click! (find! "reset"))
+                  :duration (u/drag! (find! "duration") (long (* 10 value)))))
+          (ui/render! mount)
+          (assert (= "2.5s" (qt/get (find! "elapsed") :text)))
+          (assert (= 312 (qt/get (find! "gauge") :value)))
+          (finally (ui/unmount! mount))))
+      (done))))

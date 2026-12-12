@@ -1,0 +1,46 @@
+(ns reactive.timer
+  "A fixed input stream folded into one state. No history or signal runtime."
+  (:require [domain.timer :as timer] [cljn-qt.ui :as ui]
+            [cljn-qt.core :as qt] [cljn-qt.native :as n]))
+
+(cpp/raw "#include <chrono>
+inline double sevenguis_steady_seconds() {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}")
+
+(defn initial [at] (assoc timer/initial :at at))
+
+(defn step [state [at kind value]]
+  ;; Account for the interval under the *old* duration before changing it.
+  (let [s (assoc (timer/tick state (- at (:at state))) :at at)]
+    (case kind :tick s :reset (timer/reset s) :duration (timer/set-duration s value))))
+
+(defn open!
+  ([] (open! #(cpp/sevenguis_steady_seconds)))
+  ([clock]
+   (let [state (atom (initial (clock)))
+         send! (fn [kind value] (swap! state step [(clock) kind value]))
+         mount (ui/mount! nil
+                 (fn []
+                   (let [s @state]
+                     [:QWidget {:layout :vbox :window-title "Timer"}
+                      [:QProgressBar {:object-name "gauge" :maximum 1000 :text-visible false
+                                      :value (long (* 1000 (timer/progress s)))}]
+                      [:QLabel {:object-name "elapsed" :text (timer/label s)}]
+                      [:QSlider {:object-name "duration" :orientation :horizontal
+                                 :maximum (timer/->slider timer/max-duration)
+                                 :value (timer/->slider (:duration s))
+                                 :on {:value-changed #(send! :duration (timer/<-slider %))}}]
+                      [:QPushButton {:object-name "reset" :text "Reset" :on {:clicked #(send! :reset nil)}}]]))
+                 {:watch [state]})
+         ticker (qt/make :QTimer {:interval timer/tick-ms} (ui/root mount))
+         wake! #(send! :tick nil)]
+     (qt/on! ticker :timeout wake!)
+     (n/with [t QTimer ticker] (cpp/.start t))
+     (qt/show! (ui/root mount))
+     {:mount mount :wake! wake!})))
+
+(defn -main [& _]
+  (let [app (atom nil)]
+    (try (qt/run! #(reset! app (open!)))
+         (finally (when @app (ui/unmount! (:mount @app)))))))
