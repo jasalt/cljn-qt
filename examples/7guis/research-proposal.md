@@ -4,6 +4,8 @@ Generated with kimi-3.1-pro
 
 Full transcript https://gist.github.com/jasalt/7079a23736c45c387b896ca02fa988f8 (551Kib)
 
+> **Review status (2026-12-12).** Each claim below was checked against the code, Qt 6.11.2 headers and small probes; notes marked **Review** record the result. The prioritized path is tracked in [#8](https://github.com/jasalt/cljn-qt/issues/8). Variants G and H and the addenda come from topics in the working notes behind this proposal that the first version left out.
+
 ## Overall direction
 
 The current suite already answers a useful question well: **which propagation decision changes observable behavior?** The shared `domain/` namespaces, the timestamped Timer replay, the Cells evaluation traces, and the CRUD notification checks are stronger than line-count comparisons. The negative Flight Booker result is also worth preserving.
@@ -38,6 +40,8 @@ I would describe each variant with a small manifest:
 Only instantiate combinations that answer a specific question. The current example-local reactive variants are a good precedent for avoiding a full cross-product.
 
 For the core handles/mounted comparison, use the **same presentation backend**. Add model-reset, row-diff, and native-renderer variants separately.
+
+> **Review:** the README's reactive table already states each variant's baseline, the one factor changed and its distinguishing check, so a manifest would mostly restate it. The CRUD widget difference deserves a one-line README caveat, not a framework. Parked in [#7](https://github.com/jasalt/cljn-qt/issues/7).
 
 ## 2. Introduce a shared transition result, not a shared reactive framework
 
@@ -77,6 +81,10 @@ For effects, try a keyed interpreter with explicit ownership:
 
 This would be a practical local interpretation of the actor–reactor research: **pure transitions decide; native effect owners act**. It need not become a general effects library unless Timer, Circle Drawer, and an asynchronous task all benefit.
 
+**Replay must not repeat external effects.** Once a step function can be redefined and the history replayed (§5, time-travel debugging), or a booking becomes a real external call, re-running transitions must not re-send effects. Classify each effect as *replayable* (timer, dialog: re-derive freely) or *external* (a booking request). External effects carry an id derived from the command that caused them, and the runner journals them and skips ids it has already run. Claim "at most once per application journal", not distributed exactly-once.
+
+> **Review:** `:changes` adds little now. Cells already returns `{:sheet :changed :evaluated}`, and `QAbstractItemModelTester` accepts every transition of the diffing CRUD model. The only gap is reorders, and that is blocked on a model move API ([#4](https://github.com/jasalt/cljn-qt/issues/4)), not on intent. `:effects` addresses README finding 5 and is tracked with replay safety in [#3](https://github.com/jasalt/cljn-qt/issues/3).
+
 ## 3. Strengthen the harness with native traces and multiple schedules
 
 The Cells check demonstrates why final widget text is an insufficient oracle. I would generalize that approach into machine-readable traces:
@@ -113,6 +121,8 @@ Also run scenarios under different schedules:
 
 Define equivalence explicitly: final state, settled-turn state, notification sequence, or complete occurrence history may legitimately differ. Counter clicks must not be coalesced away; display frames may be.
 
+> **Review:** a probe attached a fatal `QAbstractItemModelTester` (in `Qt6Test`, already in the devenv) to a `cljn-qt.model` list model. It drove `reactive.crud/update-rows!` through insert, remove, mixed, reorder-reset and empty transitions, and **passed**. This is the cheapest high-value step: [#1](https://github.com/jasalt/cljn-qt/issues/1), together with seeded random CRUD traces. A `QSignalSpy` adds little where checks already record model signals with `qt/on!`. ClojureNative has no `test.check` and seeds `rand` from `std::random_device`, so traces need a small seeded generator.
+
 ## 4. Highest-value new variants
 
 ### A. Pull-based Cells over a native table model
@@ -140,6 +150,17 @@ Measure:
 Do not assume Qt requests exactly the visible cells; record its actual access pattern.
 
 A native table model also removes the experimental dependence on `QTableWidgetItem`, but that should be treated as a separate presentation-backend improvement, not evidence that pull evaluation is inherently superior.
+
+No custom delegate is needed to separate value from formula: a table model's roles do it (`DisplayRole` → value, `EditRole` → formula text, `setData` commits). That replaces `handles.cells`'s double-click swap.
+
+Compiling each formula to C++ through the JIT is not worth trying, since formulas are typed at runtime. The realistic version is to parse once on edit and store the tree or a closure built from it.
+
+> **Review:** measured on a 26×100 sheet of chained formulas, editing `A0`, which changes all 2600 cells:
+> - parsing 2600 formulas takes ~105 ms warm;
+> - breadth-first `edit` takes ~190 ms;
+> - ordered `edit-ordered` takes ~260–285 ms.
+>
+> `recompute` re-parses on every evaluation, so about **half of an edit is parsing**, and a push/pull timing would measure parse caching. At 7GUIs size the difference needs an explicit larger benchmark. `cljn-qt.model` is list-only (`defwidget` bases are `:QWidget` and `:QAbstractListModel`), so a table model is a library decision. Prerequisites are tracked in [#2](https://github.com/jasalt/cljn-qt/issues/2) (parse caching and a full-recompute oracle) and [#4](https://github.com/jasalt/cljn-qt/issues/4) (table model).
 
 ### B. Provenance-aware shared properties, using a three-way converter
 
@@ -170,6 +191,10 @@ After establishing those semantics, compare:
 
 That would turn *Crossing State Lines* and *Escaping the DAG Dogma* into a concrete boundary experiment rather than a signal-library demonstration.
 
+Describing ownership as data (`:app`/`:toolkit`/`:shared`, the user-edit signal, which view state to preserve) is a possible *outcome*: record what each widget needed and decide only if the needs repeat.
+
+> **Review:** on `QLineEdit` a Kelvin field adds no provenance problem. `textEdited` is already user-only, and `setText` still emits `textChanged` for other observers, so the three mechanisms would behave identically. `QProperty` doesn't apply: Qt 6.11's QtWidgets headers declare **0** `BINDABLE` properties. The question is real on `QSpinBox`/`QDoubleSpinBox` and sliders, which have no user-only value signal. Retargeted in [#5](https://github.com/jasalt/cljn-qt/issues/5).
+
 ### C. Functional scene descriptions with multiple native backends
 
 Circle Drawer can become a rendering-architecture benchmark while retaining exactly the same domain and command trace:
@@ -191,6 +216,8 @@ Add workloads involving:
 
 This separates domain updates, native scene updates, paint cost, and Clojure/C++ conversion cost. Qt Quick should remain a later experiment because render-thread execution and scene-graph ownership introduce constraints beyond the current paint widget; ClojureNative code should not simply be moved onto that thread.
 
+> **Review:** this needs workloads beyond the 7GUIs spec. The actionable part is README finding 6 (no ellipse or fill in `cljn-qt.paint`). Bench B5 already compares a ClojureNative display list with C++ (490 vs 430 ms for 10k polylines). Parked in [#7](https://github.com/jasalt/cljn-qt/issues/7); pursue it as a `bench/` case.
+
 ### D. Staged or fused native UI lowering
 
 This is the most distinctly ClojureNative-specific UI experiment.
@@ -209,6 +236,8 @@ The research question is:
 
 Use the seven tasks for semantic equivalence, but add a generated large-form or gallery workload for performance; Counter is too small to say anything useful. Measure compile time, startup, property application, allocation, crossings, and render latency—not just runtime speed.
 
+> **Review:** bench B1 shows a reflective `qt/set!` at ~20 µs against ~0.15 µs typed; B7 shows a 1k-node render at 5–9 ms. A 7GUIs window has a few dozen widgets, so no task can show a gain. This is a library and compiler track with B1/B7 as the workload. Parked in [#7](https://github.com/jasalt/cljn-qt/issues/7).
+
 ### E. Identity-preserving CRUD with sorting and moves
 
 Extend the incremental CRUD experiment where it currently falls back to reset:
@@ -220,6 +249,8 @@ Extend the incremental CRUD experiment where it currently falls back to reset:
 - Validate every transition using `QAbstractItemModelTester`.
 
 A further topology variant could give visible rows their own editor/controller subscriptions. Removing or filtering a row should dispose those resources exactly once. That is a manageable local analogue of Stella’s deployment/topology distinction, without inventing an actor per widget.
+
+> **Review:** `cljn-qt.model` has no move, and `beginMoveRows` is protected in `QAbstractItemModel`. Adding `model/move!` is a small library change ([#4](https://github.com/jasalt/cljn-qt/issues/4)).
 
 ### F. Asynchronous native effects and backpressure
 
@@ -237,6 +268,39 @@ Useful variants include:
 This directly exercises the actor–reactor and Haai concerns about effects, long-running computation, and backpressure. It also gives `task/latest`, `task/worker`, native D-Bus/QProcess integration, and effect ownership a common experiment.
 
 ClojureNative code on `QThreadPool` should remain out of scope until the documented GC question is settled; native C++ workers are already a useful comparison.
+
+Animation could be an optional consumer of the same effect runner. Kiss lists timeline animations among the topics his study left out, and `QAbstractAnimation::currentTime` is writable, so a check can drive an animation with a fake clock.
+
+> **Review:** `cljn-qt.task` already cancels a task when its `:owner` object is destroyed. An async booking fits as the third consumer in [#3](https://github.com/jasalt/cljn-qt/issues/3).
+
+### G. Circle drag as one undoable gesture
+
+Kiss's thesis uses exactly this change to compare how hard each implementation is to modify (§ Viscosity: drag-and-drop circles must be undoable). It is the original study's own evolution test, and no variant has it.
+
+- Model pointer press, drag, release and cancel as a pure gesture.
+- Keep the drag preview outside the history, like the diameter dialog, and commit one undo step on release.
+- Replay the same commands through `reactive.circles/step` without Qt.
+
+Checks:
+- several moves produce one undo step;
+- a click without a move adds no history;
+- Escape or leaving the canvas cancels the drag;
+- Undo and Redo are disabled mid-gesture.
+
+Record the lines changed per variant: that is the thesis's viscosity measure, more telling than total line counts. Qt drag-and-drop (`QDrag::exec`, a nested event loop) is a separate question.
+
+> **Review:** feasible with no library change. `qt/on-event!` reports press, move and release with coordinates; `checks.user/mouse!` sends all three; `domain.circles` already has the preview-then-commit pattern. Tracked in [#9](https://github.com/jasalt/cljn-qt/issues/9), P1–P2.
+
+### H. Switchable counters: fresh, paused or full history
+
+Czaplicki's switching example, set out in `reactive-reading.md`: count five clicks, switch the counter out, click five more, switch back. **0**, **5** or **10** are three different specifications. In cljn-qt the answer depends on where the state lives, not on reactive machinery:
+- **fresh (0):** a per-instance atom created on mount;
+- **paused (5):** app state keyed by counter id;
+- **full history (10):** every click occurrence routed to the counter while it is hidden.
+
+The check runs the script against all three, and verifies that the hidden counter's widget is destroyed in each.
+
+> **Review:** mounted views already add and remove children through `(when show? …)` and `:key`. Small. Tracked in [#10](https://github.com/jasalt/cljn-qt/issues/10), P2.
 
 ## 5. Add live-evolution scenarios, not only finished implementations
 
@@ -262,13 +326,24 @@ For each revision, record:
 
 This connects Czaplicki’s hot-swapping and switching questions, trampoline-style previous-turn state, and Kiss’s viscosity/progressive-evaluation dimensions. It is also much harder to reproduce meaningfully in a binding without live native class generation and live vars.
 
+Replaying recorded history through a revised step function (Elm-style hot swap) depends on the replay-safe external effects in §2.
+
+> **Review:** state can't survive a reload today. Every mounted and reactive example binds its atom inside `open!` with `let`, and handlers passed as fn values keep old code. A pilot on `mounted.timer` with a `defonce` state should come first. Tracked in [#6](https://github.com/jasalt/cljn-qt/issues/6), P3.
+
 ## Suggested order
 
-1. **Variant manifests, common traces, and burst/flush schedules.**
-2. **Transition results with change plans and owned effects**, tried locally on Timer, Circle Drawer, and CRUD.
-3. **Pull-based native Cells**, with evaluation and model traces.
-4. **Three-way provenance converter**, followed by the immediate-mode/property-binding comparison.
-5. **Native scene backends and staged UI lowering**, with larger performance workloads.
-6. **Async, topology, and eventually multi-process collaborative variants.**
+The original order was manifests and traces, transition results, pull Cells, the three-way converter, scene backends and UI lowering, then async and collaborative variants. After review, it is reordered by cost and by what can be measured at 7GUIs scale ([#8](https://github.com/jasalt/cljn-qt/issues/8)):
+
+| P | Step | Issue |
+|---|---|---|
+| P1 | Model-contract tester and seeded CRUD traces | [#1](https://github.com/jasalt/cljn-qt/issues/1) |
+| P1 | Cells parse caching and full-recompute oracle (before pull Cells) | [#2](https://github.com/jasalt/cljn-qt/issues/2) |
+| P1–P2 | Circle drag gesture (G) | [#9](https://github.com/jasalt/cljn-qt/issues/9) |
+| P2 | Owned effects with replay safety: Timer, dialog, async booking | [#3](https://github.com/jasalt/cljn-qt/issues/3) |
+| P2 | `model/move!` and table model (library decision) | [#4](https://github.com/jasalt/cljn-qt/issues/4) |
+| P2 | Provenance on spin boxes (retargeted B) | [#5](https://github.com/jasalt/cljn-qt/issues/5) |
+| P2 | Switchable counters (H) | [#10](https://github.com/jasalt/cljn-qt/issues/10) |
+| P3 | Live-revision pilot | [#6](https://github.com/jasalt/cljn-qt/issues/6) |
+| park | Manifests, scene backends, UI lowering, D-Bus collaboration, lazy million-row models, accessibility oracle | [#7](https://github.com/jasalt/cljn-qt/issues/7) |
 
 I would not prioritize mounted versions of every remaining task, another generic signal API, or more Counter/Flight binding variants. The strongest unique direction is an **inspectable functional-to-native boundary**: persistent values and pure transitions on one side, Qt’s pull models, native identity, scoped lifetimes, rendering backends, and generated hot paths on the other.
