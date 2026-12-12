@@ -65,7 +65,7 @@ On 2026-12-12 we ran 18 searches through the consensus.app API, starting from th
 | Knoble & Popa, *GUI Easy*, FUNARCH 2023, [arXiv](https://arxiv.org/abs/2308.16024) | prior design (mounted) | full |
 | Sperber & Schlegel, *Evolution of Functional UI Paradigms*, FUNARCH 2025, [doi](https://doi.org/10.1145/3759163.3760429) | MVU modularity, testing | full |
 | Green & Petre, *Cognitive Dimensions*, JVLC 1996, [doi](https://doi.org/10.1006/jvlc.1996.0009) | evaluation method | known |
-| Jakubovic et al., *Technical Dimensions of Programming Systems*, Programming 2023, [arXiv](https://arxiv.org/abs/2302.10003) | evaluation method, dropped | full |
+| Jakubovic et al., *Technical Dimensions of Programming Systems*, Programming 2023, [arXiv](https://arxiv.org/abs/2302.10003) | system direction (self-sustainability, workbench, #7); not a variant-comparison method | full |
 
 ## Full-text findings
 
@@ -75,7 +75,7 @@ On 2026-12-12 we ran 18 searches through the consensus.app API, starting from th
 2. **Haveraaen & Järvi 2020 is not a planner paper.** It gives semantics, specification and module reuse for multi-way constraints (institutions, substitution). The planner is QuickPlan (Vander Zanden 1996) with *stay constraints* ordered by touch recency. HotDrink uses this; Liland's description confirms it.
 3. **`price × quantity = total` does not show the surprising case.** A single constraint behaves the same with or without Liland's fix. The surprise needs two constraints sharing a variable, with a dataflow forced against priority order (Liland Fig. 3.1; RGB/HSL/Hex plus alpha, Fig. 6.1). Liland also notes the surprise is *invisible when methods are exact inverses*, so Temperature can't show it either.
 4. **Interacto's experiment is mixed.** Undo/redo correctness was significantly better (odds +230 %), as was one other task (T2, +163 %). Two of three tasks showed no significant difference, and drag-and-drop was *harder* with Interacto ("entrance barrier"). §6 first cited "44 students" without the qualification.
-5. **Technical Dimensions has little value here.** It evaluates whole programming systems (Dark is the worked example), not variants of one task. It fits only the cljn-qt live-reload story (#6: feedback loops, modes of interaction). Cognitive Dimensions (viscosity) plus change scenarios remain the right method.
+5. **Technical Dimensions is not a method for comparing task variants.** It evaluates whole programming systems (Dark is the worked example), not variants of one task, so Cognitive Dimensions (viscosity) plus change scenarios remain the method here. It does frame the cljn-qt *system* direction: *self-sustainability* (how far a system's inner workings can be changed from within, without stepping down to the implementation level; Smalltalk and Lisp rank high) and *notational structure* (several notations over one system). A cljn-qt workbench, with inspectors, trace scrubbers and constraint views built with cljn-qt itself, would raise both. Live reload (#6) touches feedback loops. The workbench is parked in #7 until #1, #3 and #5 produce traces, effects and solution graphs to inspect.
 
 ### Per paper
 
@@ -135,7 +135,7 @@ On 2026-12-12 we ran 18 searches through the consensus.app API, starting from th
 
   In both, the command enters history only on `end`.
 - *Drawback in their large case study (LaTeXDraw):* complex binders need temporary variables shared across routines. Interacto complements data binding rather than replacing it.
-- *For #9:* this names the design choice. Circle Drawer's existing preview kept outside history is the "end-only" mode; continuous plus undo-on-cancel is the alternative. Compare the two on the cancel check.
+- *For #9:* this names the design choice. Circle Drawer's existing preview kept outside history is the "end-only" mode; continuous plus undo-on-cancel is the alternative. Compare the two on the cancel check. Interacto binders attach to arbitrary widgets; cljn-qt's event filter allows the same, so run the machine on a stock widget as well as on the canvas.
 
 **SwingStates 2007.**
 - *Worked example:* press-drag-release that moves a shape if pressed on one, otherwise pans. Adding a Shift-constrained move means one new state, against changes to three handlers plus a global variable.
@@ -246,6 +246,6 @@ Use these names in the checks.
 | #3 | Stale-response race check (Flight with simulated async lookup); handler cost on high-frequency events |
 | #5 | Image-resize dialog instead of `price × quantity`; recency planner with and without priority fudging; Liland's two-constraint check; WF-1…4; per-method soundness property |
 | #6 | No fns in app state; automatic migration for added fields, explicit for seconds → ms; Edwards' table as scenario list |
-| #9 | End-only vs continuous-with-undo-on-cancel; separate machines for drag and dialog; Shift-constrained drag as a change scenario |
+| #9 | End-only vs continuous-with-undo-on-cancel; separate machines for drag and dialog; Shift-constrained drag as a change scenario; the same gesture machine attached to a stock widget through an event filter |
 | #10 | Name the policies reset / pause / keep running; test with a `preserves` check |
-| Evaluation | Drop Technical Dimensions from the method; keep viscosity plus change scenarios (Shift drag, Kelvin, seconds → ms) |
+| Evaluation | Technical Dimensions frames the workbench (#7), not variant comparison; keep viscosity plus change scenarios (Shift drag, Kelvin, seconds → ms, and a feature added without editing the task, e.g. a CRUD change log, after Pérez & Nilsson's choreographies) |

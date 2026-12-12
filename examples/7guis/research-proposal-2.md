@@ -198,8 +198,10 @@ Interacto also suggests generic command oracles worth reusing: `can-do`, `cannot
 >   - substitution as a #9 change scenario: replace press-drag-release with drag-lock (click, move, click) or keyboard nudges, without touching the move command;
 >   - the five oracles as generic #1 properties for Circle Drawer and any undoable command.
 > - *Not taken:*
->   - per-object binders: Circle Drawer has no per-circle widgets;
->   - logging/autosave composition: no measurable outcome beyond lines touched, so at most one more change scenario.
+>   - per-object binders: Circle Drawer has no per-circle widgets.
+> - *Revised after reviewing the thinking trace behind this proposal:*
+>   - logging/autosave composition is taken as exactly one change scenario, a feature added without editing the task. It measures coupling, which the other scenarios don't (see research-proposal.md §6, evaluation method);
+>   - attaching the gesture machine to a stock widget through an event filter (cljn-qt already installs one, `_jqt_event_hook` in `kernel.hpp`) is taken into #9. It shows that the gesture is a value independent of the widget.
 
 ## 7. First-order settable components with native lowering
 
@@ -276,7 +278,7 @@ It also creates a natural way to dogfood the other experiments: the trace explor
 >   - Burckhardt et al. navigate between boxes and code.
 >   - SwingStates has a state-machine visualizer.
 >   - Liland's Ch. 4 visualizes the constraint graph and priority history.
->   - Jakubovic et al. discuss self-sustainability.
+>   - Jakubovic et al. define self-sustainability and notational structure, the dimensions a workbench would raise. literature.md correction 5 now says so instead of dropping the paper.
 > - *Scope:* a workbench is a separate project outside the 7GUIs comparison. Widget → source navigation needs source metadata on view forms, which would be new API.
 > - *Taken for #6:* Bärenz's **migration tests before reload**. Run the migration and the #1 properties on a copy of the live state, and swap only if they pass. It is cheap and directly testable.
 

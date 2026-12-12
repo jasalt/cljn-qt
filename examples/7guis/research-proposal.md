@@ -401,7 +401,7 @@ These belong in `reactive-reading.md` as the comparison set for README findings.
 
 **Evaluation method.** The thesis uses Cognitive Dimensions ([Green & Petre 1996](https://doi.org/10.1006/jvlc.1996.0009)); [Technical Dimensions of Programming Systems 2023](https://doi.org/10.22152/programming-journal.org/2023/7/13) extends it to live, stateful systems. The gap is that the README measures finished code (line counts). Change scenarios, starting with drag (#9) and then the Kelvin and seconds → milliseconds revisions in §5, would measure viscosity directly: lines touched per variant for the same requirement.
 
-> **Review:** Technical Dimensions evaluates whole programming systems, not variants of one task; drop it from the method except for #6 (feedback loops). Keep viscosity measured by change scenarios: Shift-constrained drag, Kelvin, seconds → milliseconds.
+> **Review:** Technical Dimensions evaluates whole programming systems, not variants of one task, so it is not the method for comparing variants. Its self-sustainability and notational-structure dimensions instead frame the parked workbench direction ([#7](https://github.com/jasalt/cljn-qt/issues/7)). Keep viscosity measured by change scenarios: Shift-constrained drag, Kelvin, seconds → milliseconds. Add one scenario that measures coupling rather than editing effort: a feature added *without editing the task*, e.g. a change log or autosave for CRUD as a separate relation (Pérez & Nilsson 2015's choreographies). Count lines touched in the task's own files; the target is zero.
 
 ## Suggested order
 
