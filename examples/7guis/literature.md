@@ -163,7 +163,7 @@ On 2026-12-12 we ran 18 searches through the consensus.app API, starting from th
 
 **Willow 2026.**
 - *Phases:* render (variables immutable) and housekeeping (setters queued and applied between renders). This matches the mounted design.
-- *Analyses over a temporal dependency graph:* render cascades, inter-render loops, expensive handlers bound to high-frequency events, stale-handler cleanup, first-render timing.
+- *Analyses are static:* a type-and-effect system infers the temporal dependency graph. It doesn't model mount/unmount yet. The analyses cover render cascades, inter-render loops, expensive handlers bound to high-frequency events, stale-handler cleanup, first-render timing.
 - *Worked bugs:* a stuck loading state, a **request race condition**, an update loop in a signup form.
 - *For #3:*
   - Add a **stale-response check**: start two async effects; the older one finishing later must not overwrite the newer one. The Flight booker with a simulated lookup is the place.
@@ -174,7 +174,7 @@ On 2026-12-12 we ran 18 searches through the consensus.app API, starting from th
 **Fowler 2020.**
 - Commands are values returned from `update`; spawned work comes back as a message.
 - Subscriptions: see correction 1.
-- Linearity and session types aren't relevant here.
+- Linearity can't be enforced in ClojureNative, but *model transitions* (separate model types instead of a sum type with impossible cases) fit the async booking state machine in #3, and an interpreter-owned endpoint used once is checkable at run time (corrected after `research-proposal-2.md` review).
 
 ### #6 Live programming
 
