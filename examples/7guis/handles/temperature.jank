@@ -1,0 +1,17 @@
+(ns handles.temperature
+  (:require [domain.temperature :as temp] [cljn-qt.core :as qt]))
+
+(defn open! []
+  (let [win (qt/make :QWidget {:layout :hbox :window-title "Temperature Converter"})
+        c (qt/make :QLineEdit {:object-name "celsius"} win)
+        _ (qt/make :QLabel {:text "Celsius ="} win)
+        f (qt/make :QLineEdit {:object-name "fahrenheit"} win)]
+    (qt/make :QLabel {:text "Fahrenheit"} win)
+    (doseq [[source units target] [[c :celsius f] [f :fahrenheit c]]]
+      (qt/on! source :text-edited
+        (fn [text] (when-let [value (temp/convert units text)]
+                     (qt/set! target :text value)))))
+    (qt/show! win)
+    win))
+
+(defn -main [& _] (qt/run! open!))

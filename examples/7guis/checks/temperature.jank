@@ -1,0 +1,26 @@
+(ns checks.temperature
+  (:require [handles.temperature :as h] [mounted.temperature :as m]
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
+
+(defn replace-text! [id text]
+  (n/with [e QLineEdit id] (cpp/.selectAll e) (cpp/.insert e (str text))))
+
+(defn check! [win render!]
+  (let [c (qt/find win "celsius") f (qt/find win "fahrenheit")
+        pair (fn [] [(qt/get c :text) (qt/get f :text)])]
+    (assert (= ["" ""] (pair)))
+    (doseq [[source text expected] [[c "100.00" ["100.00" "212"]]
+                                    [c "-" ["-" "212"]]
+                                    [f "32" ["0" "32"]]]]
+      (replace-text! source text)
+      (render!)
+      (assert (= expected (pair))))))
+
+(defn -main [& _]
+  (qt/run! (fn []
+             (let [win (h/open!) mount (m/open!)]
+               (try (check! win (fn [] nil))
+                    (check! (ui/root mount) #(ui/render! mount))
+                    (finally (qt/destroy! win) (ui/unmount! mount))))
+             (qt/stop!)) {:on-error :quit})
+  (println "Temperature Converter: both approaches passed"))

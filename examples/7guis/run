@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Run inside the repository's devenv shell.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+case ${1:-} in
+  handles.temperature|mounted.temperature|checks.temperature|checks.cells-check|checks.domain-check) module=$1 ;;
+  *) echo 'usage: examples/7guis/run handles.temperature|mounted.temperature|checks.temperature|checks.cells-check|checks.domain-check' >&2; exit 2 ;;
+esac
+flags=()
+for f in $(pkg-config --cflags --libs Qt6Widgets); do
+  case $f in
+    -I*|-D*|-L*) flags+=("${f:0:2}" "${f:2}") ;;
+    -l*) flags+=("$f") ;;
+  esac
+done
+exec "${JANK:-jank}" "${flags[@]}" -I src --module-path src:examples/7guis run-main "$module"

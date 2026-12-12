@@ -1,0 +1,42 @@
+(ns domain.temperature
+  "Temperature Converter domain: pure functions, no Qt."
+  (:require [clojure.string :as str]))
+
+;; Doubles throughout: in ClojureNative (/ 5 9) is integer division (0).
+(defn c->f [c] (+ 32.0 (* (double c) 1.8)))
+(defn f->c [f] (/ (- (double f) 32.0) 1.8))
+
+(defn fmt
+  "One decimal, without a trailing .0: 37.8, 100, -40."
+  [x]
+  ;; format uses std::format syntax in ClojureNative, not printf.
+  (let [s (format "{:.1f}" (double x))
+        s (if (str/ends-with? s ".0") (subs s 0 (- (count s) 2)) s)]
+    (if (= s "-0") "0" s)))
+
+(defn parse
+  "The number in text, or nil when it is not a finite number."
+  [text]
+  (let [x (parse-double (str/trim (or text "")))]
+    (when (and x (not (NaN? x)) (not (infinite? x))) x)))
+
+(defn convert
+  "Text for the other field after the user typed text into field from
+   (:celsius or :fahrenheit), or nil to leave the other field unchanged."
+  [from text]
+  (when-let [x (parse text)]
+    (fmt (case from :celsius (c->f x) :fahrenheit (f->c x)))))
+
+(def other {:celsius :fahrenheit :fahrenheit :celsius})
+
+(def initial {:celsius "" :fahrenheit ""})
+
+(defn edit
+  "State {:celsius text :fahrenheit text} after the user typed text into
+   field from. The edited field always keeps what was typed; the other
+   follows only when the text is a number."
+  [s from text]
+  (let [s (assoc s from text)]
+    (if-let [converted (convert from text)]
+      (assoc s (other from) converted)
+      s)))

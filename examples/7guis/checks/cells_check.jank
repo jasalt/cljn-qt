@@ -1,0 +1,36 @@
+(ns checks.cells-check
+  (:require [domain.cells :as c] [domain.temperature :as t] [domain.circles :as ci]))
+(def fails (atom []))
+(defn is [label v] (when-not v (swap! fails conj label)))
+(defn -main [& _]
+  (let [s (c/load-cells c/empty-sheet c/example)]
+    (is "total" (= 10.0 (c/value s [2 1])))
+    (is "sum" (= 40.0 (c/value s [2 3])))
+    (is "display" (= "40" (c/display (c/value s [2 3]))))
+    (let [{:keys [sheet changed evaluated]} (c/edit s [0 1] "5")]
+      (is "prop" (= 50.0 (c/value sheet [2 3])))
+      (is "changed" (= #{[0 1] [2 1] [2 3]} changed))
+      (is "evaluated only deps" (= [[0 1] [2 1] [2 3]] evaluated)))
+    (let [{:keys [changed evaluated]} (c/edit s [0 1] "2.5")]
+      (is "no change" (= #{} changed)))
+    (is "cycle" (= [:error "cycle"] (c/value (:sheet (c/edit s [0 0] "=A0")) [0 0])))
+    (is "cycle2" (= [:error "cycle"] (c/value (:sheet (c/edit s [0 1] "=C1")) [0 1])))
+    (is "err prop" (= "#not a number" (c/display (c/value (:sheet (c/edit s [0 1] "abc")) [2 1]))))
+    (is "parse err" (= :error (first (c/parse "=add(1,"))))
+    (is "div0" (= [:error "division by zero"] (c/value (:sheet (c/edit s [3 3] "=div(1, 0)")) [3 3])))
+    (is "range" (= 12.5 (c/value (:sheet (c/edit s [3 0] "=sum(A1:A2)")) [3 0])))
+    (is "text" (= "Price" (c/value s [0 0]))))
+  (is "temp edit" (= {:celsius "100" :fahrenheit "212"} (t/edit t/initial :celsius "100")))
+  (is "temp edit bad" (= {:celsius "1x" :fahrenheit ""} (t/edit t/initial :celsius "1x")))
+  (let [h (-> ci/initial (ci/add-circle 50 50) (ci/add-circle 200 50))
+        h2 (-> h (ci/start-adjust 0) (ci/preview-diameter 80) (ci/preview-diameter 90) ci/finish-adjust)]
+    (is "nearest" (= 0 (ci/nearest h 55 50)))
+    (is "miss" (nil? (ci/nearest h 120 50)))
+    (is "adjust one step" (= 3 (count (:past h2))))
+    (is "undo adjust" (= 30 (:d (first (:present (ci/undo h2))))))
+    (is "redo" (= 90 (:d (first (:present (ci/redo (ci/undo h2)))))))
+    (is "no undo while preview" (not (ci/can-undo? (ci/start-adjust h 0))))
+    (is "new edit clears redo" (empty? (:future (ci/add-circle (ci/undo h2) 10 10))))
+    (is "draw" (= 4 (count (ci/draw-commands (ci/hover h 50 50))))))
+  (assert (empty? @fails) (pr-str @fails))
+  (println "Cells and circle checks passed"))

@@ -1,0 +1,35 @@
+(ns domain.crud
+  "CRUD domain: a database of people, filtered by surname prefix."
+  (:require [clojure.string :as str]))
+
+(def initial
+  {:people (sorted-map 0 {:name "Hans" :surname "Emil"}
+                       1 {:name "Max" :surname "Mustermann"}
+                       2 {:name "Roman" :surname "Tisch"})
+   :next-id 3})
+
+(defn display [{:keys [name surname]}] (str surname ", " name))
+
+(defn filtered
+  "[[id person] ...] whose surname starts with prefix, ignoring case."
+  [db prefix]
+  (let [p (str/lower-case (or prefix ""))]
+    (filterv (fn [[_ {:keys [surname]}]] (str/starts-with? (str/lower-case surname) p))
+             (:people db))))
+
+(defn valid-person? [{:keys [name surname]}]
+  (and (seq (str/trim (or name ""))) (seq (str/trim (or surname "")))))
+
+(defn create [db person]
+  (if (valid-person? person)
+    (-> db
+        (assoc-in [:people (:next-id db)] (select-keys person [:name :surname]))
+        (update :next-id inc))
+    db))
+
+(defn update-person [db id person]
+  (if (and (contains? (:people db) id) (valid-person? person))
+    (assoc-in db [:people id] (select-keys person [:name :surname]))
+    db))
+
+(defn delete [db id] (update db :people dissoc id))
