@@ -1,0 +1,15 @@
+(ns support.clock
+  "The clock shared by every Timer variant, outside any one style's
+   directory so none of them depends on another.")
+
+;; Not jank.runtime.current_time: it reads high_resolution_clock, which is
+;; system_clock on libstdc++ and jumps when the wall clock is adjusted.
+(cpp/raw "#include <chrono>
+inline double sevenguis_steady_seconds() {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}")
+
+(defn now-seconds
+  "Seconds on std::chrono::steady_clock, which never goes backwards."
+  []
+  (cpp/sevenguis_steady_seconds))

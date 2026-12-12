@@ -2,7 +2,7 @@
   "Timer, mounted: elapsed and duration live in one atom; the gauge, label
    and slider are derived from it. The QTimer is not part of the view: it is
    an effect owned by the mounted root and dies with it."
-  (:require [domain.timer :as timer] [handles.timer :refer [now-seconds]]
+  (:require [domain.timer :as timer] [support.clock :refer [now-seconds]]
             [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
 
 (defn view [state]

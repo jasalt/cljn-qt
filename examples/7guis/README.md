@@ -20,6 +20,7 @@ The local runner uses JIT and adds this directory to the module path. It doesn't
 | [`handles/`](handles) | Imperative: `qt/make` (or `ui/build` once for a static layout), `qt/on!`, `qt/set!`. Widgets, or an atom beside them, hold state; handlers write whichever widgets change. |
 | [`mounted/`](mounted) | Reconciled: one atom per window, a view function of it, `ui/mount! … {:watch [state]}`. Handlers only update the atom. |
 | [`reactive/`](reactive) | One experiment per task, each a variation of a named baseline rather than a shared library. Timer and CRUD vary `mounted/`; Circle Drawer and Cells vary `handles/` and reuse its widgets; Flight sits between the two. See [Reactive experiments](#reactive-experiments). |
+| [`support/`](support) | Effects shared across styles, so no style imports another: the steady clock used by every Timer. |
 | [`checks/`](checks) | Offscreen checks. [`checks.user`](checks/user.jank) types, clicks, drags, sends mouse and key events and runs timed steps. Each GUI check runs the same steps against every approach, plus the steps that distinguish a reactive experiment. |
 
 ## Task notes

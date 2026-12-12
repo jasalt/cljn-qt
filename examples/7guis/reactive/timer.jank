@@ -4,7 +4,7 @@
    clock reading, and a pure step first charges the time since the previous
    input under the old settings. The clock is a parameter, so a check can
    replay inputs without sleeping. No history and no signal runtime."
-  (:require [domain.timer :as timer] [handles.timer :refer [now-seconds]]
+  (:require [domain.timer :as timer] [support.clock :refer [now-seconds]]
             [cljn-qt.ui :as ui] [cljn-qt.core :as qt] [cljn-qt.native :as n]))
 
 (defn initial [at] (assoc timer/initial :at at))
