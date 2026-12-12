@@ -1,49 +1,66 @@
 # 7GUIs in cljn-qt
 
-Compare ways to express the [same seven tasks](https://eugenkiss.github.io/7guis/tasks), not seven different widget sets. **Temperature Converter is runnable in two styles.** The other tasks below are implementation plans; `domain/` contains Qt-independent prototypes, not finished GUIs.
+Compare ways to express the [same seven tasks](https://eugenkiss.github.io/7guis/tasks), not seven different widget sets. All seven tasks run in the `handles/` style. Counter, Temperature Converter, Flight Booker, Timer and CRUD also run in the `mounted/` style. Circle Drawer and Cells don't have mounted versions yet ([see why](#not-implemented-yet)).
 
 From the repository root, with the `../clojurenative` checkout:
 
 ```sh
 devenv shell
-examples/7guis/run handles.temperature
-examples/7guis/run mounted.temperature
-QT_QPA_PLATFORM=offscreen examples/7guis/run checks.temperature
-examples/7guis/run checks.domain-check
-examples/7guis/run checks.cells-check
+examples/7guis/run                       # list the runnable namespaces
+examples/7guis/run handles.cells
+examples/7guis/run mounted.crud
+examples/7guis/run checks                # every check, offscreen
 ```
 
-The local runner uses JIT and adds this directory to the module path. It doesn't change the repository's `./run` AOT or `./dev` nREPL launchers.
+The local runner uses JIT and adds this directory to the module path. It doesn't change the repository's `./run` AOT or `./dev` nREPL launchers. The first start of each namespace compiles for some seconds.
 
-## First comparison: who owns the text?
+| Directory | Contents |
+|---|---|
+| [`domain/`](domain) | Task semantics without Qt: conversion, date validation, timer arithmetic, filtering, undo history, formula parsing and propagation. Both approaches use it, so their differences are wiring only. |
+| [`handles/`](handles) | Imperative: `qt/make` (or `ui/build` once for a static layout), `qt/on!`, `qt/set!`. Widgets, or an atom beside them, hold state; handlers write whichever widgets change. |
+| [`mounted/`](mounted) | Reconciled: one atom per window, a view function of it, `ui/mount! … {:watch [state]}`. Handlers only update the atom. |
+| [`checks/`](checks) | Offscreen checks. [`checks.user`](checks/user.jank) types, clicks, drags, sends mouse and key events and runs timed steps. Each GUI check runs the same steps against every approach. |
 
-In [`handles/temperature.jank`](handles/temperature.jank), Qt owns both strings. A `:text-edited` handler converts valid user input and sets **only the other field**. It doesn't listen to `:text-changed`: a programmatic write must not become a fresh edit and round-trip the user's `100.00` back to `100`.
+## Task notes
 
-In [`mounted/temperature.jank`](mounted/temperature.jank), a user edit updates one atom containing both strings. [`domain.temperature/edit`](domain/temperature.jank) keeps even incomplete text such as `-`; the other field retains its last good value. `ui/mount!` reconciles the two properties from that snapshot. The handler never looks up the other widget. The offscreen check uses the same edit sequence on both windows.
+**Counter.** `handles/` writes the field in the click handler. `mounted/` only increments; three clicks before a render yield `3` in **one** render because each occurrence is folded into the atom. A boolean or "latest event" signal would miss clicks. This is REScala's `fold` over an event.
+
+**Temperature Converter: who owns the text?** In `handles/`, Qt owns both strings. A `:text-edited` handler converts valid input and sets **only the other field**. It doesn't listen to `:text-changed`: a programmatic write must not become a fresh edit and round-trip the user's `100.00` to `100`. In `mounted/`, an edit updates one atom containing both strings. [`domain.temperature/edit`](domain/temperature.jank) keeps incomplete text such as `-`, and the other field retains its last good value.
+
+**Flight Booker.** `handles/` has no state outside the widgets. A `refresh!` reads the three inputs back into a domain map and reapplies `flight/status`. Every signal path must remember to call it. `mounted/` derives `:enabled` and the invalid style in the view, so it cannot forget one. The view can't describe combo items, so both add them once through `native/with`.
+
+**Timer.** A `QTimer` timeout is a wakeup, not a measured interval. Both versions sample a monotonic clock, so the gauge stays correct under a busy event loop. (Compilation delayed the first tick by over 3 s in the check.) The timer is parented to the window, so destroying the window stops it. In `mounted/` the timer is an effect *beside* the view, not a node in it: a `QTimer` child in a layout description would not mean anything.
+
+**CRUD.** The selection is a person id, not a row index. The check uses two people with the same surname under a filter to catch row/id confusion. Filtering the selected person away clears the selection, so Update/Delete can't act on an invisible row. `handles/` lays out once with `ui/build`, then refills a `QListWidget`. Repopulating needs `blockSignals`, or Qt's own `currentRowChanged` reads as a user selection. `mounted/` uses a `QListView` and `cljn-qt.model`. Item views are not reconciled children, so an atom watch resets the model and restores the current row. A `syncing` flag separates that from a user selection: the same issue, in a different place.
+
+**Circle Drawer** (`handles/` only). The canvas is a `cljn-qt.paint` widget. Input arrives through `qt/on-event!`, the menu is a native `QMenu`, and the diameter dialog is built with `ui/build`. Undo comes from persistent data: [`domain.circles`](domain/circles.jank) keeps the history as a vector of circle vectors. The dialog previews a diameter outside the history and commits once when it closes. The check drags the slider twice and requires a single undo to restore the original circle. Undo and Redo are disabled while a preview is open. The paint API has no ellipse or fill command, so circles are 48-segment polylines and the selection fill is a thick ring.
+
+**Cells** (`handles/` only). A `QTableWidget` shows values. Double-click swaps in the formula and opens Qt's editor; Escape restores the value through the delegate's `closeEditor`. On commit, [`domain.cells/edit`](domain/cells.jank) rewires dependencies and returns the cells whose values changed. Only those cells are rewritten, with signals blocked. The domain check shows that its breadth-first propagation is **not glitch-free**: in a diamond, one cell is evaluated twice and sees an old input once. That intermediate value never reaches Qt, because the table receives only the final sheet. A height-ordered pass, as in REScala, would evaluate each cell once.
 
 ## What the papers change about the design
 
-- **[Kiss, *Comparison of Object-Oriented and Functional Programming for GUI Development*](https://github.com/7guis/7guis/blob/master/thesis.pdf), §§3.3–3.9.** Keep the awkward interactions: a date field must admit invalid text, and a dozen slider moves in Circle Drawer can be just one undo step. Compare how easily a reader can find a dependency and change it, not just line counts. Share arithmetic and formula parsing; don't hide differences in update wiring behind a common controller.
-- **[Ignatoff, Cooper & Krishnamurthi, *Crossing State Lines*](https://cs.brown.edu/people/sk/Publications/Papers/Published/ick-adapt-oo-fwk-frp/paper.pdf), §§3–4.** Decide ownership per *property*, not per widget. Derive application-owned values (Timer gauge); observe toolkit-owned values when needed (canvas size); merge user and application updates for shared properties (editable text). Leave cursor and focus in Qt unless a task actually requires controlling them. Creation-only choices, such as a mounted node's layout kind, are not reactive properties. Keep subscriptions alive exactly as long as their widgets: parent timers, disconnect independent listeners and `ui/unmount!` watched trees.
-- **[Salvaneschi, Hintz & Mezini, *REScala*](https://dl.acm.org/doi/epdf/10.1145/2577080.2577083), §§3–5.** Qt's “signal” is a discrete occurrence; a REScala signal is a value one can sample. Count clicks by folding *every* occurrence, not by watching a boolean; Book samples the current dates *on click*, not whenever the dates change. Conversely a changed set of cells can drive incremental Qt model notifications. REScala's topological scheduling prevents a dependent from observing a mix of old and new inputs. Atom watches plus coalesced renders are **not** that guarantee. For now compute related outputs from one immutable snapshot; publish effects only after the transition. A future graph experiment needs a diamond-dependency test before claiming glitch freedom.
+- **[Kiss, *Comparison of Object-Oriented and Functional Programming for GUI Development*](https://github.com/7guis/7guis/blob/master/thesis.pdf), §§3.3–3.9.** Keep the awkward interactions: a date field must admit invalid text, and a dozen slider moves in Circle Drawer are one undo step. Compare how easily a reader can find a dependency and change it, not just line counts.
+- **[Ignatoff, Cooper & Krishnamurthi, *Crossing State Lines*](https://cs.brown.edu/people/sk/Publications/Papers/Published/ick-adapt-oo-fwk-frp/paper.pdf), §§3–4.** Decide ownership per *property*, not per widget. Application-owned values are derived: gauge, enabled, styles. Toolkit-owned values are observed: list selection, table edits. For shared properties such as editable text, merge user and application updates by listening to user-originated signals (`:text-edited`, `cellChanged` with blocked writes). Cursor, focus and scroll stay in Qt. Subscriptions live as long as their widgets: timers and menus are parented, models are parented to the window, and `ui/unmount!` destroys the tree.
+- **[Salvaneschi, Hintz & Mezini, *REScala*](https://dl.acm.org/doi/epdf/10.1145/2577080.2577083), §§3–5.** A Qt "signal" is a discrete occurrence; a REScala signal is a value that can be sampled. Counter folds occurrences. Book samples the dates *on click* and does not book whenever they change. A changed-cell set drives incremental table writes. REScala's height-ordered propagation prevents glitches, but atom watches plus coalesced renders are not that guarantee. Here, related outputs are computed from one immutable snapshot and effects are published after the transition.
 
-## Implementation sequence
+## Findings for cljn-qt
 
-| Task | Baseline and comparison | Interaction to check |
-|---|---|---|
-| Counter | Start with the [existing core example](../cljn_qt/counter.jank); compare a mounted label derived from the count. | Three clicks in one event-loop turn mean +3 even if only one render runs. |
-| Temperature Converter | `handles/` vs `mounted/`, above. | Invalid or partial input must not overwrite the peer; edit in either direction. |
-| Flight Booker | `QComboBox` plus two `QLineEdit`s. Populate options once via `native/with` and `addItems`, not fictitious child nodes. Compare explicit refresh with deriving enabled/style from `domain.flight/status`. | One-way ignores the disabled return date. Equal dates are valid for return; an earlier return disables Book. Confirm only on submit. |
-| Timer | Parent a `QTimer` to the window. A timeout is a wakeup, not proof that exactly one interval elapsed: sample a monotonic clock and pass the delta to `domain.timer/tick`. Compare direct property writes with a watched snapshot. | Drag changes fill before release. At the limit stop accumulating; raising duration resumes without counting paused time. Reset while running. |
-| CRUD | First build a fixed layout with `ui/build` and use the returned IDs. Compare rebuilding list items with `QListView` and `cljn-qt.model` row notifications. Keep selected person ID distinct from filtered row index. | Filter two people with the same surname, then update/delete the selected ID. Clear selection if it disappears. Give the list the spare space. |
-| Circle Drawer | Event filters + `paint/make` for the canvas; the current command set can approximate a circle with polylines. Compare this with an ellipse primitive or a generated widget only if the approximation is inadequate. A menu/action needs typed Qt access. | Hover selects the closest containing circle. Snapshot its ID when opening the menu; preview diameter live, commit once at dialog close. New commits discard redo. |
-| Cells | Start with a generic editable Qt table via typed interop; keep raw formula and display value separate. Compare with a `QTableView` + table model adapter only if implementing the missing table-model virtuals is justified (`cljn-qt.model` is list-only). | A–Z × 0–99, double-click to edit formula. Rewire references on edit; update affected dependents, not all 2,600 cells. Test branch/diamond dependencies, malformed input and cycles before shipping. |
+Measured with the examples here. Line counts exclude `domain/`: Counter 15/20 (handles/mounted), Temperature 17/22, Flight 34/38, Timer 36/36, CRUD 69/87. On these small tasks, the mounted versions are not shorter. Their gain is that derived properties cannot be left stale, while user-owned state at the Qt boundary still needs explicit care.
 
-## How to use the comparisons
+1. **Fixed: subclass properties shadowed by base declarations.** `(qt/set! dialog :modal true)` threw "read-only": `QWidget` declares a read-only `modal` and `QDialog` redeclares it writable, but reflection kept the first declaration. `core.jank` now keeps the last, as Qt does; `smoke_test` covers it.
+2. **Item population is the main gap.** Combo items, list items and table cells all need `native/with` or a `cpp/raw` helper. CRUD's mounted list needs a hand-written watch, a model and a re-entrancy flag. A declarative `:items` prop for combos and lists, plus a table model (`cljn-qt.model` is list-only), would remove most native code here.
+3. **Non-QObject handles.** `QTableWidgetItem` is not a `QObject`, so it has no id; Cells needs about 20 lines of C++ to read and write cell text. A table model would avoid items altogether.
+4. **Quiet writes.** `qt/set-quiet!` covers properties, but repopulating a list (`clear`, `addItems`, `setCurrentRow`) needs a `blockSignals` around several native calls. A `(qt/quietly id f)` would make the intent explicit.
+5. **Effects beside a mount.** Mounted Timer and CRUD attach a `QTimer` or model to `ui/root` by hand. A mount option for owned effects with cleanup, or keyed non-widget children, would make the ownership explicit.
+6. **Painting.** Circle Drawer needs ellipses and fills; polylines approximate them.
+7. **Slots.** Starting a `QTimer` needs `native/with` and `cpp/.start`. Reflection reaches properties and signals, not slots. A `qt/invoke!` for slots and `Q_INVOKABLE`s would cover the remaining common no-argument calls (`start`, `close`, `selectAll`).
+8. **Testing.** User-level input helpers ([`checks/user.jank`](checks/user.jank)) belong in the library's test support. Qt 6 delegates commit on Return through a queued call, so a synchronous check must process events after the key press.
 
-Put each variant in its own approach directory with matching task names. Use `handles/` for the imperative baseline, `mounted/` for reconciled views, and try a `built/` variant where layout is static but effects dominate. Reserve `reactive/` for a **separate experiment**: try event-to-value (`hold`/`fold`) and value-to-effect adapters on Timer before proposing any public API. Representing the count with an atom does not require implementing REScala.
+## Not implemented yet
 
-Typed interop, painting and models can complement any of these approaches. Keep escape hatches beside their first caller so their cost is visible. A `defclass :generated` widget buys a virtual override; `:moc` buys Qt-visible properties/signals at compile time; `:runtime` buys dynamic metadata but requires private Qt headers and is not a widget override mechanism. Don't make any of those prerequisites for a two-field example. For each new variant, run the same interaction checks and record what code disappears, what state is duplicated, and what must be disposed before promoting a helper into `src/`.
+- **Mounted Circle Drawer and Cells.** In both, most of the state is in a non-child Qt object: the canvas painting and menu, or table items. A mounted version would mostly duplicate `handles/` around a `ui/mount!` shell until items, models and owned effects exist (findings 2, 3 and 5).
+- **A reactive (signals/events) variant.** The papers suggest trying `fold`/`hold`/`snapshot` adapters over Qt signals on Timer and Cells. That variant must include a diamond-dependency test before claiming glitch freedom. Representing the count with an atom does not require REScala.
+- `defclass :generated` widgets, `:moc` objects and the `:runtime` backend are alternatives for virtual overrides and Qt-visible properties. None of the tasks needs them yet.
 
 API references: [core](../../docs/qt-api/core.md), [declarative UI](../../docs/qt-api/ui.md), [typed native access](../../docs/qt-api/native.md), [model](../../docs/qt-api/model.md), [paint](../../docs/qt-api/paint.md), [class backends](../../docs/qt-api/class.md).
 
