@@ -1,0 +1,40 @@
+(ns checks.flight
+  (:require [handles.flight :as h] [mounted.flight :as m] [checks.user :as u]
+            [domain.flight :as flight] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+
+(defn check! [root render!]
+  (let [w (fn [k] (u/find! root (name k)))
+        enabled? #(qt/get (w %) :enabled)
+        invalid? #(= flight/invalid-style (qt/get (w %) :style-sheet))
+        step! (fn [f] (f) (render!))]
+    (assert (= ["one-way flight" 0] [(qt/get (w :kind) :current-text) (qt/get (w :kind) :current-index)]))
+    (assert (not (enabled? :return)) "one-way disables return")
+    (assert (enabled? :book))
+    ;; A malformed or impossible date is shown, flagged and blocks booking.
+    (step! #(u/type! (w :start) "31.02.2014"))
+    (assert (= "31.02.2014" (qt/get (w :start) :text)))
+    (assert (and (invalid? :start) (not (enabled? :book))))
+    (step! #(u/type! (w :start) "28.02.2014"))
+    (assert (and (not (invalid? :start)) (enabled? :book)))
+    ;; One-way ignores an invalid (disabled) return date.
+    (step! #(u/type! (w :return) "nonsense"))
+    (assert (enabled? :book))
+    (step! #(u/choose! (w :kind) 1))
+    (assert (and (enabled? :return) (invalid? :return) (not (enabled? :book))))
+    (step! #(u/type! (w :return) "27.02.2014"))
+    (assert (not (enabled? :book)) "return before start")
+    (step! #(u/type! (w :return) "28.02.2014"))
+    (assert (enabled? :book) "same-day return")
+    (assert (= "" (qt/get (w :message) :text)) "no message before submit")
+    (step! #(u/click! (w :book)))
+    (assert (= "You have booked a return flight from 28.02.2014 to 28.02.2014."
+               (qt/get (w :message) :text)))))
+
+(defn -main [& _]
+  (u/run-check! "Flight Booker: both approaches"
+    (fn [done]
+      (let [win (h/open!) mount (m/open!)]
+        (try (check! win (fn [] nil))
+             (check! (ui/root mount) #(ui/render! mount))
+             (finally (qt/destroy! win) (ui/unmount! mount))))
+      (done))))

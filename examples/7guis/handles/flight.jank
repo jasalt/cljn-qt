@@ -1,0 +1,34 @@
+(ns handles.flight
+  "Flight Booker, imperative: the widgets hold the state. Every change reads
+   them back into a domain map and re-applies the derived constraints."
+  (:require [domain.flight :as flight] [cljn-qt.core :as qt] [cljn-qt.native :as n]))
+
+(defn open! []
+  (let [win (qt/make :QWidget {:layout :vbox :window-title "Book Flight"})
+        kind (qt/make :QComboBox {:object-name "kind"} win)
+        start (qt/make :QLineEdit {:object-name "start" :text (:start flight/initial)} win)
+        return (qt/make :QLineEdit {:object-name "return" :text (:return flight/initial)} win)
+        book (qt/make :QPushButton {:object-name "book" :text "Book"} win)
+        message (qt/make :QLabel {:object-name "message" :word-wrap true} win)
+        ;; The domain view of what the widgets currently show.
+        current (fn [] {:kind (get flight/kinds (qt/get kind :current-index) :one-way)
+                        :start (qt/get start :text)
+                        :return (qt/get return :text)})
+        refresh! (fn []
+                   (let [{:keys [start-valid? return-enabled? return-valid? bookable?]}
+                         (flight/status (current))]
+                     (qt/set! start :style-sheet (if start-valid? "" flight/invalid-style))
+                     (qt/set! return {:enabled return-enabled?
+                                      :style-sheet (if return-valid? "" flight/invalid-style)})
+                     (qt/set! book :enabled bookable?)))]
+    (n/with [c QComboBox kind]
+      (cpp/.addItems c (mapv flight/kind-labels flight/kinds)))
+    (qt/on! kind :current-index-changed (fn [_] (refresh!)))
+    (qt/on! start :text-changed (fn [_] (refresh!)))
+    (qt/on! return :text-changed (fn [_] (refresh!)))
+    (qt/on! book :clicked #(qt/set! message :text (:booked (flight/book (current)))))
+    (refresh!)
+    (qt/show! win)
+    win))
+
+(defn -main [& _] (qt/run! open!))

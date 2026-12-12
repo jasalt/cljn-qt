@@ -4,6 +4,7 @@
 
 (def kinds [:one-way :return])
 (def kind-labels {:one-way "one-way flight" :return "return flight"})
+(defn kind-index [k] (first (keep-indexed #(when (= k %2) %1) kinds)))
 
 ;; Fixed rather than today's date: the task allows an arbitrary date, and
 ;; keeps tests deterministic.

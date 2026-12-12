@@ -1,0 +1,38 @@
+(ns mounted.flight
+  "Flight Booker, mounted: one atom holds the choice and both strings; the
+   view derives enabled and invalid styles from domain.flight/status."
+  (:require [domain.flight :as flight] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]
+            [cljn-qt.native :as n]))
+
+(defn- date-field [state k enabled? valid?]
+  [:QLineEdit {:object-name (name k) :text (get @state k) :enabled enabled?
+               :style-sheet (if valid? "" flight/invalid-style)
+               :on {:text-edited #(swap! state assoc k %)}}])
+
+(defn view [state]
+  (let [s @state
+        {:keys [start-valid? return-enabled? return-valid? bookable?]} (flight/status s)]
+    [:QWidget {:layout :vbox :window-title "Book Flight"}
+     ;; Items aren't children: they are added once, after mounting.
+     [:QComboBox {:id :kind :object-name "kind"
+                  :on {:current-index-changed
+                       (fn [i] (when-let [k (get flight/kinds i)] (swap! state assoc :kind k)))}}]
+     (date-field state :start true start-valid?)
+     (date-field state :return return-enabled? return-valid?)
+     [:QPushButton {:object-name "book" :text "Book" :enabled bookable?
+                    :on {:clicked #(swap! state flight/book)}}]
+     [:QLabel {:object-name "message" :word-wrap true :text (or (:booked s) "")}]]))
+
+(defn open! []
+  (let [state (atom flight/initial)
+        mount (ui/mount! nil #(view state) {:watch [state]})]
+    (n/with [c QComboBox (:kind (ui/ids mount))]
+      (cpp/.addItems c (mapv flight/kind-labels flight/kinds))
+      (cpp/.setCurrentIndex c (cpp/cast cpp/int (flight/kind-index (:kind @state)))))
+    (qt/show! (ui/root mount))
+    mount))
+
+(defn -main [& _]
+  (let [mount (atom nil)]
+    (try (qt/run! #(reset! mount (open!)))
+         (finally (when @mount (ui/unmount! @mount))))))
