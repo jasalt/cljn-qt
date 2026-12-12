@@ -330,6 +330,59 @@ Replaying recorded history through a revised step function (Elm-style hot swap) 
 
 > **Review:** state can't survive a reload today. Every mounted and reactive example binds its atom inside `open!` with `let`, and handlers passed as fn values keep old code. A pilot on `mounted.timer` with a `defonce` state should come first. Tracked in [#6](https://github.com/jasalt/cljn-qt/issues/6), P3.
 
+## 6. Literature scan: gaps and directions
+
+Done on 2026-12-12 with 18 [consensus.app](https://consensus.app) searches, starting from the sources above. Topics already covered by the current reading list (glitch freedom, actor–reactor, distributed propagation) turned up nothing that changes the plan. The gaps below do; each lists the papers, what they add and where it goes.
+
+**Multi-way dataflow constraints: the main gap.** The plan treats bidirectional edits only as a provenance problem (*Escaping the DAG Dogma*, §4B). The established GUI answer is multi-way constraints:
+- DeltaBlue: [Sannella et al. 1993](https://doi.org/10.1002/spe.4380230507);
+- HotDrink and property models: [Foust et al. 2015](https://doi.org/10.1145/2814204.2814207), [Haveraaen & Järvi 2020](https://doi.org/10.1016/j.jlamp.2020.100634);
+- [Liland 2024](https://consensus.app/papers/least-surprising-dataflows-in-constraint-based-graphical-liland/w:3edc7015-24ae-4fdf-9d4c-01483da059a8/) on picking the "least surprising" dataflow.
+
+A planner picks *which* variable to overwrite, usually the one the user edited least recently. Temperature is the trivial case; the case that needs a planner is an under-determined one, such as `price × quantity = total`, where editing `total` must change one of the other two. Add this to [#5](https://github.com/jasalt/cljn-qt/issues/5) as a pure domain planner over edit recency, compared with provenance tags on the same spin boxes. It stays example-local; HotDrink is a reference, not a dependency.
+
+**Stateful property-based testing.**
+- In QuickCheck-style state machine testing ([Makina 2025](https://doi.org/10.1016/j.jlamp.2025.101096); [Goldstein et al. 2024](https://doi.org/10.1145/3597503.3639581)), a pure model predicts each command's result and failing traces are shrunk. In 7GUIs, `domain/` already is that model, so the GUI variants are the systems under test.
+- [ChimpCheck 2017](https://doi.org/10.1145/3133850.3133853) mixes scripted prefixes with random suffixes.
+- [Pérez & Nilsson 2017](https://doi.org/10.1145/3110246) / [2020](https://doi.org/10.1017/s0956796820000210) add temporal-logic assertions over recorded FRP runs. Examples: "Undo is disabled while a preview is open"; "every click occurrence is counted".
+
+Folded into [#1](https://github.com/jasalt/cljn-qt/issues/1): model = domain step, a seeded generator, minimal shrinking (drop commands), and invariants checked at every step rather than only at the end.
+
+**Interactions as first-class state machines.** [SwingStates 2007](https://doi.org/10.1002/spe.867), [HsmTk 2006](https://doi.org/10.1145/1133265.1133275) and [Interacto 2021](https://doi.org/10.1109/tse.2021.3083321) model each interaction as an explicit state machine that emits commands with undo support. Interacto reports a controlled experiment with 44 students. [Motara 2026](https://doi.org/10.2139/ssrn.7592570) gives an MVU pattern for interactions that can be interrupted and resumed, such as a drag interrupted by the diameter dialog. This supports [#9](https://github.com/jasalt/cljn-qt/issues/9): the gesture should be a reified value (start, update, commit or cancel) that produces one command. That makes the diameter dialog and the drag two instances of the same pattern, which counts as the second use the README asks for before promoting anything. An async/await alternative ([Grolaux et al. 2026](https://doi.org/10.1145/3807968.3810928)) would need continuations ClojureNative lacks, so it is skipped.
+
+**Spreadsheet cost and demand-driven evaluation.**
+- [Bock et al. 2018](https://consensus.app/papers/concrete-and-abstract-cost-semantics-for-spreadsheets-bock-bgholm/w:01d5718c-d93b-4916-a1de-78c5251c49fc/) define cost semantics for full versus minimal recalculation. Counting evaluations and parses, not milliseconds, makes the #2 oracle comparison independent of machine noise.
+- [Adapton 2014](https://doi.org/10.1145/2594291.2594324) is the reference for demand-driven reuse: dirty marks propagate eagerly, but recomputation waits for a read. This is the pull variant in §4A.
+- [Liu 2024](https://doi.org/10.1145/3635800.3637447) surveys incrementalization generally.
+- Asynchronous recalculation ([Bendre et al. 2019](https://doi.org/10.1145/3299869.3319876)) only pays off far beyond 26×100, so it is parked.
+
+Folded into [#2](https://github.com/jasalt/cljn-qt/issues/2).
+
+**Effect and handler lifetimes.**
+- [Fowler 2019](https://doi.org/10.4230/lipics.ecoop.2020.14) formalizes Elm's commands and subscriptions.
+- [Willow 2026](https://doi.org/10.48550/arxiv.2607.27074) tracks event-handler lifecycles (registered, fired, cancelled, removed) and treats render cascades as cycles in a temporal dependency graph.
+- [Madsen et al. 2020](https://doi.org/10.4230/lipics.ecoop.2020.12) give a semantics for React reconciliation and lifecycle hooks.
+
+Together they give a checklist for [#3](https://github.com/jasalt/cljn-qt/issues/3): every effect has an owner, no event is delivered after its owner closes, and no re-render triggers a further render. That last rule turns the mounted "render must not write state" convention into a check.
+
+**Live programming.** [Burckhardt et al. 2013](https://doi.org/10.1145/2491956.2462170) separate rendering from non-rendering code so a code change refreshes the display without restarting. That is exactly what a mounted view plus `defonce` state allows, and it is the shape of the [#6](https://github.com/jasalt/cljn-qt/issues/6) pilot. For changes to state shape, the field has three answers:
+- generic automatic migration: [Bärenz 2020](https://doi.org/10.1145/3427763.3428312);
+- transactional class changes with existing instances: [PTm 2018](https://consensus.app/papers/ptm-stateaware-transactional-live-programming-tesone-polito/w:a230e1f9-25bf-4b3f-bfc5-32dba8cc09ae/);
+- schema evolution as a versioned edit: [Edwards et al. 2024](https://doi.org/10.22152/programming-journal.org/2025/9/2).
+
+#6 should start with an explicit migration function (seconds → milliseconds) and measure what survives (state, widget identity, focus). A timeline of UI states ([UNFOLD 2024](https://doi.org/10.1109/vl/hcc60511.2024.00041)) is a cheap debugging aid once traces exist.
+
+**Switching semantics.** [Winograd-Cort & Hudak 2014](https://doi.org/10.1145/2628136.2628140) show that a first-order switch with *settable* signal functions covers the reset and resume cases, and [Krishnaswami 2013](https://doi.org/10.1145/2544174.2500588) bounds the space cost of history. For [#10](https://github.com/jasalt/cljn-qt/issues/10), "paused" is a settable state kept outside the view, and "full history" carries the memory cost Czaplicki warns about.
+
+**Closest prior work, missing from the reading notes.**
+- [Pérez & Nilsson 2015](https://doi.org/10.1145/2804302.2804316): reactive values and relations bridging a functional language to an existing toolkit. This is the closest prior design to the handles plus provenance approach.
+- [GUI Easy, Knoble & Popa 2023](https://doi.org/10.1145/3609025.3609478): observables over Racket's imperative toolkit, close to the mounted approach, with reported patterns.
+- [Sperber & Schlegel 2025](https://doi.org/10.1145/3759163.3760429): a survey of functional UI designs and their modularity problems.
+
+These belong in `reactive-reading.md` as the comparison set for README findings.
+
+**Evaluation method.** The thesis uses Cognitive Dimensions ([Green & Petre 1996](https://doi.org/10.1006/jvlc.1996.0009)); [Technical Dimensions of Programming Systems 2023](https://doi.org/10.22152/programming-journal.org/2023/7/13) extends it to live, stateful systems. The gap is that the README measures finished code (line counts). Change scenarios, starting with drag (#9) and then the Kelvin and seconds → milliseconds revisions in §5, would measure viscosity directly: lines touched per variant for the same requirement.
+
 ## Suggested order
 
 The original order was manifests and traces, transition results, pull Cells, the three-way converter, scene backends and UI lowering, then async and collaborative variants. After review, it is reordered by cost and by what can be measured at 7GUIs scale ([#8](https://github.com/jasalt/cljn-qt/issues/8)):
@@ -341,7 +394,7 @@ The original order was manifests and traces, transition results, pull Cells, the
 | P1–P2 | Circle drag gesture (G) | [#9](https://github.com/jasalt/cljn-qt/issues/9) |
 | P2 | Owned effects with replay safety: Timer, dialog, async booking | [#3](https://github.com/jasalt/cljn-qt/issues/3) |
 | P2 | `model/move!` and table model (library decision) | [#4](https://github.com/jasalt/cljn-qt/issues/4) |
-| P2 | Provenance on spin boxes (retargeted B) | [#5](https://github.com/jasalt/cljn-qt/issues/5) |
+| P2 | Provenance vs a multi-way constraint planner on spin boxes (retargeted B, §6) | [#5](https://github.com/jasalt/cljn-qt/issues/5) |
 | P2 | Switchable counters (H) | [#10](https://github.com/jasalt/cljn-qt/issues/10) |
 | P3 | Live-revision pilot | [#6](https://github.com/jasalt/cljn-qt/issues/6) |
 | park | Manifests, scene backends, UI lowering, D-Bus collaboration, lazy million-row models, accessibility oracle | [#7](https://github.com/jasalt/cljn-qt/issues/7) |
