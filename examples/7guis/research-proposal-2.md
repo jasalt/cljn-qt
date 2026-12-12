@@ -44,7 +44,7 @@ Bock et al. additionally motivate recording **actual versus speculative work**, 
 > - *"Qt's pull APIs can demand ClojureNative thunks directly":* this already exists. `model/make` takes `:data` as a ClojureNative fn that `QAbstractItemModel::data` calls, and `:paint-event` is called from `paintEvent`. A pull variant needs no new native machinery.
 > - *A C++-owned weak memo graph* would be a public cljn-qt API with no measurement behind it. Parked.
 > - *CRUD/Circle projections:* at 7GUIs scale (a few rows, a few circles) whole-atom render costs too little to tell variants apart, so the comparison isn't measurable.
-> - *What we take for #2's pull variant:* Cells already has every case. Sharing is the diamond (two dependents of one cell), switching is the viewport (scroll away and back), and edit-then-revert is swapping.
+> - *What we take for #2's pull variant:* Cells already has every case. Sharing is the diamond (two dependents of one cell), switching is the viewport (scroll away and back), and edit–revert can test historical reuse if the intermediate value was demanded. Compare with libpqq's single-value cache; demand and sharing need no historical cache.
 > - *`IF` formulas:* adding one changes the 7GUIs task. Keep it as an optional extension; the abstract-based scan noted that `IF` is exactly where Bock's dirty set over-approximates, so it would be a real test of dynamic dependencies.
 
 ## 2. Dynamically changing constraint topology, with native plan specialization
@@ -71,7 +71,7 @@ Checks should include invariant preservation under every structural edit, method
 > **Review: the agenda is accepted as #5 stage 2; native plans are parked.**
 > - *Paper claim:* accurate. Haveraaen & Järvi give the agenda (`e_i = s_i + d_i`, `e_i = s_{i+1}`, `s_0 = S`, `e_n = E`) implemented in HotDrink with add, remove and reorder.
 > - *Order:* the image-resize dialog stays first. It is smaller, and its aspect-ratio checkbox already exercises a run-time topology change. The agenda follows once a pure planner exists, checking invariant preservation under every structural edit.
-> - *Topology-specialized native plans:* QuickPlan is linear in practice, and an agenda has tens of items, so planning should take microseconds. The case for generating a plan rests on a cost nobody has measured. Run-time code generation also assumes JIT mode. Revisit only if a profile shows planning cost.
+> - *Topology-specialized native plans:* [Järvi, Foust & Haveraaen](https://doi.org/10.1145/2658761.2658762) report faster planning with a DFA specialized to fixed constraints. This specializes the planner across many edits, not one method sequence. Park until a profile separates construction on topology change, planning on priority change and method execution; compare at the agenda's measured edit mix.
 
 ## 3. Bidirectional transformations at the toolkit boundary
 
@@ -279,6 +279,7 @@ It also creates a natural way to dogfood the other experiments: the trace explor
 >   - SwingStates has a state-machine visualizer.
 >   - Liland's Ch. 4 visualizes the constraint graph and priority history.
 >   - Jakubovic et al. define self-sustainability and notational structure, the dimensions a workbench would raise. literature.md correction 5 now says so instead of dropping the paper.
+> - *Replay-only pilot:* after #1, replay a failing trace across a code edit and locate the first changed observation versus logs plus REPL (UNFOLD). #3 and #5 are prerequisites only for their respective panels. A debugger is not evidence that the tool itself can be changed from within.
 > - *Scope:* a workbench is a separate project outside the 7GUIs comparison. Widget → source navigation needs source metadata on view forms, which would be new API.
 > - *Taken for #6:* Bärenz's **migration tests before reload**. Run the migration and the #1 properties on a copy of the live state, and swap only if they pass. It is cheap and directly testable.
 

@@ -405,6 +405,8 @@ These belong in `reactive-reading.md` as the comparison set for README findings.
 
 ## Suggested order
 
+> **Review (follow-up papers):** Order unchanged. Start [#1](https://github.com/jasalt/cljn-qt/issues/1) by resolving stable record ids at replay time. After the parse-cache oracle, compare [#2](https://github.com/jasalt/cljn-qt/issues/2) pull against one current cached value, not mandatory historical reuse. Specify per-order observations for #3; test removed relations and amortized planning cost for #5; specify a migration policy as well as an invariant for #6. Only the replay-debugger pilot in #7 can start from #1 alone. See the [checks and paper evidence](literature.md#follow-up-checks-that-distinguish-the-variants).
+
 The original order was manifests and traces, transition results, pull Cells, the three-way converter, scene backends and UI lowering, then async and collaborative variants. After review, it is reordered by cost and by what can be measured at 7GUIs scale ([#8](https://github.com/jasalt/cljn-qt/issues/8)):
 
 | P | Step | Issue |
