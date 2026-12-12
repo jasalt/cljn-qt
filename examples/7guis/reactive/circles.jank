@@ -13,13 +13,17 @@
 ;; QMenu's native declarations come from handles.circles, required above.
 
 (defn step
-  "Apply one command. Point commands carry x y; :preview carries a diameter."
+  "Apply one command. Point commands carry x y; :preview carries a diameter.
+   :press on a circle starts dragging it and :hover moves it; :release
+   commits the move, :cancel (Escape) and :leave drop it."
   [h [op a b]]
   (case op
     :hover (c/hover h a b)
     :leave (c/leave h)
-    :add (if (c/nearest h a b) h (c/add-circle h a b))
-    :menu (assoc h :target (c/nearest h a b))
+    :press (c/press h a b)
+    :release (c/release h)
+    :cancel (c/cancel-drag h)
+    :menu (assoc h :target (c/menu-target h a b))
     :adjust (c/start-adjust h (:target h))
     :preview (c/preview-diameter h a)
     :finish (c/finish-adjust h)
@@ -30,7 +34,7 @@
   (let [history (atom c/initial)
         {:keys [root ids]} (ui/build widgets/layout)
         canvas (paint/make (fn [_ _ _] (c/draw-commands @history))
-                           {:object-name "canvas" :mouse-tracking true
+                           {:object-name "canvas" :mouse-tracking true :focus-policy :click-focus
                             :minimum-size {:width 400 :height 300}} root)
         menu (n/make QMenu root)
         action (n/with [m QMenu menu] (cpp/.addAction m (cpp/cast cpp/QString (str "Adjust diameter..."))))
@@ -48,12 +52,16 @@
     (qt/on-event! canvas :mouse-button-press
       (fn [{:keys [x y button]}]
         (case button
-          :left (send! [:add x y])
+          :left (send! [:press x y])
           :right (when (:target (send! [:menu x y]))
                    (n/with [m QMenu menu, w QWidget canvas]
                      (cpp/.popup m (cpp/.mapToGlobal w (cpp/cast cpp/QPoint {:x (long x) :y (long y)})))))
           nil)
         true))
+    (qt/on-event! canvas :mouse-button-release
+      (fn [{:keys [button]}] (when (= :left button) (send! [:release])) nil))
+    (qt/on-event! canvas :key-press
+      (fn [{:keys [key]}] (when (= :escape key) (send! [:cancel])) nil))
     (qt/on! action :triggered
       (fn [] (let [s (send! [:adjust])]
                (when-let [circle (c/find-circle s (:target s))]

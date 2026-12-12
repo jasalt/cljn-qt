@@ -3,8 +3,72 @@
             [cljn-qt.core :as qt] [cljn-qt.native :as n]))
 
 
+(defn- drag-check!
+  "Drag one circle with real mouse events: one undo step, cancel by Escape
+   and by leaving, no menu or undo during the drag."
+  [root]
+  (let [w #(u/find! root %)
+        canvas (w "canvas")
+        history (qt/state root :history)
+        enabled? #(qt/get (w %) :enabled)
+        ;; Event coordinates are doubles.
+        xs #(mapv (fn [{:keys [x y]}] [(long x) (long y)]) (circles/circles @history))]
+    (u/press! canvas 50 50 :left)
+    (u/press! canvas 150 50 :left)
+    (let [past (count (:past @history))]
+      (u/mouse! canvas :move 52 50 :none)
+      (u/mouse! canvas :press 52 50 :left)
+      (u/mouse! canvas :move 62 60 :left)
+      (u/mouse! canvas :move 82 90 :left)
+      (assert (= [[80 90] [150 50]] (xs)) "the circle follows the pointer")
+      (assert (not (enabled? "undo")) "no undo while dragging")
+      (u/mouse! canvas :press 150 50 :right)
+      (assert (not (qt/get (w "menu") :visible)) "no menu during a drag")
+      (u/mouse! canvas :release 82 90 :left)
+      (assert (= (inc past) (count (:past @history))) "one drag, one history entry")
+      (assert (enabled? "undo"))
+      (u/click! (w "undo"))
+      (assert (= [[50 50] [150 50]] (xs)) "one undo restores the position")
+      (u/click! (w "redo"))
+      (assert (= [[80 90] [150 50]] (xs)))
+      ;; Press and release without moving adds no history.
+      (u/press! canvas 80 90 :left)
+      (assert (= (inc past) (count (:past @history))))
+      ;; Escape and leaving cancel a drag and restore the position.
+      (u/mouse! canvas :press 150 50 :left)
+      (u/mouse! canvas :move 200 100 :left)
+      (u/key! canvas :escape)
+      (assert (= [[80 90] [150 50]] (xs)) "escape cancels")
+      (u/mouse! canvas :release 200 100 :left)
+      (u/mouse! canvas :press 150 50 :left)
+      (u/mouse! canvas :move 200 100 :left)
+      (u/leave! canvas)
+      (assert (= [[80 90] [150 50]] (xs)) "leaving cancels")
+      (u/mouse! canvas :release 200 100 :left)
+      (assert (= (inc past) (count (:past @history))) "cancelled drags add no history")
+      ;; A press on empty space adds a circle; dragging doesn't move it.
+      (u/mouse! canvas :press 300 200 :left)
+      (u/mouse! canvas :move 320 220 :left)
+      (u/mouse! canvas :release 320 220 :left)
+      (assert (= [300 200] (peek (xs))) "a drag can't start from empty space"))))
+
 (defn -main [& _]
-  (let [commands [[:add 50 50] [:add 150 50] [:menu 52 50] [:hover 150 50]
+  ;; The gesture as data: the same commands without Qt.
+  (let [h (reduce r/step circles/initial [[:press 50 50] [:press 150 50] [:hover 52 50]
+                                          [:press 52 50] [:hover 62 60] [:hover 82 90]])
+        moved (r/step h [:release])]
+    (assert (= [[80 90] [150 50]] (mapv (juxt :x :y) (circles/circles h))) "preview")
+    (assert (= (:past h) (:past (reduce r/step circles/initial [[:press 50 50] [:press 150 50]]))) "preview outside history")
+    (assert (not (circles/can-undo? h)))
+    (assert (nil? (:target (r/step h [:menu 150 50]))) "no menu target while dragging")
+    (assert (= (inc (count (:past h))) (count (:past moved))))
+    (assert (= [[50 50] [150 50]] (mapv (juxt :x :y) (circles/circles (r/step moved [:undo])))))
+    (doseq [stop [[:cancel] [:leave]]]
+      (let [s (reduce r/step h [stop [:release]])]
+        (assert (= (:past h) (:past s)) (pr-str stop))
+        (assert (= [[50 50] [150 50]] (mapv (juxt :x :y) (circles/circles s))) (pr-str stop))))
+    (assert (= (:past moved) (:past (reduce r/step moved [[:press 80 90] [:release]]))) "no move, no history"))
+  (let [commands [[:press 50 50] [:press 150 50] [:menu 52 50] [:hover 150 50]
                   [:adjust] [:preview 60] [:preview 80] [:finish]]
         resized (reduce r/step circles/initial commands)
         undone (r/step resized [:undo])]
@@ -66,4 +130,7 @@
             (n/with [d QDialog dialog] (cpp/.close d))
             (assert (= past (:past @history)) "closing unchanged adds no history"))
           (finally (qt/destroy! root)))))
+      (doseq [open! [h/open! r/open!]]
+        (let [root (open!)]
+          (try (drag-check! root) (finally (qt/destroy! root)))))
       (done))))

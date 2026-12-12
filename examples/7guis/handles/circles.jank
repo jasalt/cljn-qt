@@ -38,7 +38,7 @@
   (let [history (atom circles/initial)
         {:keys [root ids]} (ui/build layout)
         canvas (paint/make (fn [_ _ _] (circles/draw-commands @history))
-                           {:object-name "canvas" :mouse-tracking true
+                           {:object-name "canvas" :mouse-tracking true :focus-policy :click-focus
                             :minimum-size {:width 400 :height 300}}
                            root)
         menu (n/make QMenu root)
@@ -54,12 +54,16 @@
     (qt/on-event! canvas :mouse-move
                   (fn [{:keys [x y]}] (swap! history circles/hover x y) (paint/update! canvas) nil))
     (qt/on-event! canvas :leave
-                  (fn [_] (swap! history circles/leave) (paint/update! canvas) nil))
+                  (fn [_] (swap! history circles/leave) (refresh!) nil))
+    (qt/on-event! canvas :mouse-button-release
+                  (fn [{:keys [button]}] (when (= :left button) (swap! history circles/release) (refresh!)) nil))
+    (qt/on-event! canvas :key-press
+                  (fn [{:keys [key]}] (when (= :escape key) (swap! history circles/cancel-drag) (refresh!)) nil))
     (qt/on-event! canvas :mouse-button-press
                   (fn [{:keys [x y button]}]
-                    (let [hit (circles/nearest @history x y)]
+                    (let [hit (circles/menu-target @history x y)]
                       (case button
-                        :left (when-not hit (swap! history circles/add-circle x y) (refresh!))
+                        :left (do (swap! history circles/press x y) (refresh!))
                         :right (when hit
                                  (reset! target hit)
                                  (n/with [m QMenu menu, c QWidget canvas]
