@@ -1,0 +1,15 @@
+(ns handles.counter
+  "Counter, imperative: the count is a local atom, and the click handler
+   writes the field directly."
+  (:require [cljn-qt.core :as qt]))
+
+(defn open! []
+  (let [win (qt/make :QWidget {:layout :hbox :window-title "Counter"})
+        field (qt/make :QLineEdit {:object-name "count" :text "0" :read-only true} win)
+        button (qt/make :QPushButton {:object-name "increment" :text "Count"} win)
+        n (atom 0)]
+    (qt/on! button :clicked #(qt/set! field :text (str (swap! n inc))))
+    (qt/show! win)
+    win))
+
+(defn -main [& _] (qt/run! open!))

@@ -1,0 +1,23 @@
+(ns checks.counter
+  (:require [handles.counter :as h] [mounted.counter :as m] [checks.user :as u]
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+
+(defn check! [root render!]
+  (let [field (u/find! root "count") button (u/find! root "increment")]
+    (assert (= "0" (qt/get field :text)))
+    (assert (true? (qt/get field :read-only)))
+    ;; Three clicks before any render: each occurrence counts.
+    (dotimes [_ 3] (u/click! button))
+    (render!)
+    (assert (= "3" (qt/get field :text)))))
+
+(defn -main [& _]
+  (u/run-check! "Counter: both approaches"
+    (fn [done]
+      (let [win (h/open!) mount (m/open!)]
+        (try (check! win (fn [] nil))
+             (let [before (:renders (ui/stats mount))]
+               (check! (ui/root mount) #(ui/render! mount))
+               (assert (= 1 (- (:renders (ui/stats mount)) before)) "three clicks, one render"))
+             (finally (qt/destroy! win) (ui/unmount! mount))))
+      (done))))

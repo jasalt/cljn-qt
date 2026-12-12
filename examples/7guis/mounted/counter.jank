@@ -1,0 +1,20 @@
+(ns mounted.counter
+  "Counter, mounted: the click handler only changes the atom; the field is
+   derived from it on the next render."
+  (:require [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+
+(defn view [n]
+  [:QWidget {:layout :hbox :window-title "Counter"}
+   [:QLineEdit {:object-name "count" :text (str @n) :read-only true}]
+   [:QPushButton {:object-name "increment" :text "Count" :on {:clicked #(swap! n inc)}}]])
+
+(defn open! []
+  (let [n (atom 0)
+        mount (ui/mount! nil #(view n) {:watch [n]})]
+    (qt/show! (ui/root mount))
+    mount))
+
+(defn -main [& _]
+  (let [mount (atom nil)]
+    (try (qt/run! #(reset! mount (open!)))
+         (finally (when @mount (ui/unmount! @mount))))))
