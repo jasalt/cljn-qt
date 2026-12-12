@@ -7,11 +7,13 @@
 (defn f->c [f] (/ (- (double f) 32.0) 1.8))
 
 (defn fmt
-  "One decimal, without a trailing .0: 37.8, 100, -40."
+  "Up to six decimals, without trailing zeros: 100.04, 37.777778, -40.
+   Six decimals keep small inputs such as 0.01 recoverable from the other
+   field, while hiding binary floating-point noise (0.009999999999999392)."
   [x]
   ;; format uses std::format syntax in ClojureNative, not printf.
-  (let [s (format "{:.1f}" (double x))
-        s (if (str/ends-with? s ".0") (subs s 0 (- (count s) 2)) s)]
+  (let [s (format "{:.6f}" (double x))
+        s (str/replace s #"\.?0+$" "")]
     (if (= s "-0") "0" s)))
 
 (defn parse
