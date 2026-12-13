@@ -4,7 +4,23 @@
   (:require [domain.circles :as c]))
 
 (def origin (c/press c/initial 80 80))
-(def initial {:saved 1 :draft 1 :trace [] :before [origin] :after [origin] :cursor 0})
+(def initial {:saved 1 :draft 1 :trace [] :before [origin] :after [origin] :cursor 0
+              :branch 0 :lineage [nil] :parked {}})
+
+(def timeline-keys [:saved :draft :trace :before :after :cursor])
+
+(defn switch-branch [s id]
+  (if-let [timeline (get (:parked s) id)]
+    (-> s (assoc-in [:parked (:branch s)] (select-keys s timeline-keys))
+        (update :parked dissoc id) (merge timeline) (assoc :branch id))
+    s))
+
+(defn- fork-if-past [{:keys [branch cursor trace] :as s}]
+  (if (= cursor (count trace)) s
+    (-> s (assoc-in [:parked branch] (select-keys s timeline-keys))
+        (assoc :branch (count (:lineage s))) (update :lineage conj [branch cursor])
+        (update :trace subvec 0 cursor)
+        (update :before subvec 0 (inc cursor)) (update :after subvec 0 (inc cursor)))))
 
 (defn- snap [anchor x spacing]
   (+ anchor (* spacing (long (cpp/std.round (/ (double (- x anchor)) spacing))))))
@@ -19,16 +35,15 @@
     :cancel (c/cancel-drag h)))
 
 (defn record [s cmd]
-  (if (not= (:cursor s) (count (:trace s))) s ; scrubbing is read-only
-    (-> s (update :trace conj cmd) (update :cursor inc)
+  (-> (fork-if-past s) (update :trace conj cmd) (update :cursor inc)
         (update :before #(conj % (step (:saved s) (peek %) cmd)))
-        (update :after #(conj % (step (:draft s) (peek %) cmd))))))
+        (update :after #(conj % (step (:draft s) (peek %) cmd)))))
 
 (defn patch [s spacing]
   (assert (and (integer? spacing) (<= 1 spacing 64)))
-  (cond (= spacing (:draft s)) s
-        (= spacing (:saved s)) (assoc s :draft spacing :after (:before s))
-        :else
+  (if (= spacing (:draft s)) s
+    (let [s (fork-if-past s)]
+      (if (= spacing (:saved s)) (assoc s :draft spacing :after (:before s))
         ;; States before the first active move cannot depend on spacing.
         ;; After that point, even later presses might hit a different circle.
         (let [{:keys [trace before]} s
@@ -36,7 +51,9 @@
                     (count trace))]
           (assoc s :draft spacing :after
                  (reduce #(conj %1 (step spacing (peek %1) %2))
-                         (subvec before 0 (inc i)) (subvec trace i))))))
+                         (subvec before 0 (inc i)) (subvec trace i))))))))
 
-(defn accept [s] (assoc s :saved (:draft s) :before (:after s)))
+(defn accept [s]
+  (if (= (:saved s) (:draft s)) s
+    (let [s (fork-if-past s)] (assoc s :saved (:draft s) :before (:after s)))))
 (defn scrub [s i] (assoc s :cursor (max 0 (min i (count (:trace s))))))

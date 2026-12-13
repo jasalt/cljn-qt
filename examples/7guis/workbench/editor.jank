@@ -1,6 +1,6 @@
 (ns workbench.editor
   (:require [workbench.gesture :as g] [domain.circles :as c]
-            [cljn-qt.core :as qt] [cljn-qt.paint :as paint] [cljn-qt.ui :as ui]))
+            [cljn-qt.core :as qt] [cljn-qt.paint :as paint] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
 
 (defn open! []
   (let [state (atom g/initial)
@@ -14,6 +14,8 @@
            [:QWidget {:layout :hbox}
             [:QWidget {:id :before :layout :vbox} [:QLabel {:text "Saved"}]]
             [:QWidget {:id :after :layout :vbox} [:QLabel {:text "Draft (input)"}]]]
+           [:QWidget {:layout :hbox} [:QLabel {:text "History branch:"}]
+            [:QComboBox {:id :branch :accessible-name "History branch"}]]
            [:QLabel {:id :status}]
            [:QSlider {:id :position :orientation :horizontal :minimum 0 :maximum 0
                       :accessible-name "Event position"}]
@@ -26,13 +28,19 @@
                                             :minimum-size {:width 260 :height 200}} panel)]
                          (qt/add! panel w {:stretch 1}) w))
         old (canvas :before) draft (canvas :after)
-        active? #(some? (:drag (peek (:after @state))))
+        active? #(some? (get-in @state [:after (:cursor @state) :drag]))
         render! (fn [s]
+                  (n/with [box QComboBox (:branch ids)]
+                    (doseq [i (range (cpp/.count box) (count (:lineage s)))]
+                      (let [[parent event] (get (:lineage s) i)]
+                        (cpp/.addItems box [(if parent (str "Branch " i " (from " parent ", event " event ")") "0: Main")])))
+                    (qt/set-quiet! (:branch ids) :current-index (:branch s)))
+                  (qt/set-quiet! (:spacing ids) :value (:draft s))
                   (qt/set! (:saved ids) :text (str "Saved snap: " (:saved s) " px"))
                   (qt/set! (:status ids) :text (str "Event " (:cursor s) " / " (count (:trace s)) "   "
                                                     (pr-str (get (:trace s) (dec (:cursor s))))))
-                  (qt/set! (:position ids) :maximum (count (:trace s)))
-                  (qt/set! (:position ids) :value (:cursor s))
+                  (qt/set-quiet! (:position ids) :maximum (count (:trace s)))
+                  (qt/set-quiet! (:position ids) :value (:cursor s))
                   (qt/set! (:prev ids) :enabled (pos? (:cursor s)))
                   (doseq [k [:next :end]] (qt/set! (ids k) :enabled (< (:cursor s) (count (:trace s)))))
                   (qt/set! (:accept ids) :enabled (not= (:saved s) (:draft s)))
@@ -42,8 +50,9 @@
                     (when (= button :left)
                       (if (active?) (swap! state #(-> % (g/record [:move x y]) (g/record [:release])))
                           (swap! state g/record [:press x y]))) true))
-    (qt/on-event! draft :mouse-move (fn [{:keys [x y]}] (when (active?) (swap! state g/record [:move x y])) nil))
-    (qt/on-event! draft :key-press (fn [{:keys [key]}] (when (= :escape key) (swap! state g/record [:cancel])) nil))
+    (qt/on-event! draft :mouse-move (fn [{:keys [x y]}] (when (and (= (:cursor @state) (count (:trace @state))) (active?)) (swap! state g/record [:move x y])) nil))
+    (qt/on-event! draft :key-press (fn [{:keys [key]}] (when (and (= :escape key) (active?)) (swap! state g/record [:cancel])) nil))
+    (qt/on! (:branch ids) :current-index-changed #(swap! state g/switch-branch %))
     (qt/on! (:spacing ids) :value-changed #(swap! state g/patch %))
     (qt/on! (:position ids) :value-changed
             #(when (not= % (:cursor @state)) (swap! state g/scrub %)))
