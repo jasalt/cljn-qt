@@ -1,11 +1,8 @@
 (ns checks.user
   "Offscreen check support. User input comes from cljn-qt.test (re-exported
-   here under the names the checks use); this namespace adds Qt's item-model
-   tester, which needs Qt6Test, and the run/step helpers."
-  (:require [cljn-qt.core :as qt] [cljn-qt.native :as n] [cljn-qt.test :as t]))
-
-(n/defctor QAbstractItemModelTester
-  [QAbstractItemModel* QAbstractItemModelTester::FailureReportingMode QObject*])
+   here under the names the checks use), Qt's item-model tester from
+   cljn-qt.model-tester (needs Qt6Test), and the run/step helpers."
+  (:require [cljn-qt.core :as qt] [cljn-qt.model-tester :as mt] [cljn-qt.test :as t]))
 
 (def find! t/find!)
 (def type! t/type!)
@@ -18,18 +15,7 @@
 (def press! t/press!)
 (def key! t/key!)
 
-(defn attach-tester!
-  "Check every later transition of item model id against Qt's item-model
-   contract (row counts consistent with begin/end pairs, valid indexes,
-   stable data). A violation aborts the process (qFatal), so a check can't
-   recover from it or shrink the trace. The tester is a child of the model.
-   With stderr redirected, Qt logs the reason to journald; set
-   QT_FORCE_STDERR_LOGGING=1 to see it. Don't attach it to QListWidget's
-   internal model: it emits modelReset from its destructor and the tester
-   crashes probing it."
-  [id]
-  (n/make QAbstractItemModelTester id cpp/QAbstractItemModelTester.FailureReportingMode.Fatal id)
-  id)
+(def attach-tester! mt/attach!)
 
 (defn steps!
   "Run (f) for each f with delay-ms between them on the GUI thread, then

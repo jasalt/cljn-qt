@@ -2,10 +2,7 @@
   "Simulated input for the partial-state checks: the subset of
    examples/7guis/checks/user.jank this experiment needs, kept local so
    the experiment doesn't depend on 7GUIs code."
-  (:require [cljn-qt.core :as qt] [cljn-qt.native :as n]))
-
-(n/defctor QAbstractItemModelTester
-  [QAbstractItemModel* QAbstractItemModelTester::FailureReportingMode QObject*])
+  (:require [cljn-qt.core :as qt] [cljn-qt.model-tester :as mt] [cljn-qt.native :as n]))
 
 (defn find! [root object-name]
   (or (qt/find root object-name)
@@ -19,11 +16,7 @@
 
 (defn click! [id] (n/with [b QPushButton id] (cpp/.click b)) nil)
 
-(defn attach-tester!
-  "QAbstractItemModelTester in fatal mode on item model id."
-  [id]
-  (n/make QAbstractItemModelTester id cpp/QAbstractItemModelTester.FailureReportingMode.Fatal id)
-  id)
+(def attach-tester! mt/attach!)
 
 (defn run-check!
   "Run (setup done) in an offscreen-capable app; any error quits with a

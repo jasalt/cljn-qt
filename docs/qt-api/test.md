@@ -45,6 +45,14 @@ Notes:
   `textEdited` with the final text. `keys!` produces one per prefix
   (`-`, `-4`), and a mounted render between keys must keep the cursor.
 
-Not included: Qt's `QAbstractItemModelTester` needs Qt6Test, which the
-library doesn't link. The 7GUIs checks attach it in
-[`checks/user.jank`](../../examples/7guis/checks/user.jank).
+## Item-model contract: `cljn-qt.model-tester`
+
+`(mt/attach! model)` attaches Qt's `QAbstractItemModelTester` in fatal mode
+to item model `model` and returns it. Every later transition is checked
+against the item-model contract; a violation aborts the process (qFatal).
+Set `QT_FORCE_STDERR_LOGGING=1` to see the reason when stderr is redirected.
+Don't attach it to `QListWidget`'s internal model.
+
+It is a separate namespace because it needs Qt6Test, which `build.sh`
+doesn't link: add `pkg-config --libs Qt6Test` where it is required, as the
+7GUIs and experimental `run` scripts do.
