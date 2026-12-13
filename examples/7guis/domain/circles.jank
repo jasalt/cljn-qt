@@ -20,11 +20,12 @@
    - :pick names a method of hit, the picking rule used by press, the
      menu target and the selection. The default is nearest.
    - :z-order :raise-on-drag raises a dragged circle to the top at press
-     (Loa's Hand interactor). The vector order of :present is the z-order,
-     last on top, so the raise is part of the drag: it commits with the
-     move on release as one undo step, and cancel restores both. A press
-     and release on a covered circle therefore adds an entry (it raised
-     the circle); on the topmost circle it adds none.")
+     (Loa's Hand interactor) when a circle above it overlaps it. The
+     vector order of :present is the z-order, last on top, so the raise
+     is part of the drag: it commits with the move on release as one undo
+     step, and cancel restores both. A press and release on a covered
+     circle therefore adds an entry (it raised the circle); on an
+     uncovered one it adds none, so z-order never changes invisibly.")
 
 (def default-diameter 30)
 (def min-diameter 4)
@@ -68,6 +69,15 @@
   (if-let [c (first (filter #(= id (:id %)) circles))]
     (conj (vec (remove #(= id (:id %)) circles)) c)
     circles))
+
+(defn covered?
+  "Some circle after id's in circles (drawn above it) overlaps it."
+  [circles id]
+  (let [[c & above] (drop-while #(not= id (:id %)) circles)]
+    (boolean (and c (some (fn [o] (let [dx (- (:x o) (:x c)) dy (- (:y o) (:y c))
+                                        r (/ (+ (:d o) (:d c)) 2.0)]
+                                    (< (+ (* dx dx) (* dy dy)) (* r r))))
+                          above)))))
 
 (defn- lower-to
   "circles with id's circle moved back to index i."
@@ -168,7 +178,7 @@
     (hit h px py)
     (let [id (hit h px py)
           {:keys [x y]} (find-circle h id)
-          raise? (= :raise-on-drag (:z-order h))
+          raise? (and (= :raise-on-drag (:z-order h)) (covered? (:present h) id))
           continuous? (= :continuous (:drag-mode h))]
       (reselect (cond-> (assoc h :pointer [px py]
                                :drag (cond-> {:id id :from [px py] :to [px py]}
