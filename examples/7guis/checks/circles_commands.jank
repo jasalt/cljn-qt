@@ -27,7 +27,15 @@
    predict."
   (:require [domain.circles :as c] [reactive.circles :as r] [handles.circles :as h]
             [checks.user :as u] [support.trace :as tr] [support.circle-laws :as laws]
-            [cljn-qt.core :as qt] [cljn-qt.native :as n]))
+            [support.effects :as fx] [cljn-qt.core :as qt] [cljn-qt.native :as n]))
+
+;; Both drag modes of domain.circles (#9): every trace also runs from
+;; c/continuous, under the same laws and through both GUIs. compare-modes
+;; folds each trace through both modes and requires, after every command,
+;; the same circles shown, the same recorded history and the same blocked
+;; outcomes. :present differs only mid-drag, where continuous mode has
+;; applied the move. The cancel law requires Escape and leave to restore
+;; the recorded circles exactly.
 
 ;; ---------------------------------------------------------------- oracle
 ;; The laws are in support.circle-laws, shared with live.circles.r2.
@@ -39,12 +47,15 @@
 ;; --------------------------------------------------------------- traces
 
 ;; Three circles, a drag with undo and redo refused mid-drag, a zero-length
-;; drag, a preview with both refused mid-preview, a dialog closed unchanged (no entry), and a
-;; new circle discarding redo.
+;; drag, drags cancelled by Escape and by leaving the canvas, a preview with
+;; both refused mid-preview, a dialog closed unchanged (no entry), and a new
+;; circle discarding redo.
 (def prefix
   [[:press 50 50] [:press 150 50] [:press 250 100]
    [:hover 52 50] [:press 52 50] [:hover 80 80] [:undo] [:redo] [:release]
    [:undo] [:redo]
+   [:press 80 80] [:hover 100 100] [:cancel] [:release]       ; Escape: back to 80 80
+   [:hover 80 80] [:press 80 80] [:hover 100 100] [:leave] [:release]
    [:press 250 100] [:release]          ; a drag that doesn't move: no entry
    [:open 150 50] [:preview 60] [:undo] [:redo] [:preview 80] [:finish]
    [:undo]
@@ -85,6 +96,7 @@
   (let [circle #(-> % (update :x long) (update :y long))
         circles #(mapv circle %)]
     {:past (mapv circles (:past h)) :present (circles (:present h)) :future (mapv circles (:future h))
+     :shown (circles (c/circles h))
      :preview (:preview h)
      :drag (when-let [{:keys [id from to]} (:drag h)] {:id id :from (mapv long from) :to (mapv long to)})}))
 
@@ -125,16 +137,22 @@
       :preview (if-let [d (dialog root)] (do (u/drag! (u/find! d "diameter") a) :ok) :blocked)
       :finish (if-let [d (dialog root)] (do (n/with [x QDialog d] (cpp/.close x)) :ok) :blocked))))
 
-(def systems {"handles" h/open! "reactive" r/open!})
+(def modes {"end-only" c/initial "continuous" c/continuous})
+
+(def systems
+  "label -> [open! initial]: both GUIs in both drag modes."
+  (into {} (for [[gui open!] {"handles" h/open! "reactive" #(r/open! (fx/runner r/kinds) {:history (atom %)})}
+                 [mode initial] modes]
+             [(str gui "/" mode) [#(open! initial) initial]])))
 
 (defn run-gui
   "Replay trace through every GUI; nil or the first disagreement. stats
    counts outcomes per system, and blocked undo/redo while busy."
   [trace stats]
-  (some (fn [[label open!]]
+  (some (fn [[label [open! initial]]]
           (let [root (open!)]
             (try
-              (loop [h c/initial [cmd & more :as cmds] (seq trace) i 0]
+              (loop [h initial [cmd & more :as cmds] (seq trace) i 0]
                 (when cmds
                   (let [[outcome h'] (step h cmd)
                         gui (drive! root h cmd)
@@ -184,21 +202,53 @@
     (assoc (r/step h cmd) :past (conj (:past h) (:present h)) :future [])
     (r/step h cmd)))
 
-(defn- assert-caught [label fold law]
-  (let [fails? #(some? (check-laws fold %))
-        r (check-laws fold prefix)]
+(defn- leave-keeps-move
+  "Mutant: incomplete cancellation. Escape reverses a continuous drag,
+   but leaving the canvas only drops it, so the circle stays where the
+   pointer left it (the leave handler forgot the undo-on-cancel)."
+  [h [op :as cmd]]
+  (if (and (= :leave op) (:drag h))
+    (assoc (r/step (dissoc h :drag-mode) cmd) :drag-mode (:drag-mode h))
+    (r/step h cmd)))
+
+(defn- assert-caught
+  ([label fold law] (assert-caught label fold c/initial law))
+  ([label fold initial law]
+  (let [fails? #(some? (check-laws fold initial %))
+        r (check-laws fold initial prefix)]
     (assert r (str label " passed the laws"))
     (assert (= law (first (:law r))) (str label ": " (pr-str r)))
     (let [short (tr/shrink (subvec prefix 0 (inc (:step r))) fails?)]
-      (println "  " label "caught:" (pr-str (:law r)) "shrunk to" (pr-str short)))))
+      (println "  " label "caught:" (pr-str (:law r)) "shrunk to" (pr-str short))))))
+
+(defn compare-modes
+  "Fold trace from both modes; nil or the first step where what the user
+   sees, the recorded history or the blocked outcome differs. Also counts
+   the steps where continuous :present already holds a move."
+  ([trace applied] (compare-modes r/step trace applied))
+  ([fold trace applied]
+  (loop [e c/initial k c/continuous [cmd & more :as cmds] (seq trace) i 0]
+    (when cmds
+      (let [[oe e'] (step e cmd) [ok k'] (step fold k cmd)]
+        (when (not= (:present e') (:present k')) (swap! applied inc))
+        (if (or (not= oe ok) (not= (c/circles e') (c/circles k'))
+                (not= (c/committed e') (c/committed k')) (not= (:drag e') (dissoc (:drag k') :origin)))
+          {:step i :command cmd :end-only (c/circles e') :continuous (c/circles k')}
+          (recur e' k' more (inc i))))))))
 
 (defn -main [& _]
   ;; The laws hold on the domain and catch each mutant.
-  (let [traces (cons prefix (map #(into prefix (suffix % suffix-length)) seeds))]
+  (let [traces (cons prefix (map #(into prefix (suffix % suffix-length)) seeds))
+        applied (atom 0)]
+    (doseq [[mode initial] modes t traces]
+      (when-let [f (check-laws r/step initial t)]
+        (println mode "law broken; shrunk:" (pr-str (tr/shrink t #(some? (check-laws r/step initial %)))))
+        (throw (ex-info "Circle Drawer command law broken" (assoc f :mode mode)))))
     (doseq [t traces]
-      (when-let [f (check-laws r/step t)]
-        (println "law broken; shrunk:" (pr-str (tr/shrink t #(some? (check-laws r/step %)))))
-        (throw (ex-info "Circle Drawer command law broken" f))))
+      (when-let [f (compare-modes t applied)]
+        (throw (ex-info "drag modes differ" f))))
+    (assert (pos? @applied) "continuous mode never applied a move")
+    (println "   both modes agree on" (count traces) "traces; continuous :present ahead on" @applied "steps")
     (let [states (mapcat #(reductions (fn [h cmd] (second (step h cmd))) c/initial %) traces)]
       (println "  " (count traces) "traces;" (count (filter :drag states)) "states mid-drag,"
                (count (filter :preview states)) "mid-preview")))
@@ -208,6 +258,13 @@
   (assert-caught "each slider move commits" commits-each-preview :commit-by)
   (assert-caught "undo forgets redo" undo-forgets :redo-after-do)
   (assert-caught "empty history entry" empty-entries :history-without-change)
+  ;; Incomplete cancellation only shows in the mode that applies moves:
+  ;; end-only has nothing to reverse, so the same mutant passes there.
+  (assert (nil? (check-laws leave-keeps-move prefix)) "end-only has no effect to reverse")
+  (assert-caught "continuous leave keeps the move" leave-keeps-move c/continuous :cancel-restores)
+  (let [d (compare-modes leave-keeps-move prefix (atom 0))]
+    (assert (= [:leave] (:command d)) (pr-str d))
+    (println "   the mode comparison tells them apart at step" (:step d) (pr-str (select-keys d [:end-only :continuous]))))
   (u/run-check! "Circle Drawer: command properties"
     (fn [done]
       (let [stats (atom {})]

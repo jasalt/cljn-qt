@@ -6,7 +6,8 @@
 
 (defn- drag-check!
   "Drag one circle with real mouse events: one undo step, cancel by Escape
-   and by leaving, no menu or undo during the drag."
+   and by leaving, no menu or undo during the drag. Run in both drag modes;
+   the dialog can't start mid-drag either."
   [root]
   (let [w #(u/find! root %)
         canvas (w "canvas")
@@ -22,9 +23,12 @@
       (u/mouse! canvas :move 62 60 :left)
       (u/mouse! canvas :move 82 90 :left)
       (assert (= [[80 90] [150 50]] (xs)) "the circle follows the pointer")
+      (assert (= past (count (:past @history))) "no entry before release")
       (assert (not (enabled? "undo")) "no undo while dragging")
       (u/mouse! canvas :press 150 50 :right)
       (assert (not (qt/get (w "menu") :visible)) "no menu during a drag")
+      (let [h @history]
+        (assert (= h (circles/start-adjust h 1)) "no diameter dialog during a drag"))
       (u/mouse! canvas :release 82 90 :left)
       (assert (= (inc past) (count (:past @history))) "one drag, one history entry")
       (assert (enabled? "undo"))
@@ -38,12 +42,16 @@
       ;; Escape and leaving cancel a drag and restore the position.
       (u/mouse! canvas :press 150 50 :left)
       (u/mouse! canvas :move 200 100 :left)
-      (u/key! canvas :escape)
+      (let [before (circles/committed @history)]
+        (u/key! canvas :escape)
+        (assert (= before (select-keys @history [:past :present :future])) "escape restores history exactly"))
       (assert (= [[80 90] [150 50]] (xs)) "escape cancels")
       (u/mouse! canvas :release 200 100 :left)
       (u/mouse! canvas :press 150 50 :left)
       (u/mouse! canvas :move 200 100 :left)
-      (u/leave! canvas)
+      (let [before (circles/committed @history)]
+        (u/leave! canvas)
+        (assert (= before (select-keys @history [:past :present :future])) "leaving restores history exactly"))
       (assert (= [[80 90] [150 50]] (xs)) "leaving cancels")
       (u/mouse! canvas :release 200 100 :left)
       (assert (= (inc past) (count (:past @history))) "cancelled drags add no history")
@@ -88,12 +96,19 @@
     (assert (nil? (r/effects circles/initial)))
     (assert (= [{:dialog {:kind :adjust-dialog :circle {:id 0 :x 50 :y 50 :d 30}}}] (distinct (map r/effects (butlast hs)))))
     (assert (nil? (r/effects (last hs)))))
-  ;; The gesture as data: the same commands without Qt.
-  (let [h (reduce r/step circles/initial [[:press 50 50] [:press 150 50] [:hover 52 50]
+  ;; The gesture as data: the same commands without Qt, in both drag
+  ;; modes (#9). Continuous mode moves :present during the drag; the
+  ;; shown circles, the recorded history and the outcomes are the same.
+  (doseq [initial [circles/initial circles/continuous]]
+  (let [h (reduce r/step initial [[:press 50 50] [:press 150 50] [:hover 52 50]
                                           [:press 52 50] [:hover 62 60] [:hover 82 90]])
         moved (r/step h [:release])]
     (assert (= [[80 90] [150 50]] (mapv (juxt :x :y) (circles/circles h))) "preview")
-    (assert (= (:past h) (:past (reduce r/step circles/initial [[:press 50 50] [:press 150 50]]))) "preview outside history")
+    (assert (= (:past h) (:past (reduce r/step initial [[:press 50 50] [:press 150 50]]))) "preview outside history")
+    (assert (= (if (:drag-mode initial) [[80 90] [150 50]] [[50 50] [150 50]])
+               (mapv (juxt :x :y) (:present h)))
+            "end-only previews; continuous applies the move to :present")
+    (assert (= [[50 50] [150 50]] (mapv (juxt :x :y) (:present (circles/committed h)))) "recorded: pre-drag")
     (assert (not (circles/can-undo? h)))
     (assert (nil? (:target (r/step h [:menu 150 50]))) "no menu target while dragging")
     (assert (= (inc (count (:past h))) (count (:past moved))))
@@ -101,8 +116,10 @@
     (doseq [stop [[:cancel] [:leave]]]
       (let [s (reduce r/step h [stop [:release]])]
         (assert (= (:past h) (:past s)) (pr-str stop))
-        (assert (= [[50 50] [150 50]] (mapv (juxt :x :y) (circles/circles s))) (pr-str stop))))
-    (assert (= (:past moved) (:past (reduce r/step moved [[:press 80 90] [:release]]))) "no move, no history"))
+        (assert (= [[50 50] [150 50]] (mapv (juxt :x :y) (circles/circles s))) (pr-str stop))
+        (assert (= (circles/committed h) (circles/committed s) (select-keys s [:past :present :future]))
+                (str "cancel restores exactly " (pr-str stop)))))
+    (assert (= (:past moved) (:past (reduce r/step moved [[:press 80 90] [:release]]))) "no move, no history")))
   (let [commands [[:press 50 50] [:press 150 50] [:menu 52 50] [:hover 150 50]
                   [:adjust] [:preview 60] [:preview 80] [:finish]]
         resized (reduce r/step circles/initial commands)
@@ -165,8 +182,9 @@
             (n/with [d QDialog dialog] (cpp/.close d))
             (assert (= past (:past @history)) "closing unchanged adds no history"))
           (finally (qt/destroy! root)))))
-      (doseq [open! [h/open! r/open!]]
-        (let [root (open!)]
+      (doseq [open! [h/open! r/open!]
+              initial [circles/initial circles/continuous]]
+        (let [root (if (= open! h/open!) (h/open! initial) (r/open! (fx/runner r/kinds) {:history (atom initial)}))]
           (try (drag-check! root) (finally (qt/destroy! root)))))
       (dialog-effect-check!)
       (done))))

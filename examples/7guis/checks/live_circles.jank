@@ -15,6 +15,15 @@
 (defn- history [] (select-keys @live/state [:past :present :future]))
 
 (defn -main [& _]
+  ;; Mid continuous drag (#9): :present already holds the move. r2's
+  ;; migrate cancels it, which reverses the move, so its properties (and
+  ;; #1's laws) hold and the copy shows the pre-drag circles.
+  (let [h (reduce rc/step c/continuous [[:press 50 50] [:press 150 50] [:press 52 50] [:hover 90 90]])
+        copy (r2/migrate h)]
+    (assert (not= (:present h) (:present (c/committed h))) "the move is applied")
+    (assert (r2/valid? copy))
+    (assert (empty? (r2/properties h copy)) (pr-str (r2/properties h copy)))
+    (assert (= (:present (c/committed h)) (:present copy) (c/circles copy)) "the migration reverses the move"))
   (u/run-check! "Live revision during an interaction: Circle Drawer"
     (fn [done]
       (let [root (live/open!)
