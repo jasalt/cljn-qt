@@ -3,7 +3,7 @@
    clock, advances the domain state and writes gauge and label. The QTimer
    is parented to the window, so closing the window stops it."
   (:require [domain.timer :as timer] [support.clock :refer [now-seconds]]
-            [cljn-qt.core :as qt] [cljn-qt.native :as n]))
+            [cljn-qt.core :as qt]))
 
 (defn open! []
   (let [win (qt/make :QWidget {:layout :vbox :window-title "Timer"})
@@ -28,7 +28,7 @@
     (qt/on! slider :value-changed #(show! (swap! state timer/set-duration (timer/<-slider %))))
     (qt/on! reset :clicked #(show! (swap! state timer/reset)))
     (show! @state)
-    (n/with [t QTimer ticker] (cpp/.start t))
+    (qt/invoke! ticker :start)
     (qt/show! win)
     win))
 

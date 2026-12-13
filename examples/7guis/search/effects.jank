@@ -6,15 +6,14 @@
    after its effect stopped. The debounce spec carries the generation, so
    an edit restarts it."
   (:require [domain.search :as s] [search.window :as w] [support.dictionary :as dict]
-            [support.effects :as fx] [cljn-qt.core :as qt] [cljn-qt.task :as task]
-            [cljn-qt.native :as n]))
+            [support.effects :as fx] [cljn-qt.core :as qt] [cljn-qt.task :as task]))
 
 (defn debounce
   "Kind: a single-shot QTimer delivering [:fire gen] after ms."
   [owner {:keys [gen ms]} deliver!]
   (let [t (qt/make :QTimer {:interval ms :single-shot true} owner)]
     (qt/on! t :timeout #(deliver! [:fire gen]))
-    (n/with [q QTimer t] (cpp/.start q))
+    (qt/invoke! t :start)
     #(qt/destroy! t)))
 
 (defn search

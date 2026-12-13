@@ -19,7 +19,7 @@
    Events after the swap are handled by the new code; none are queued
    across it (ticks are timer callbacks, not stored events)."
   (:require [support.clock :refer [now-seconds]] [live.host :as host] [live.timer.r1]
-            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
 (defonce state (atom nil))
 (defonce revision (atom 'live.timer.r1))
@@ -40,7 +40,7 @@
                 (fn [] (let [t (now-seconds) dt (- t @last)]
                          (reset! last t)
                          (swap! state #((rev 'tick) % dt)))))
-        (n/with [t QTimer ticker] (cpp/.start t))
+        (qt/invoke! ticker :start)
         (reset! host {:mount mount :ticker ticker})
         (qt/show! (ui/root mount))
         mount)))

@@ -3,7 +3,7 @@
    and slider are derived from it. The QTimer is not part of the view: it is
    an effect owned by the mounted root and dies with it."
   (:require [domain.timer :as timer] [support.clock :refer [now-seconds]]
-            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
 (defn view [state]
   (let [s @state]
@@ -26,7 +26,7 @@
             (fn [] (let [t (now-seconds) dt (- t @last)]
                      (reset! last t)
                      (swap! state timer/tick dt))))
-    (n/with [t QTimer ticker] (cpp/.start t))
+    (qt/invoke! ticker :start)
     (qt/show! (ui/root mount))
     mount))
 

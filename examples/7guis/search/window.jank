@@ -13,7 +13,7 @@
    started, cleanups per request, steps after close (must stay 0), and the
    latency from the last edit to each change of the shown result."
   (:require [domain.search :as s] [support.clock :refer [now-seconds]]
-            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
 (defn view [state send!]
   (let [st @state
@@ -84,7 +84,7 @@
     (qt/on! t :timeout #(send! [:fire @armed]))
     (fn [g]
       (reset! armed g)
-      (n/with [q QTimer t] (cpp/.start q)))))
+      (qt/invoke! t :start))))
 
 (defn new-requests
   "Requests outstanding in new but not in old: {n query}."

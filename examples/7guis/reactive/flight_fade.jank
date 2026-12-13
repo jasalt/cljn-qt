@@ -20,8 +20,6 @@ inline bool registered{ jqt::register_class(\"QVariantAnimation\", [] { return s
 #endif
 ")
 
-(n/defnative QAbstractAnimation)
-
 (def fade-ms 300)
 
 (defn style
@@ -44,7 +42,7 @@ inline bool registered{ jqt::register_class(\"QVariantAnimation\", [] { return s
                                        :start-value 0 :end-value 255} owner)]
     (qt/set! target :style-sheet (style 0))
     (qt/on! a :value-changed (fn [t] (when (qt/alive? target) (qt/set! target :style-sheet (style t)))))
-    (when (= clock :real) (n/with [q QAbstractAnimation a] (cpp/.start q)))
+    (when (= clock :real) (qt/invoke! a :start))
     #(do (when (qt/alive? a) (qt/destroy! a))
          (when (qt/alive? target) (qt/set! target :style-sheet "")))))
 

@@ -19,7 +19,7 @@
    a trace through a fresh window that shares the journal doesn't repeat
    the call: at most once per journal. Its stop can't recall the call; it
    only makes later completions stale."
-  (:require [cljn-qt.core :as qt] [cljn-qt.native :as n]))
+  (:require [cljn-qt.core :as qt]))
 
 (defonce ^:private next-id (atom 0))
 
@@ -109,5 +109,5 @@
   [owner {:keys [interval command]} deliver!]
   (let [t (qt/make :QTimer {:interval interval} owner)]
     (qt/on! t :timeout #(deliver! command))
-    (n/with [q QTimer t] (cpp/.start q))
+    (qt/invoke! t :start)
     #(qt/destroy! t)))
