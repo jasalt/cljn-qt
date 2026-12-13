@@ -1,5 +1,6 @@
 (ns checks.workbench (:require [workbench.gesture :as g] [workbench.editor :as editor] [workbench.diff :as d]
-                               [support.replay :as rp]
+                               [workbench.goal :as goal]
+                               [support.replay :as rp] [clojure.string :as string]
                                [domain.circles :as c] [checks.user :as u] [cljn-qt.core :as qt]))
 
 (defn- oracle! [s]
@@ -23,6 +24,22 @@
         (assert (or (nil? nx) (some #{nx} cursors)))
         (assert (or (nil? pv) (and (< pv c) (some #{pv} cursors))))))
     cursors))
+
+(defn- goal-check!
+  "Every candidate meets the goal and its observations are a fresh replay;
+   the groups cover exactly the rules in the grid that meet it."
+  [s gl locked]
+  (let [groups (goal/search s gl locked)
+        fresh (fn [r] (vec (reductions #(g/step r %1 %2) g/origin (:trace s))))
+        grid (for [sx (if (:sx locked) [(:sx locked)] goal/axis-values)
+                   sy (if (:sy locked) [(:sy locked)] goal/axis-values)] {:sx sx :sy sy})]
+    (doseq [{:keys [rules observations changed]} groups r rules]
+      (assert (goal/meets? (fresh r) gl) (pr-str r))
+      (assert (= observations (mapv d/observe (rest (fresh r)))))
+      (assert (= changed (count (remove true? (map = (mapv d/observe (rest (:before s))) observations))))))
+    (assert (= (set (filter #(goal/meets? (fresh %) gl) grid)) (set (mapcat :rules groups))) "exhaustive")
+    (assert (apply distinct? nil (map :observations groups)) "groups differ")
+    groups))
 
 (defn -main [& _]
   (let [trace [[:press 80 80] [:move 93 86] [:release] [:press 93 86] [:move 100 100] [:cancel]]]
@@ -65,6 +82,22 @@
     (doseq [i (range 1 3)]
       (let [a (d/observe (get (:before s) i)) b (d/observe (get (:after s) i))]
         (assert (= (boolean (some #{:circles} (rp/changed-keys a b))) (boolean (seq (d/circle-deltas a b))))))))
+  (let [s (reduce g/record g/initial [[:press 80 80] [:move 93 86] [:release]])
+        gl {:event 2 :circle 0 :center [96 80]}
+        groups (goal-check! s gl {})]
+    ;; x: k * sx = 16 with round(13 / sx) = k only for 8 and 16; y snaps to 0
+    ;; for sy >= 13. On this trace all 104 rules behave alike: one group.
+    (assert (= 1 (count groups)) (pr-str (map :rule groups)))
+    (assert (= {:sx 8 :sy 13} (:rule (first groups))))
+    (assert (= (set (for [sx [8 16] sy (range 13 65)] {:sx sx :sy sy})) (set (:rules (first groups)))))
+    ;; A later move that 8 and 16 snap differently splits the group.
+    (let [s2 (reduce g/record s [[:press 96 80] [:move 106 80] [:release]])
+          gs (goal-check! s2 gl {})]
+      (assert (= 2 (count gs)) (pr-str (map :rule gs))))
+    (assert (= gl (goal/goal-at (get (:after s) 2) 2 [96 80])) "goal-at picks the nearest circle")
+    (assert (empty? (goal-check! s gl {:sx 3})) "locked x = 3 cannot reach 96")
+    (assert (empty? (goal-check! s {:event 2 :circle 0 :center [81 80]} {})) "unreachable goal")
+    (goal-check! s {:event 1 :circle 0 :center [80 80]} {:sy 7}))
   (doseq [n [0 1 5] i (range (inc n))]
     (assert (= i (editor/strip-cursor 300 n (editor/strip-x 300 n i)))))
   (u/run-check! "Gesture workbench: live patch, scrub and accept"
@@ -118,6 +151,25 @@
           (assert (and @(:overlay? wb) (not (qt/get (:before ids) :visible))))
           (qt/set! (:overlay ids) :checked false)
           (assert (qt/get (:before ids) :visible))
+          ;; Goal mode: a click sets a goal, records nothing, and a candidate meets it.
+          (let [before-goal @state]
+            (qt/set! (:goal-mode ids) :checked true)
+            (u/press! draft 93 86 :left)
+            (u/mouse! draft :move 130 130 :none)
+            (assert (= (:trace before-goal) (:trace @state)) "goal clicks and moves record no input")
+            (assert (= {:event 2 :circle 0 :center [93 86]} (:goal @(:goal wb))) (pr-str (:goal @(:goal wb))))
+            (assert (string/starts-with? (qt/get (:goal-status ids) :text) "Goal: circle 0 at [93 86]")
+                    (qt/get (:goal-status ids) :text))
+            (u/click! (:use ids))
+            (assert (goal/meets? (:after @state) (:goal @(:goal wb))))
+            (oracle! @state)
+            (qt/set! (:lock-x ids) :checked true)
+            (assert (every? #(= (get-in @state [:draft :sx]) (:sx %)) (mapcat :rules (:groups @(:goal wb)))))
+            (qt/set! (:lock-x ids) :checked false)
+            (u/click! (:clear-goal ids))
+            (assert (nil? @(:goal wb)))
+            (qt/set! (:goal-mode ids) :checked false)
+            (set-rule! 16))
           (u/press! draft 93 86 :left)
           (assert (nil? (:drag (peek (:after @state)))))
           (u/click! (:accept ids))

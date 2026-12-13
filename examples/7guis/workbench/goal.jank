@@ -1,0 +1,47 @@
+(ns workbench.goal
+  "Output-directed rule search. A goal {:event i :circle id :center [x y]}
+   asks for circle id to be drawn centred at [x y] after event i. Goals
+   are data beside the trace; setting one never records input."
+  (:require [workbench.gesture :as g] [workbench.diff :as d] [domain.circles :as c]))
+
+(def axis-values (range 1 65))
+
+(defn- centre [h id] (some #(when (= id (:id %)) [(:x %) (:y %)]) (c/circles h)))
+
+(defn goal-at
+  "A goal for the circle nearest [x y] in state h, or nil without circles."
+  [h event [x y]]
+  (when-let [cs (seq (c/circles h))]
+    (let [dist #(+ (* (- (:x %) x) (- (:x %) x)) (* (- (:y %) y) (- (:y %) y)))]
+      {:event event :circle (:id (apply min-key dist cs)) :center [(long x) (long y)]})))
+
+(defn- replay [trace r] (vec (reductions #(g/step r %1 %2) g/origin trace)))
+
+(defn meets? [history {:keys [event circle center]}]
+  (= (mapv double center) (some->> (centre (get history event) circle) (mapv double))))
+
+(defn search
+  "Groups of rules meeting goal over the whole trace, each
+   {:rules [...] :rule first :observations [...] :changed n}, where :changed
+   counts events whose observation differs from Saved. locked is a map of
+   fixed axes, e.g. {:sx 4}. Groups are sorted by :changed, then rule."
+  [{:keys [trace before]} goal locked]
+  (let [saved (mapv d/observe (rest before))
+        rules (for [sx (if (:sx locked) [(:sx locked)] axis-values)
+                    sy (if (:sy locked) [(:sy locked)] axis-values)]
+                {:sx sx :sy sy})
+        hits (keep (fn [r] (let [h (replay trace r)]
+                             (when (meets? h goal) [r (mapv d/observe (rest h))])))
+                   rules)
+        groups (reduce (fn [m [r obs]] (update m obs (fnil conj []) r)) {} hits)]
+    (vec (sort-by (juxt :changed (comp (juxt :sx :sy) :rule))
+                  (map (fn [[obs rs]] {:rules rs :rule (first rs) :observations obs
+                                       :changed (count (remove true? (map = saved obs)))})
+                       groups)))))
+
+(defn label
+  "One line per group for a list."
+  [{:keys [rules rule changed]}]
+  (str "x " (:sx rule) ", y " (:sy rule)
+       (when (> (count rules) 1) (str "  (+" (dec (count rules)) " equivalent)"))
+       "  changes " changed " event" (when (not= 1 changed) "s") " vs Saved"))
