@@ -1,0 +1,14 @@
+(ns live.timer.r3-slow-tick
+  "A wrong revision 3 whose migration is right but whose tick still adds
+   seconds to a millisecond count, so the timer would run 1000× slow. The
+   migrated state passes r3's valid? and the elapsed/duration properties;
+   the tick property refuses it."
+  (:require [live.timer.r3 :as r3]))
+
+(def migrate r3/migrate)
+(def valid? r3/valid?)
+(def view r3/view)
+(defn tick [s dt]
+  (let [{:keys [duration-ms elapsed-ms]} s]
+    (if (< elapsed-ms duration-ms) (assoc s :elapsed-ms (min duration-ms (+ elapsed-ms (long dt)))) s)))
+(defn properties [before after] (r3/check tick before after))

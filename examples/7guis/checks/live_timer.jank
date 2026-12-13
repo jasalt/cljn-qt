@@ -6,12 +6,72 @@
    puts a fn in the state, or a migration that renames without converting,
    is refused with state and code unchanged. Also: re-opening returns the
    same window, and the state atom holds no fns."
-  (:require [live.timer :as live] [live.timer.r1] [live.timer.r3] [checks.user :as u] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+  (:require [live.timer :as live] [live.timer.r1 :as r1] [live.timer.r2 :as r2] [live.timer.r3 :as r3]
+            [live.timer.r3-coerced] [live.timer.r3-slow-tick] [domain.timer :as timer] [support.trace :as tr] [checks.user :as u] [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
+
+;; ------------------------------------------------- properties, pure
+
+(defn- timer-step [s [op v]]
+  (case op :tick (timer/tick s v) :duration (timer/set-duration s (timer/<-slider v)) :reset (timer/reset s)))
+
+(defn- timer-command [x _]
+  (let [[_ x1 _] (tr/rng x)]
+    (case (tr/pick x [:tick :tick :tick :duration :reset])
+      :tick [:tick (tr/pick x1 [0.1 0.0567 0.3 1.0 2.5])]
+      :duration [:duration (tr/pick x1 [0 1 7 20 33 150 300])]
+      :reset [:reset])))
+
+(defn seeded-states
+  "domain.timer states from 8 seeded traces of 30 commands: running,
+   full, stopped by a lowered duration, zero duration, after reset."
+  []
+  (vec (mapcat #(reductions timer-step timer/initial (tr/generate % 30 timer/initial timer-command timer-step))
+               [1 2 3 5 8 13 21 34])))
+
+(defn- refused-by
+  "For revision ns rev: :invalid, :property or nil (accepted), as
+   live.host/upgrade! would decide on state s, without a host."
+  [rev s]
+  (let [r (ns-resolve rev 'migrate) after (@r s)]
+    (cond (not (@(ns-resolve rev 'valid?) after)) :invalid
+          (seq (@(ns-resolve rev 'properties) s after)) :property)))
+
+(defn check-properties!
+  "r3's properties hold for its migration on every seeded state; each
+   wrong revision is refused on some state, and by the property rather
+   than by valid?. The composite migration: r1 -> r3 directly equals r1
+   -> r2 -> r3, and neither passes through a converted-key, unconverted-
+   value state."
+  []
+  (let [states (seeded-states)]
+    (doseq [st states]
+      (assert (empty? (r3/properties st (r3/migrate st))) (pr-str [st (r3/properties st (r3/migrate st))]))
+      (assert (= (r3/migrate st) (r3/migrate (r2/migrate (r1/migrate st)))) "composite r1 -> r3"))
+    (doseq [[rev law] [['live.timer.r3-coerced :elapsed] ['live.timer.r3-slow-tick :tick]]]
+      (let [verdicts (frequencies (map #(refused-by rev %) states))
+            caught (first (keep #(let [after (@(ns-resolve rev 'migrate) %)]
+                                   (when (r3/valid? after)
+                                     (first (filter (fn [f] (= law (first f)))
+                                                    (@(ns-resolve rev 'properties) % after)))))
+                                states))]
+        (assert (zero? (get verdicts :invalid 0)) (str rev " should pass valid?: " (pr-str verdicts)))
+        (assert (pos? (get verdicts :property 0)) (str rev " passed the properties"))
+        (assert (= law (first caught)) (str rev ": " (pr-str caught)))
+        (println "  " rev "refused by the property on" (get verdicts :property) "of" (count states)
+                 "states, e.g." (pr-str caught))))
+    (println "  " (count states) "seeded states;" (count (filter #(> (:elapsed %) (:duration %)) states))
+             "stopped by a lowered duration," (count (filter #(< (:elapsed %) (:duration %)) states)) "running")))
+
+;; ------------------------------------------------------------------- GUI
 
 (defn- text [root n] (qt/get (u/find! root n) :text))
+(defn- widgets [root] (mapv #(u/find! root %) ["gauge" "elapsed" "elapsed-ms" "duration" "reset" "ticker"]))
+(defn- texts [root] (mapv #(text root %) ["elapsed" "elapsed-ms"]))
+(defn- active? [ticker] (n/with [t QTimer ticker] (cpp/.isActive t)))
 (defn- seconds [root] (parse-double (re-find #"[\d.]+" (text root "elapsed"))))
 
 (defn -main [& _]
+  (check-properties!)
   (u/run-check! "Live revision: mounted Timer"
     (fn [done]
       (let [mount (live/open!)
@@ -49,9 +109,25 @@
            ;; state, so it doesn't block an upgrade.
            #(let [s @live/state
                   stopped (assoc s :duration (/ (:elapsed s) 2))]
-              (assert (live.timer.r1/valid? stopped) "r1: lowered duration is valid")
-              (assert (live.timer.r3/valid? (live.timer.r3/migrate stopped)) "r3: lowered duration is valid"))
-                      ;; r3: explicit seconds -> milliseconds.
+              (assert (r1/valid? stopped) "r1: lowered duration is valid")
+              (assert (r3/valid? (r3/migrate stopped)) "r3: lowered duration is valid"))
+                      ;; Revisions that pass valid? but not r3's properties: refused
+           ;; before the swap, with revision, state, widgets, ticker and
+           ;; the shown text unchanged.
+           #(doseq [[rev law] [['live.timer.r3-coerced :elapsed] ['live.timer.r3-slow-tick :tick]]]
+              (ui/render! mount)
+              (let [before {:state @live/state :revision @live/revision :widgets (widgets root)
+                            :texts (texts root)}
+                    r (live/upgrade! rev)]
+                (assert (= :property (:rejected r)) (pr-str r))
+                (assert (some (fn [f] (= law (first f))) (:failures r)) (pr-str r))
+                (ui/render! mount)
+                (assert (= before {:state @live/state :revision @live/revision :widgets (widgets root)
+                                   :texts (texts root)})
+                        (str rev ": refusal changed something"))
+                (assert (active? ticker) "the ticker still runs")
+                (println "  " rev "refused live:" (pr-str (:failures r)))))
+           ;; r3: explicit seconds -> milliseconds.
            #(let [s (:elapsed @live/state)
                   r (live/upgrade! 'live.timer.r3)
                   ms (:elapsed-ms @live/state)]

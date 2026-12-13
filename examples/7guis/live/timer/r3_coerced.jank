@@ -1,0 +1,12 @@
+(ns live.timer.r3-coerced
+  "A wrong revision 3 that valid? can't see: migrate renames the keys and
+   coerces to whole numbers without converting, so 3.7 s becomes 3 ms.
+   That is the shape r3's valid? asks for; r3's properties refuse it
+   because elapsed no longer means the same time."
+  (:require [live.timer.r3 :as r3]))
+
+(defn migrate [{:keys [elapsed duration]}] {:elapsed-ms (long elapsed) :duration-ms (long duration)})
+(def valid? r3/valid?)
+(def tick r3/tick)
+(def view r3/view)
+(def properties r3/properties)

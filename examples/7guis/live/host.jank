@@ -19,21 +19,39 @@
         (coll? x) (for [[i v] (map-indexed vector x) p (fns-in v)] (into [i] p))
         :else []))
 
+(defn- property-failures
+  "Failures from the revision's optional (properties before after), which
+   compares the migrated copy with the live state it came from: meaning,
+   not shape (valid? is shape). A throw counts as a failure."
+  [new-rev before after]
+  (when-let [v (some-> (find-ns new-rev) (ns-resolve 'properties))]
+    (try (seq (@v before after))
+         (catch cpp/jank.runtime.object_ref e [[:properties-threw (str e)]])
+         (catch cpp/std.exception e [[:properties-threw (cpp/.what e)]]))))
+
 (defn upgrade!
   "Load revision namespace new-rev, migrate a copy of @state with its
-   migrate, and refuse it if migration throws, leaves a fn in the state or
-   fails its valid?. Otherwise swap revision and state together on the GUI
-   thread (watches see the new state with the new revision in charge).
-   Returns {:ok new-rev} or {:rejected reason ...}, leaving both unchanged."
+   migrate, and refuse it if migration throws, leaves a fn in the state,
+   fails its valid? or fails its properties against the current state.
+   Otherwise swap revision and state together on the GUI thread (watches
+   see the new state with the new revision in charge). Returns {:ok
+   new-rev} or {:rejected reason ...}, leaving both unchanged."
   [state revision new-rev]
   (require new-rev)
   (qt/gui
     #(let [migrate (resolve-in new-rev 'migrate)
            valid? (resolve-in new-rev 'valid?)
-           copy (try (migrate @state) (catch cpp/jank.runtime.object_ref e {::failed (str e)}))
+           before @state
+           ;; Native errors too (e.g. arithmetic on nil): a throw must
+           ;; refuse the revision, not escape the event loop.
+           copy (try (migrate before)
+                     (catch cpp/jank.runtime.object_ref e {::failed (str e)})
+                     (catch cpp/std.exception e {::failed (cpp/.what e)}))
            problem (cond (and (map? copy) (::failed copy)) {:rejected :migration-threw :error (::failed copy)}
                          (seq (fns-in copy)) {:rejected :fn-in-state :paths (vec (fns-in copy))}
-                         (not (valid? copy)) {:rejected :invalid :state copy})]
+                         (not (valid? copy)) {:rejected :invalid :state copy}
+                         :else (when-let [fs (property-failures new-rev before copy)]
+                                 {:rejected :property :failures (vec fs)}))]
        (or problem
            (do (reset! revision new-rev)
                (reset! state copy)

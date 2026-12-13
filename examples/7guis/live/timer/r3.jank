@@ -2,8 +2,11 @@
   "Revision 3, a unit change: state in whole milliseconds. The keys are
    renamed (:elapsed-ms, :duration-ms) so an old number can't survive with
    a new meaning; migrate converts explicitly (Bärenz's automatic
-   migration matches by name and would keep 1.3 as 1.3 ms)."
-  (:require [domain.timer :as timer] [cljn-qt.core :as qt]))
+   migration matches by name and would keep 1.3 as 1.3 ms). properties
+   checks the migrated copy against the seconds state it replaces, before
+   the swap (live.host/upgrade!). migrate goes straight from seconds to
+   milliseconds; there is no renamed-but-unconverted step in between."
+  (:require [domain.timer :as timer]))
 
 (defn- ->s [{:keys [elapsed-ms duration-ms]}] {:elapsed (/ elapsed-ms 1000.0) :duration (/ duration-ms 1000.0)})
 (defn- ->ms [{:keys [elapsed duration]}] {:elapsed-ms (long (* 1000 elapsed)) :duration-ms (long (* 1000 duration))})
@@ -15,6 +18,39 @@
 (defn tick [s dt]
   (let [{:keys [duration-ms elapsed-ms]} s]
     (if (< elapsed-ms duration-ms) (assoc s :elapsed-ms (min duration-ms (+ elapsed-ms (long (* 1000 dt))))) s)))
+
+;; Clock intervals the tick property tries: none, a timer period, an odd
+;; one, a second, and one that runs past any duration (stop at it).
+(def ^:private dts [0.0 0.1 0.0567 1.0 100.0])
+
+(defn check
+  "Problems with after (ms) as the continuation of before (seconds), for
+   a revision whose tick is tick. domain.timer is the oracle for what
+   seconds meant:
+   - elapsed means the same within 1 ms (milliseconds are whole);
+   - duration is the same slider position, and the timer is running in
+     after exactly when it was in before;
+   - ticking commutes with the migration: domain.timer/tick then convert
+     agrees with converting then tick, within 2 ms (two truncations),
+     including stopping at the duration."
+  [tick before after]
+  (let [ms #(* 1000.0 %)
+        near? (fn [tolerance a b] (<= (abs (- a b)) tolerance))
+        running? (fn [elapsed duration] (< elapsed duration))]
+    (concat
+      (when-not (near? 1 (ms (:elapsed before)) (:elapsed-ms after))
+        [[:elapsed (:elapsed before) (:elapsed-ms after)]])
+      (when-not (= (timer/->slider (:duration before)) (timer/->slider (/ (:duration-ms after) 1000.0)))
+        [[:duration (:duration before) (:duration-ms after)]])
+      (when-not (= (running? (:elapsed before) (:duration before)) (running? (:elapsed-ms after) (:duration-ms after)))
+        [[:running before after]])
+      (for [dt dts
+            :let [want (ms (:elapsed (timer/tick before dt)))
+                  got (:elapsed-ms (tick after dt))]
+            :when (not (near? 2 want got))]
+        [:tick dt want got]))))
+
+(defn properties [before after] (check tick before after))
 
 (defn view [state]
   (let [s @state sec (->s s)]
