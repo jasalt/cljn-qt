@@ -1,0 +1,87 @@
+(ns reactive.flight-fade
+  "Flight Booker with the invalid-date style fading in (issue #3, the
+   optional animation consumer). The view is mounted.flight's with the
+   invalid style taken out; instead each invalid field has an effect
+   {:kind :fade :field k}, derived from state like the others. The fade is
+   a QVariantAnimation owned by the window: it starts when the field
+   becomes invalid, its value sets the field's background alpha, and
+   stopping it (the date became valid, or the window closed) destroys the
+   animation and clears the style. A check drives it through its writable
+   currentTime instead of waiting for real time."
+  (:require [domain.flight :as flight] [mounted.flight :as m] [support.effects :as fx]
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
+
+(cpp/raw "#include <QVariantAnimation>
+#ifndef SEVENGUIS_FADE
+#define SEVENGUIS_FADE
+namespace sevenguis_fade {
+inline bool registered{ jqt::register_class(\"QVariantAnimation\", [] { return static_cast<QObject *>(new QVariantAnimation); }) };
+}
+#endif
+")
+
+(n/defnative QAbstractAnimation)
+
+(def fade-ms 300)
+
+(defn style
+  "The invalid style at fade progress t in [0, 1]: #ff8080 with alpha t."
+  [t]
+  (str "background-color: rgba(255, 128, 128, " (long (+ 0.5 (* 255 t))) ");"))
+
+(defn effects
+  "One fade per invalid date field."
+  [s]
+  (let [{:keys [start-valid? return-enabled? return-valid?]} (flight/status s)]
+    (cond-> {}
+      (not start-valid?) (assoc [:fade :start] {:kind :fade :field :start})
+      (and return-enabled? (not return-valid?)) (assoc [:fade :return] {:kind :fade :field :return}))))
+
+(defn- fade
+  [owner {:keys [field]} _deliver! clock]
+  (let [target (qt/find owner (name field))
+        a (qt/make :QVariantAnimation {:object-name (str "fade-" (name field)) :duration fade-ms
+                                       :start-value 0.0 :end-value 1.0} owner)]
+    (qt/set! target :style-sheet (style 0.0))
+    (qt/on! a :value-changed (fn [t] (when (qt/alive? target) (qt/set! target :style-sheet (style t)))))
+    (when (= clock :real) (n/with [q QAbstractAnimation a] (cpp/.start q)))
+    #(do (when (qt/alive? a) (qt/destroy! a))
+         (when (qt/alive? target) (qt/set! target :style-sheet "")))))
+
+(defn fade-kind
+  "Kind: animate field's invalid style from transparent to full. Values
+   are doubles: integer start/end values written from jank become
+   qlonglong variants, which QVariantAnimation can't interpolate. With
+   clock :manual the animation is created but not started: a check moves
+   it through currentTime, as Timer replay feeds its own times."
+  [clock]
+  (fn [owner spec deliver!] (fade owner spec deliver! clock)))
+
+(defn- strip-style
+  "mounted.flight's view without the invalid style: the fade owns it.
+   The view always says :style-sheet \"\", and mount! writes only props
+   that changed between renders, so a render doesn't overwrite the fade."
+  [node]
+  (if (vector? node)
+    (mapv (fn [x] (cond (and (map? x) (= flight/invalid-style (:style-sheet x))) (assoc x :style-sheet "")
+                        (vector? x) (strip-style x)
+                        (seq? x) (map strip-style x)
+                        :else x))
+          node)
+    node))
+
+(defn open!
+  ([] (open! (fx/runner {:fade (fade-kind :real)})))
+  ([runner]
+   (let [state (atom flight/initial)
+         mount (ui/mount! nil #(strip-style (m/view state)) {:watch [state]})]
+     (n/with [c QComboBox (:kind (ui/ids mount))]
+       (cpp/.addItems c (mapv flight/kind-labels flight/kinds)))
+     (fx/bind! runner (ui/root mount) state effects (fn [_]))
+     (qt/show! (ui/root mount))
+     {:mount mount :state state :runner runner})))
+
+(defn -main [& _]
+  (let [app (atom nil)]
+    (try (qt/run! #(reset! app (open!)))
+         (finally (when @app (ui/unmount! (:mount @app)))))))

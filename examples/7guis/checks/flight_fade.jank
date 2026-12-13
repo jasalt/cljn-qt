@@ -1,0 +1,57 @@
+(ns checks.flight-fade
+  "Issue #3, the animation consumer: reactive.flight-fade, with the fade
+   on a manual clock, then once on the real one. An invalid date
+   starts a fade owned by the window; driving its currentTime gives the
+   expected alpha (a fake clock, no waiting); renders in between don't
+   reset it; a valid date stops it and clears the style; closing the
+   window mid-fade stops it and nothing fires afterwards."
+  (:require [reactive.flight-fade :as f] [support.effects :as fx] [checks.user :as u]
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+
+(defn -main [& _]
+  (u/run-check! "Flight Booker: invalid-date fade"
+    (fn [done]
+      (let [{:keys [mount runner]} (f/open! (fx/runner {:fade (f/fade-kind :manual)}))
+            root (ui/root mount)
+            start (u/find! root "start")
+            style #(qt/get start :style-sheet)]
+        (u/steps! 30
+          [#(do (assert (empty? (fx/running runner root)))
+                (u/type! start "31.02.2014"))
+           #(do (assert (= #{[:fade :start]} (set (keys (fx/running runner root)))))
+                (let [a (u/find! root "fade-start")]
+                  (qt/set! a :current-time 0)
+                  (assert (= (f/style 0.0) (style)))
+                  (qt/set! a :current-time 150)
+                  (assert (= (f/style 0.5) (style)) (style))
+                  ;; Another invalid edit renders but keeps the same effect.
+                  (u/type! start "32.02.2014")))
+           #(let [a (u/find! root "fade-start")]
+              (assert (= (f/style 0.5) (style)) "a render doesn't reset the fade")
+              (qt/set! a :current-time f/fade-ms)
+              (assert (= (f/style 1.0) (style)))
+              (u/type! start "28.02.2014"))
+           #(do (assert (empty? (fx/running runner root)) "valid: the fade stopped")
+                (cpp/jqt.drain_deletes)
+                (assert (nil? (qt/find root "fade-start")) "the animation is destroyed")
+                (assert (= "" (style)) "and the style cleared")
+                ;; Mid-fade close.
+                (u/type! start "nonsense"))
+           #(let [a (u/find! root "fade-start")
+                  stopped (:stopped (fx/stats runner))]
+              (qt/set! a :current-time 100)
+              (ui/unmount! mount)
+              (cpp/jqt.drain_deletes)
+              (assert (not (qt/alive? a)) "the fade died with its window")
+              (assert (= (inc stopped) (:stopped (fx/stats runner))) "and was stopped, not leaked")
+              (println "   stats:" (pr-str (fx/stats runner))))]
+          ;; The real clock: the fade runs to full alpha on its own.
+          #(let [{:keys [mount]} (f/open!)
+                 root (ui/root mount)
+                 start (u/find! root "start")]
+             (u/type! start "nonsense")
+             (u/steps! (+ 200 f/fade-ms)
+               [(fn [])
+                (fn [] (assert (= (f/style 1.0) (qt/get start :style-sheet)) (qt/get start :style-sheet))
+                       (ui/unmount! mount))]
+               done)))))))
