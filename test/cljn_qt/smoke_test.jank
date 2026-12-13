@@ -80,6 +80,55 @@ inline void resize(long long id, int w, int h) { static_cast<QWidget*>(jqt::obje
                          (some? (thrown (fn [] (qt/add! timer child))))))
                 (check "invalid parent throws" true
                        (some? (thrown (fn [] (qt/make :QWidget {} 999999))))))
+           #(let [w (:w @state)
+                  t (qt/make :QTimer {:interval 50} w)
+                  e (qt/make :QLineEdit {:text "hello"} w)
+                  combo (qt/make :QComboBox {:editable true} w)
+                  tool (qt/make :QToolButton {} w)
+                  text (qt/make :QTextEdit {} w)
+                  kids (qt/make :QWidget {} w)
+                  data-of (fn [x] (ex-data (thrown x)))]
+              (check "invoke! no-arg slot" [nil true] [(qt/invoke! t :start) (qt/get t :active)])
+              (qt/invoke! t :stop)
+              (check "invoke! overload by argument count" [true 20]
+                     (do (qt/invoke! t :start 20) [(qt/get t :active) (qt/get t :interval)]))
+              (qt/invoke! t "stop()")
+              (check "invoke! exact signature" false (qt/get t :active))
+              (qt/invoke! e :select-all)
+              (check "invoke! select-all" "hello" (qt/get e :selected-text))
+              (qt/invoke! e :clear)
+              (check "invoke! clear" "" (qt/get e :text))
+              (qt/invoke! combo :set-edit-text "typed")
+              (check "invoke! string argument" "typed" (qt/get combo :current-text))
+              (check "invoke! return value" [true false]
+                     (let [r (qt/invoke! kids :close)] [r (qt/get kids :visible)]))
+              (qt/invoke! tool :set-tool-button-style :tool-button-text-only)
+              (check "invoke! enum argument" :tool-button-text-only (qt/get tool :tool-button-style))
+              (check "invoke! flags argument" nil (qt/invoke! text :set-alignment #{:align-right}))
+              (check "invoke! overload accepting the value" ["3" "2.5"]
+                     [(do (qt/invoke! (:l @state) :set-num 3) (qt/get (:l @state) :text))
+                      (do (qt/invoke! (:l @state) :set-num 2.5) (qt/get (:l @state) :text))])
+              (check "invoke! no overload accepts" [:convert ["setNum(int)" "setNum(double)"]]
+                     ((juxt :phase :signatures) (data-of (fn [] (qt/invoke! (:l @state) :set-num "x")))))
+              (qt/set! (:l @state) :text "hello")
+              (check "describe lists methods" [true true]
+                     [(contains? (:methods (qt/describe :QTimer)) :start)
+                      (boolean (some #{"start(int)"} (get-in (qt/describe :QTimer) [:methods :start])))])
+              (check "invoke! unknown method suggests" [:stopp :stop]
+                     ((juxt :method (comp first :suggestions)) (data-of (fn [] (qt/invoke! t :stopp)))))
+              (check "invoke! wrong argument count" 3
+                     (:args (data-of (fn [] (qt/invoke! t :start 1 2 3)))))
+              (check "invoke! bad argument converts to ex-info" :convert
+                     (:phase (data-of (fn [] (qt/invoke! t :start "soon")))))
+              (check "invoke! bad enum keyword" :convert
+                     (:phase (data-of (fn [] (qt/invoke! tool :set-tool-button-style :bogus)))))
+              (check "invoke! excludes signals and plain methods" [false false]
+                     [(contains? (:methods (qt/describe t)) :timeout)
+                      (contains? (:methods (qt/describe combo)) :add-items)])
+              (check "invoke! unknown signature" []
+                     (:suggestions (data-of (fn [] (qt/invoke! t "start(QString)")))))
+              (check "invoke! normalizes signatures" nil (qt/invoke! t "start( int )" 5))
+              (doseq [x [t e combo tool text kids]] (qt/destroy! x)))
            #(let [seen (atom [])]
               (qt/on! slider :value-changed (fn [v] (swap! seen conj v)))
               (qt/on! entry :text-changed (fn [v] (swap! seen conj v)))
@@ -249,7 +298,7 @@ inline void resize(long long id, int w, int h) { static_cast<QWidget*>(jqt::obje
               :wait)]
           ran)))
      {:on-error :print})
-    (check "all steps ran" 27 @ran))
+    (check "all steps ran" 28 @ran))
   (let [e (try (qt/run! (fn []
                           (let [b (qt/make :QPushButton {})]
                             (qt/on! b :clicked (fn [] (throw (ex-info "strict" {}))))

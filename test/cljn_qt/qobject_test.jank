@@ -91,6 +91,9 @@ inline void press(long long id, double x, double y) {
   (assert (= [4 "hello λ" true 3.5] @payload))
   (moc/invoke! types "receive(int,QString,bool,double)" 5 "slot" false 6.5)
   (assert (= [types [5 "slot" false 6.5]] @received))
+  ;; The reflective qt/invoke! reaches defqobject slots as well.
+  (qt/invoke! types :receive 7 "core" true 1.5)
+  (assert (= [types [7 "core" true 1.5]] @received))
   (qt/on! types :ping #(swap! pings inc))
   (moc/emit! types "ping()")
   (assert (= 1 @pings))

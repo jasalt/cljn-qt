@@ -51,6 +51,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <cstring>
+#include <array>
 #include <exception>
 #include <functional>
 #include <iostream>
@@ -587,6 +588,149 @@ namespace jqt
     native_persistent_vector params;
     for(auto const &p : m.parameterTypes()) params = params.push_back(make_box(p.constData()));
     return make_box<persistent_vector>(native_persistent_vector{ make_box(m.name().constData()), make_box(m.methodSignature().constData()), make_box<persistent_vector>(params) });
+  }
+
+  // Public slots and Q_INVOKABLE methods, for qt/invoke!: [name signature [param types]], or nil.
+  inline object_ref method_info(long long id, int i)
+  {
+    auto const m{ object(id)->metaObject()->method(i) };
+    if(m.access() != QMetaMethod::Public
+       || (m.methodType() != QMetaMethod::Slot && m.methodType() != QMetaMethod::Method))
+      return jank_nil;
+    native_persistent_vector params;
+    for(auto const &p : m.parameterTypes()) params = params.push_back(make_box(p.constData()));
+    return make_box<persistent_vector>(native_persistent_vector{ make_box(m.name().constData()), make_box(m.methodSignature().constData()), make_box<persistent_vector>(params) });
+  }
+  inline object_ref normalized_signature(char const *signature)
+  {
+    return make_box(QMetaObject::normalizedSignature(signature).constData());
+  }
+
+  // The QMetaEnum of a registered (Q_ENUM / Q_ENUM_NS) enum type, or invalid.
+  inline QMetaEnum meta_enum(QMetaType type)
+  {
+    auto const *mo{ type.metaObject() };
+    if(!mo || !(type.flags() & QMetaType::IsEnumeration)) return {};
+    // "Qt::FocusPolicy", or "QFlags<Qt::AlignmentFlag>" for flags;
+    // indexOfEnumerator also matches a flag's enum name.
+    QByteArray name{ type.name() };
+    if(name.startsWith("QFlags<") && name.endsWith('>')) name = name.mid(7, name.size() - 8);
+    auto const at{ name.lastIndexOf("::") };
+    if(at >= 0) name = name.mid(at + 2);
+    auto const i{ mo->indexOfEnumerator(name.constData()) };
+    return i < 0 ? QMetaEnum{} : mo->enumerator(i);
+  }
+
+  inline long long read_enum(QMetaType type, void const *data)
+  {
+    switch(type.sizeOf())
+    {
+      case 1: return *static_cast<qint8 const *>(data);
+      case 2: return *static_cast<qint16 const *>(data);
+      case 8: return *static_cast<qint64 const *>(data);
+      default: return *static_cast<qint32 const *>(data);
+    }
+  }
+
+  // A method argument of exactly `type`: the property conversions, plus
+  // registered enums from keywords. Throws on a value the type can't take.
+  inline QVariant method_argument(object_ref value, QMetaType type)
+  {
+    using namespace jank::runtime;
+    switch(type.id())
+    {
+      case QMetaType::QSize: return conv::to_qsize(value);
+      case QMetaType::QSizeF: return conv::to_qsizef(value);
+      case QMetaType::QPoint: return conv::to_qpoint(value);
+      case QMetaType::QPointF: return conv::to_qpointf(value);
+      case QMetaType::QRect: return conv::to_qrect(value);
+      case QMetaType::QRectF: return conv::to_qrectf(value);
+      case QMetaType::QStringList: return conv::to_qstringlist(value);
+      case QMetaType::QUrl: return conv::to_qurl(value);
+      case QMetaType::QColor: return conv::to_qcolor(value);
+      case QMetaType::LongLong:
+        if(conv::is_int(value)) return QVariant::fromValue<qlonglong>(to_int(value));
+        break;
+      case QMetaType::Float:
+        if(is_number(value)) return QVariant{ static_cast<float>(value.to_real()) };
+        break;
+      case QMetaType::QModelIndex:
+      {
+        // {:row :column :model id} as qt/get returns it; nil is the root index.
+        if(value.is_nil()) return QVariant::fromValue(QModelIndex{});
+        conv::require_map(value, "QModelIndex");
+        auto *m{ qobject_cast<QAbstractItemModel *>(object(conv::integer(value, "model", "QModelIndex"))) };
+        if(!m) throw convert_error{ "cljn-qt: QModelIndex :model is not an item model" };
+        auto const i{ m->index(conv::integer(value, "row", "QModelIndex"), conv::integer(value, "column", "QModelIndex")) };
+        if(!i.isValid()) throw convert_error{ "cljn-qt: QModelIndex out of range: " + std::string{ to_code_string(value).c_str() } };
+        return QVariant::fromValue(i);
+      }
+      default: break;
+    }
+    if(auto const e{ meta_enum(type) }; e.isValid())
+    {
+      auto const n{ e.isFlag() ? conv::flags_value(e, value) : conv::enum_value(e, value) };
+      QVariant v{ type };
+      switch(type.sizeOf())
+      {
+        case 1: *static_cast<qint8 *>(v.data()) = static_cast<qint8>(n); break;
+        case 2: *static_cast<qint16 *>(v.data()) = static_cast<qint16>(n); break;
+        case 8: *static_cast<qint64 *>(v.data()) = n; break;
+        default: *static_cast<qint32 *>(v.data()) = n; break;
+      }
+      return v;
+    }
+    return typed_variant(value, type);
+  }
+
+  // Invoke the first of the methods at `indices` (in order) whose parameters
+  // accept `args`, directly on the calling (GUI) thread. Returns the converted
+  // result, nil for void. Throws convert_error when no candidate accepts args.
+  inline object_ref invoke_method(long long id, object_ref indices, object_ref args)
+  {
+    using namespace jank::runtime;
+    auto *o{ object(id) };
+    auto const *mo{ o->metaObject() };
+    auto const values{ try_object<persistent_vector>(args) };
+    auto const count{ static_cast<int>(values->count()) };
+    if(count > 10) throw convert_error{ "cljn-qt: invoke! takes at most 10 arguments" };
+    std::string rejected;
+    for(auto it{ seq(indices) }; it.is_some(); it = next(it))
+    {
+      auto const m{ mo->method(static_cast<int>(to_int(first(it)))) };
+      if(m.parameterCount() != count) continue;
+      std::array<QVariant, 10> storage;
+      try
+      {
+        for(int i{}; i < count; ++i) storage[i] = method_argument(values->data[i], m.parameterMetaType(i));
+      }
+      catch(std::exception const &e)
+      {
+        rejected += std::string{ rejected.empty() ? "" : "; " } + m.methodSignature().constData() + ": " + e.what();
+        continue;
+      }
+      std::array<QGenericArgument, 10> call;
+      auto const types{ m.parameterTypes() };
+      for(int i{}; i < count; ++i) call[i] = QGenericArgument{ types[i].constData(), storage[i].constData() };
+      auto const rt{ m.returnMetaType() };
+      auto const has_result{ rt.isValid() && rt.id() != QMetaType::Void };
+      QVariant result{ has_result ? QVariant{ rt } : QVariant{} };
+      QGenericReturnArgument ret{};
+      if(has_result) ret = QGenericReturnArgument{ m.typeName(), result.data() };
+      if(!m.invoke(o, Qt::DirectConnection, ret, call[0], call[1], call[2], call[3], call[4],
+                   call[5], call[6], call[7], call[8], call[9]))
+        throw std::runtime_error{ std::string{ "cljn-qt: Qt could not invoke " } + m.methodSignature().constData() };
+      if(!has_result) return jank_nil;
+      // Registered enums as keywords, as qt/get reads enum properties. Kept
+      // out of to_jank so signal arguments keep their existing shape.
+      if(auto const e{ meta_enum(rt) }; e.isValid())
+      {
+        auto const n{ static_cast<int>(read_enum(rt, result.constData())) };
+        return e.isFlag() ? conv::flags_keys(e, n) : conv::enum_key(e, n);
+      }
+      return to_jank(result);
+    }
+    throw convert_error{ "cljn-qt: no overload accepts these arguments: " + rejected };
   }
 
   class receiver final : public QObject

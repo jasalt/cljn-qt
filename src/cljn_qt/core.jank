@@ -295,6 +295,13 @@
                    :let [[n signature params] info]]
                {:name (keyword (c/kebab n)) :index i :signature signature :params params})
         signals (update-vals (group-by :name sigs) #(vec (sort-by (comp count :params) %)))
+        meths (for [i (range (cpp/jqt.method_count id))
+                    :let [info (cpp/jqt.method_info id i)] :when info
+                    :let [[n signature params] info]]
+                {:name (keyword (c/kebab n)) :index i :signature signature :params params})
+        ;; A subclass override has the same signature as the base slot it
+        ;; overrides; keep the most derived one (highest index).
+        meths (vals (into {} (map (juxt :signature identity)) meths))
         ;; A subclass may redeclare a property (QDialog's writable modal
         ;; over QWidget's read-only one); like Qt, the last one wins.
         ps (vals (into {} (map (juxt first identity)) ps))
@@ -303,6 +310,10 @@
               :read-only (set (keep (fn [[k _ w]] (when-not w k)) ps))
               ;; keyword -> overloads, fewest params first
               :signals signals
+              ;; keyword -> overloads, fewest params first; overloads with the
+              ;; same count keep declaration order, which invoke! tries in turn.
+              :methods (update-vals (group-by :name meths)
+                                    #(vec (sort-by (juxt (comp count :params) :index) %)))
               :signal-keys (into {} (mapcat (fn [[signal choices]]
                                             (map-indexed (fn [i m]
                                                            [(:index m) (if (zero? i) signal (:signature m))])
@@ -327,7 +338,8 @@
   (gui #(let [spec (if (keyword? cls-or-id) (class-spec (name cls-or-id)) (object-spec cls-or-id))]
           {:class (:class spec)
            :props (reduce (fn [m k] (assoc m k :read-only)) (:props spec) (:read-only spec))
-           :signals (update-vals (:signals spec) (fn [[m]] (mapv keyword (:params m))))})))
+           :signals (update-vals (:signals spec) (fn [[m]] (mapv keyword (:params m))))
+           :methods (update-vals (:methods spec) (fn [ms] (mapv :signature ms)))})))
 
 (defn- property! [id k]
   (let [spec (object-spec id) kind (get-in spec [:props k])]
@@ -504,6 +516,56 @@
                   (fn [m] (let [left (drop-handler (get-in m [id index]) k)]
                             (if left (assoc-in m [id index] left) (update m id dissoc index)))))))
    nil))
+
+(defn- method-candidates
+  "Overloads of m (a keyword, or an exact signature string) callable with n
+   arguments, in the order invoke! tries them. Throws ex-info when none match."
+  [id m n]
+  (let [spec (object-spec id) class (:class spec)]
+    (if (keyword? m)
+      (let [overloads (get-in spec [:methods m])
+            fitting (filterv #(= n (count (:params %))) overloads)]
+        (cond
+          (seq fitting) fitting
+          (seq overloads)
+          (throw (ex-info (str "cljn-qt: " class " method " m " takes "
+                               (str/join " or " (distinct (map (comp count :params) overloads)))
+                               " arguments, got " n ": " (str/join ", " (map :signature overloads)))
+                          {:class class :method m :args n :signatures (mapv :signature overloads)}))
+          :else
+          (let [suggestions (c/suggestions m (keys (:methods spec)))]
+            (throw (ex-info (str "cljn-qt: " class " has no public slot or invokable method " m
+                                 (when (seq suggestions)
+                                   (str ". Did you mean " (str/join ", " suggestions) "?")))
+                            {:class class :method m :suggestions suggestions})))))
+      (let [s (cpp/jqt.normalized_signature (str m))
+            found (first (for [[_ ms] (:methods spec) x ms :when (= s (:signature x))] x))]
+        (when-not found
+          (throw (ex-info (str "cljn-qt: " class " has no public slot or invokable method " s)
+                          {:class class :method m :suggestions []})))
+        (when-not (= n (count (:params found)))
+          (throw (ex-info (str "cljn-qt: " s " takes " (count (:params found)) " arguments, got " n)
+                          {:class class :method m :args n})))
+        [found]))))
+
+(defn invoke!
+  "Call a public slot or Q_INVOKABLE method on the GUI thread and return its
+   result as a plain value (nil for void). m is a kebab-case keyword
+   (:start, :select-all, :set-current-index) or an exact signature
+   (\"start(int)\"). A keyword picks among the overloads that take this many
+   arguments, trying them in declaration order until one accepts the values.
+   Arguments convert as for set!: numbers, strings, booleans, maps for
+   geometry, ids for QObject pointers, keywords for registered enums.
+   Not observed by qt/observe! (like cpp/ interop): signals the method emits are."
+  [id m & args]
+  (gui #(let [args (vec args)
+              candidates (method-candidates id m (count args))]
+          (try (cpp/jqt.invoke_method id (mapv :index candidates) args)
+               (catch cpp/jqt.convert_error e
+                 (throw (ex-info (cpp/.what e) {:id id :method m :args args :phase :convert
+                                                :signatures (mapv :signature candidates)})))
+               (catch cpp/std.exception e
+                 (throw (ex-info (cpp/.what e) {:id id :method m :args args :phase :call})))))))
 
 (defn- live! [id]
   (when-not (and (integer? id) (cpp/jqt.alive id))
