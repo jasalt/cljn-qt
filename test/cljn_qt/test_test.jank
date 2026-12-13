@@ -95,6 +95,11 @@
     (t/leave! canvas)
     (check "leave!" [{:type :leave}] @log)
 
+    (let [swatch (qt/make :QWidget {:style-sheet "background: #102030" :minimum-size {:width 40 :height 30} :maximum-size {:width 40 :height 30}} w)]
+      (check "pixel" "#102030" (t/pixel swatch 39 29))
+      (check "pixel outside" true (rejects? #(t/pixel swatch 40 0)))
+      (check "pixel negative" true (rejects? #(t/pixel swatch 0 -1))))
+
     (let [ran (atom false)]
       (qt/later! 0 #(reset! ran true))
       (t/settle!)

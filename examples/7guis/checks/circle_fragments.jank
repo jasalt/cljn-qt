@@ -24,24 +24,10 @@
             [reactive.circles :as rc] [reactive.circle-fragments :as rf]
             [support.circle-laws :as laws] [support.effects :as fx] [support.trace :as tr]
             [checks.circles-commands :as cc] [checks.user :as u]
-            [cljn-qt.core :as qt])
-  (:include "QImage" "cljn_qt/kernel.hpp"))
+            [cljn-qt.core :as qt] [cljn-qt.test :as t])
+  (:include "cljn_qt/kernel.hpp"))
 
-(cpp/raw "#ifndef SEVENGUIS_CHECKS_FRAGMENTS
-#define SEVENGUIS_CHECKS_FRAGMENTS
-namespace sevenguis_fragments {
-inline jank::runtime::object_ref pixel(long long id, int x, int y) {
-  auto *w{ jqt::widget(id) };
-  QImage image(w->size(), QImage::Format_ARGB32);
-  image.fill(Qt::transparent);
-  w->render(&image);
-  return jank::runtime::make_box(image.pixelColor(x, y).name().toStdString());
-} }
-#endif
-")
-
-(defn- pixel [id x y]
-  (qt/gui #(str (cpp/sevenguis_fragments.pixel (cpp/cast cpp/long id) (cpp/cast cpp/int x) (cpp/cast cpp/int y)))))
+(def ^:private pixel t/pixel)
 
 (defn- fold [h commands] (reduce rc/step h commands))
 (defn- order [h] (mapv :id (:present h)))

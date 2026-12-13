@@ -31,6 +31,7 @@ with `:helper` and `:id`.
 | `(t/press! id x y button)` | move, press, release at one point |
 | `(t/leave! id)` | the pointer leaves the widget |
 | `(t/settle!)` | process pending events now |
+| `(t/pixel id x y)` | not input: the `"#rrggbb"` colour the widget paints at `x, y`, from rendering it into an image now. Throws outside the widget |
 
 Notes:
 

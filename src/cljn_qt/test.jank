@@ -5,12 +5,14 @@
    widget's event filters, a button's click, a slider drag) rather than
    writing the property the application reads, so handlers see what they
    would see from a user. All run on the GUI thread and return nil.
+   pixel reads back what a widget paints.
 
    (t/type! edit \"42\")           (t/keys! edit \"ab\")
    (t/click! button)              (t/key! canvas :escape)
-   (t/press! canvas 10 20 :left)  (t/mouse! canvas :move 12 20 :left)"
-  (:require [cljn-qt.core :as qt] [cljn-qt.convert :as c])
-  (:include "cljn_qt/test.hpp"))
+   (t/press! canvas 10 20 :left)  (t/mouse! canvas :move 12 20 :left)
+   (t/pixel canvas 10 20)         ;=> \"#ff0000\""
+  (:require [cljn-qt.core :as qt] [cljn-qt.convert :as c] [cljn-qt.native :as n])
+  (:include "cljn_qt/test.hpp" "cljn_qt/typed.hpp" "QImage"))
 
 (defn find!
   "The descendant of root with this objectName; throws when there is none."
@@ -147,3 +149,19 @@
   "The pointer leaves widget id."
   [id]
   (native! :leave! id #(cpp/jqt_test.leave id)))
+
+(defn pixel
+  "Colour of widget id's pixel at x, y (widget coordinates) as \"#rrggbb\",
+   from rendering the widget and its children into an image now. Where
+   nothing paints, the colour is that of a transparent pixel, \"#000000\".
+   Throws ex-info when x, y is outside the widget."
+  [id x y]
+  (let [{:keys [width height]} (qt/get id :size)]
+    (when-not (and (< -1 x width) (< -1 y height))
+      (throw (ex-info (str "cljn-qt.test: pixel " x "," y " is outside the widget")
+                      {:helper :pixel :id id :x x :y y :size [width height]}))))
+  (n/with [w QWidget id]
+    (let [image (cpp/QImage (cpp/.size w) cpp/QImage.Format_ARGB32)]
+      (cpp/.fill image cpp/Qt.transparent)
+      (cpp/.render w (cpp/& image))
+      (cpp/jqt.str (cpp/.name (cpp/.pixelColor image (cpp/cast cpp/int x) (cpp/cast cpp/int y)))))))

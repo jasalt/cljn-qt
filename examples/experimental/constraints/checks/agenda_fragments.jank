@@ -23,23 +23,9 @@
   (:require [domain.agenda :as a] [domain.agenda-view :as v]
             [reactive.agenda-fragments :as r]
             [support.trace :as tr] [support.user :as su] [cljn-qt.test :as u] [cljn-qt.core :as qt])
-  (:include "QImage" "cljn_qt/kernel.hpp"))
+  (:include "cljn_qt/kernel.hpp"))
 
-(cpp/raw "#ifndef SEVENGUIS_CHECKS_AGENDA_FRAGMENTS
-#define SEVENGUIS_CHECKS_AGENDA_FRAGMENTS
-namespace sevenguis_agenda_fragments {
-inline jank::runtime::object_ref pixel(long long id, int x, int y) {
-  auto *w{ jqt::widget(id) };
-  QImage image(w->size(), QImage::Format_ARGB32);
-  image.fill(Qt::transparent);
-  w->render(&image);
-  return jank::runtime::make_box(image.pixelColor(x, y).name().toStdString());
-} }
-#endif
-")
-
-(defn- pixel [id x y]
-  (qt/gui #(str (cpp/sevenguis_agenda_fragments.pixel (cpp/cast cpp/long id) (cpp/cast cpp/int x) (cpp/cast cpp/int y)))))
+(def ^:private pixel u/pixel)
 
 (defn- fold [s cmds] (reduce v/step s cmds))
 (defn- items [s] (:items (v/agenda s)))

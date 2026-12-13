@@ -2,19 +2,11 @@
   "cljn-qt.paint without the dynamic backend: rendering, validation, error
    reporting, painter scoping and lifecycle."
   (:require [cljn-qt.core :as qt]
-            [cljn-qt.paint :as paint])
-  (:include "cljn_qt/paint.hpp" "QImage"))
+            [cljn-qt.paint :as paint]
+            [cljn-qt.test :as t])
+  (:include "cljn_qt/paint.hpp"))
 
-(cpp/raw "namespace jqt_paint_test {
-inline jqt::object_ref pixel(long long id, int x, int y) {
-  auto *w = jqt::widget(id);
-  QImage image(w->size(), QImage::Format_ARGB32);
-  image.fill(Qt::transparent);
-  w->render(&image);
-  return jqt::str(image.pixelColor(x, y).name());
-} }")
-
-(defn- pixel [id x y] (cpp/jqt_paint_test.pixel (cpp/cast cpp/long id) x y))
+(def ^:private pixel t/pixel)
 (defn- thrown [f]
   (try (f) nil
        (catch cpp/jank.runtime.object_ref e e)
