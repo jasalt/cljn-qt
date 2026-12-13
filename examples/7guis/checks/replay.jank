@@ -1,0 +1,139 @@
+(ns checks.replay
+  "Read-only replay pilot (cljn-qt-cpl.4).
+
+   Replay: every fault's buggy and fixed runs diverge, first at the
+   observation recorded in support.replay-faults (:observed); the
+   prediction written before replay (:predicted) is scored against it.
+   Fixed against fixed never diverges, and two replays of one system
+   agree (the Qt CRUD runs included), so a divergence is the fix's.
+   Filters are views: they keep trace indices, never add a changed row,
+   and leave the compared rows identical.
+
+   Methods, per fault in a seeded random order:
+   - logs: the existing check's own report on the same trace (the law or
+     oracle step it fails at, as checks.circles-commands, checks.crud-
+     trace and checks.cells-pull print it). Correct when that step is the
+     first changed observation. When it isn't, locating it with the REPL
+     means replaying and reading rows up to it: steps = 1 (run the check)
+     + 2 (replay both systems) + rows read.
+   - viewer: replay.viewer driven offscreen: choose the fault (1 step) and
+     read the first changed observation, checked against the list and the
+     detail of the selected row.
+   Time is the replay's machine time per method, not a person's; no
+   person debugged here (see the README)."
+  (:require [support.replay :as rp] [support.replay-faults :as f] [support.circle-laws :as laws]
+            [support.clock :as clock] [support.trace :as tr]
+            [checks.crud-trace :as ct] [checks.cells-pull :as cp] [checks.user :as u]
+            [domain.circles :as c] [domain.cells-pull :as p] [replay.viewer :as v]
+            [cljn-qt.core :as qt] [cljn-qt.model :as model] [cljn-qt.native :as n]
+            [clojure.string :as string]))
+
+(n/defnative QAbstractItemView)
+
+(defn- items [list]
+  (n/with [lv QAbstractItemView list]
+    (let [mdl (cpp/.model lv)]
+      (mapv (fn [i] (cpp/jqt.str (cpp/.toString (cpp/.data (cpp/.index mdl (cpp/cast cpp/int i) (cpp/cast cpp/int 0))))))
+            (range (cpp/.rowCount mdl))))))
+
+(defn- timed [f] (let [t0 (clock/now-seconds) r (f)] [r (- (clock/now-seconds) t0)]))
+
+(defn- divergence [fault]
+  (some-> (rp/first-divergence (f/compare-fault fault)) (#(hash-map :step (:step %) :keys (:changed %)))))
+
+;; ---------------------------------------------------------------- logs
+
+(defn- log-step
+  "The step the existing check reports for this fault on its trace, or
+   nil when its report names no step."
+  [{:keys [family fold trace mutant id]}]
+  (case family
+    :circles (:step (laws/check-laws fold c/initial trace))
+    :crud (:step (ct/run-trace trace (atom {}) mutant))
+    :cells (let [orig p/edit]
+             (with-redefs [p/edit (f/shallow orig)]
+               (:step (cp/run-trace p/empty-state trace true))))
+    ;; checks.flight-async asserts "a stale reply is ignored" on a
+    ;; scripted state: a message, no trace step.
+    :flight nil))
+
+(defn- by-logs [fault first-step]
+  (let [[reported secs] (timed #(log-step fault))]
+    {:reported reported :secs secs
+     :correct (= reported first-step)
+     :steps (if (= reported first-step) 1 (+ 3 (inc first-step)))}))
+
+;; ---------------------------------------------------------------- viewer
+
+(defn- by-viewer [root state index fault first]
+  (let [w #(u/find! root %)
+        [_ secs] (timed #(u/choose! (w "fault") index))
+        label (qt/get (w "first") :text)
+        expected (str "First changed observation: step " (:step first) " ")
+        rows (items (w "rows"))]
+    (assert (= (count (:trace fault)) (count rows)) "one row per command")
+    (assert (string/starts-with? label expected) (pr-str label))
+    (assert (string/starts-with? (get rows (:step first)) (str "* " (:step first) " ")) (get rows (:step first)))
+    (assert (every? #(string/starts-with? % "  ") (take (:step first) rows)) "nothing marked before the first")
+    {:reported (:step first) :secs secs :correct true :steps 1}))
+
+;; ---------------------------------------------------------------- checks
+
+(defn- check-replay! []
+  (doseq [{:keys [id trace before after observed] :as fault} f/faults]
+    (assert (= observed (divergence fault)) (str id ": " (pr-str (divergence fault))))
+    (assert (nil? (rp/first-divergence (rp/compare-runs (rp/run after trace) (rp/run after trace))))
+            (str id ": fixed against fixed"))
+    (assert (= (rp/run before trace) (rp/run before trace)) (str id ": replay is deterministic")))
+  (let [scored (map (fn [{:keys [id predicted observed]}]
+                      [id (cond (= predicted observed) :exact
+                                (= (:step predicted) (:step observed)) :step
+                                :else :wrong)])
+                    f/faults)]
+    (println "   predictions:" (pr-str (frequencies (map second scored))) (pr-str (remove #(= :exact (second %)) scored)))))
+
+(defn- check-filters! []
+  (let [rows (f/compare-fault (f/by-id :undo-forgets-redo))
+        copy rows]
+    (doseq [flt [{} {:ops #{:undo :redo}} {:keys #{:history}} {:changed-only? true}
+                 {:ops #{:release} :keys #{:shown} :changed-only? true}]]
+      (let [shown (rp/filter-rows rows flt)]
+        (assert (every? #(= (:command %) (get-in rows [(:step %) :command])) shown) "trace indices kept")
+        (assert (<= (count (filter (comp seq :changed) shown)) (count (filter (comp seq :changed) rows))))))
+    (assert (= copy rows) "filtering leaves the rows alone")
+    (assert (= [9] (mapv :step (take 1 (rp/filter-rows rows {:changed-only? true})))))
+    (let [busy (rp/filter-rows rows {:keys #{:busy} :changed-only? true})]
+      (assert (every? #(= [:busy] (:changed %)) busy) "a key filter shows only that key")
+      (assert (every? #(= #{:busy} (set (keys (:before %)))) busy)))))
+
+(defn -main [& _]
+  (check-replay!)
+  (check-filters!)
+  (u/run-check! "Replay: first changed observation, viewer against logs"
+    (fn [done]
+      (let [state (atom v/initial)
+            root (v/open! state)
+            order (cp/shuffle-by 7 (range (count f/faults)))
+            results (for [i order
+                          :let [fault (nth f/faults i)
+                                first (:observed fault)]]
+                      [(:id fault) (by-logs fault (:step first)) (by-viewer root state i fault first)])
+            results (vec results)]
+        ;; the viewer filters narrow without replaying
+        (u/choose! (u/find! root "fault") (first (keep-indexed #(when (= :undo-forgets-redo (:id %2)) %1) f/faults)))
+        (let [runs (:runs @state)]
+          (u/type! (u/find! root "ops") "undo redo")
+          (qt/set! (u/find! root "changed-only") :checked true)
+          (assert (= ["* 9  [:undo]   changed [:history :redo]"] (take 1 (items (u/find! root "rows")))) (pr-str (items (u/find! root "rows"))))
+          (model/set-current! (u/find! root "rows") 0)
+          (assert (string/starts-with? (qt/get (u/find! root "detail") :text) "before fix: ") (qt/get (u/find! root "detail") :text))
+          (assert (identical? runs (:runs @state)) "filtering never replays"))
+        (println "   order:" (pr-str (mapv first results)))
+        (doseq [[id l vw] results]
+          (println "  " id "logs:" (pr-str (select-keys l [:reported :correct :steps])) (str (long (* 1000 (:secs l))) "ms")
+                   "viewer:" (pr-str (select-keys vw [:reported :steps])) (str (long (* 1000 (:secs vw))) "ms")))
+        (let [logs (map second results)]
+          (println "   logs correct" (count (filter :correct logs)) "of" (count logs)
+                   "; steps logs" (reduce + (map :steps logs)) "viewer" (reduce + (map (comp :steps #(nth % 2)) results))))
+        (qt/destroy! root)
+        (done)))))
