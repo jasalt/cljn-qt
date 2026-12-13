@@ -1,0 +1,221 @@
+(ns checks.intentions
+  "Pure checks of domain.intentions (cljn-qt-cpl.3), no Qt.
+   Fixed distinguishing traces first: the paper's simultaneous batch,
+   completion and postponement against deletion, hidden fields, empty and
+   no-op batches, stability, atomic conflicts. Then merge laws over a
+   small enumerated space of single-action intentions. The two baselines
+   (sequential commands, projected-state diff) are run on the same
+   scenarios and their differences recorded. Negative controls: last-writer-
+   wins merge, completion as deletion, losing hidden fields. (Applying one
+   view before finding a conflict is a wiring fault: checks.tasks.)"
+  (:require [domain.tasks :as t] [domain.intentions :as i]))
+
+(def s0 t/initial)
+
+(defn- ok! [res] (assert (:ok res) (pr-str res)) (:ok res))
+(defn- err! [res] (assert (:error res) (pr-str res)) (:error res))
+(defn- ids [rows] (mapv :id rows))
+(defn- intent [& actions] (reduce i/then i/empty-intention actions))
+
+(defn- preserved! [by-view s']
+  (let [{w :ok} (i/merge-all by-view)]
+    (assert (i/source-preserves? s0 w s') (pr-str {:merged w}))
+    (doseq [[v wv] by-view]
+      (assert (i/view-preserves? v wv s' (t/project s' v)) (pr-str {:view v :intention wv})))))
+
+(defn- projections! []
+  (assert (= [1 3] (ids (t/ongoing s0))) "incomplete: today and another day")
+  (assert (= [2 3] (ids (t/due-today s0))) "due today: done and not")
+  (assert (not-any? #(contains? % :note) (concat (t/ongoing s0) (t/due-today s0))) "the note is hidden")
+  (assert (not-any? #(= 5 (:id %)) (concat (t/ongoing s0) (t/due-today s0))) "done, another day: in neither")
+  (assert (= [3] (ids (filter (set (t/ongoing s0)) (t/due-today s0)))) "only 3 in both"))
+
+(def egg {:id 4 :name "Buy egg" :done false :due-day 1})
+
+(defn- paper-batch! []
+  ;; Ongoing inserts 4; Today deletes 2 and renames 3 (§2.3).
+  (let [by-view {:ongoing (intent (i/insert egg))
+                 :today (intent (i/delete 2) (i/rename 3 "Stretch"))}
+        s' (ok! (i/submit s0 by-view))]
+    (assert (= [1 3 4 5] (keys s')))
+    (assert (= {:ongoing [[1 "Buy milk"] [3 "Stretch"] [4 "Buy egg"]]
+                :today [[3 "Stretch"] [4 "Buy egg"]]}
+               (update-vals (t/views s') #(mapv (juxt :id :name) %))))
+    (assert (= "5 km" (get-in s' [3 :note])) "the rename keeps the hidden note")
+    (assert (= "" (get-in s' [4 :note])) "an inserted task gets an empty note")
+    (preserved! by-view s')
+    ;; View names don't matter (merge sorts them).
+    (assert (= s' (ok! (i/submit s0 {:z (:ongoing by-view) :a (:today by-view)}))))
+    ;; Baseline: sequential commands give the same source here.
+    (assert (= s' (:source (i/sequential s0 {:ongoing [(i/insert egg)]
+                                            :today [(i/delete 2) (i/rename 3 "Stretch")]}
+                                         [:ongoing :today]))))
+    ;; Baseline: diffing projected states also gets it, since every row
+    ;; that vanished was really deleted.
+    (let [w (i/merge-all {:ongoing (i/diff (t/ongoing s0) (conj (t/ongoing s0) egg))
+                          :today (i/diff (t/due-today s0) [{:id 3 :name "Stretch" :done false :due-day 1}])})]
+      (assert (= s' (ok! (i/submit s0 {:only (:ok w)})))))))
+
+(defn- filter-ambiguity! []
+  ;; Completing 3 in Ongoing: gone from Ongoing, still in Today, done.
+  (let [s' (ok! (i/submit s0 {:ongoing (i/complete 3)}))]
+    (assert (= [1] (ids (t/ongoing s'))))
+    (assert (= [2 3] (ids (t/due-today s'))))
+    (assert (:done (s' 3)))
+    (assert (= "5 km" (get-in s' [3 :note])))
+    ;; The diff baseline sees only a vanished row: it deletes the task.
+    (let [d (i/diff (t/ongoing s0) (i/preview s0 (i/complete 3) :ongoing))]
+      (assert (= #{3} (:deletes d)) "diff: completion looks like deletion")
+      (let [sd (ok! (i/submit s0 {:ongoing d}))]
+        (assert (not (contains? sd 3)) "and the task is lost from Today too"))))
+  ;; Postponing 3 in Today: gone from Today, still in Ongoing.
+  (let [s' (ok! (i/submit s0 {:today (i/postpone 3 4)}))]
+    (assert (= [1 3] (ids (t/ongoing s'))))
+    (assert (= [2] (ids (t/due-today s'))))
+    (assert (= 4 (get-in s' [3 :due-day])))
+    (assert (= #{3} (:deletes (i/diff (t/due-today s0) (i/preview s0 (i/postpone 3 4) :today))))
+            "diff: postponement looks like deletion"))
+  ;; Deleting 3: gone from the source and both views.
+  (let [s' (ok! (i/submit s0 {:today (i/delete 3)}))]
+    (assert (not (contains? s' 3)))
+    (assert (= [[1] [2]] [(ids (t/ongoing s')) (ids (t/due-today s'))])))
+  ;; Crossing a filter boundary into a view: un-completing 2 in Today
+  ;; makes it enter Ongoing; postponing 1 to today makes it enter Today.
+  (let [s' (ok! (i/submit s0 {:today (i/set-fields 2 {:done false}) :ongoing (i/postpone 1 1)}))]
+    (assert (= [1 2 3] (ids (t/ongoing s'))))
+    (assert (= [1 2 3] (ids (t/due-today s'))))))
+
+(defn- no-ops-and-stability! []
+  (let [r (i/submit s0 {:ongoing i/empty-intention :today i/empty-intention})]
+    (assert (identical? s0 (:ok r)) "the empty batch returns the identical source"))
+  ;; Requesting current values normalizes to empty.
+  (let [r (i/submit s0 {:ongoing (i/rename 1 "Buy milk") :today (i/set-fields 3 {:done false :due-day 1})})]
+    (assert (identical? s0 (:ok r)))
+    (assert (i/empty-intention? (:merged r))))
+  ;; Stability: after a batch, the empty batch and the diff of unchanged
+  ;; views change nothing, any number of times.
+  (let [s1 (ok! (i/submit s0 {:ongoing (intent (i/insert egg) (i/complete 1))
+                              :today (intent (i/rename 3 "Stretch") (i/postpone 2 3))}))]
+    (loop [s s1 k 0]
+      (when (< k 3)
+        (let [views (t/views s)
+              by-view (into {} (map (fn [v] [v (i/diff (views v) (t/project s v))])) t/view-names)
+              s' (ok! (i/submit s by-view))]
+          (assert (identical? s s') (str "round trip " k))
+          (recur s' (inc k)))))))
+
+(defn- conflicts! []
+  (let [same-field {:ongoing (i/rename 3 "Run") :today (i/rename 3 "Stretch")}
+        [c :as cs] (err! (i/submit s0 same-field))]
+    (assert (= 1 (count cs)))
+    (assert (= {:kind :field :id 3 :field :name :views {:ongoing "Run" :today "Stretch"}} c)))
+  ;; Disjoint fields of one task merge.
+  (let [s' (ok! (i/submit s0 {:ongoing (i/rename 3 "Run") :today (i/postpone 3 2)}))]
+    (assert (= ["Run" 2] ((juxt :name :due-day) (s' 3)))))
+  ;; Equal values are idempotent.
+  (assert (= (ok! (i/submit s0 {:ongoing (i/rename 3 "Run")}))
+             (ok! (i/submit s0 {:ongoing (i/rename 3 "Run") :today (i/rename 3 "Run")}))))
+  ;; Delete against update: conflict, naming both.
+  (let [[c] (err! (i/submit s0 {:ongoing (i/complete 3) :today (i/delete 3)}))]
+    (assert (= {:kind :delete :id 3 :field nil :views {:ongoing {:done true} :today :delete}} c)))
+  ;; Two different inserts with one id; an insert of an existing id.
+  (assert (= :insert (:kind (first (err! (i/submit s0 {:ongoing (i/insert egg) :today (i/insert (assoc egg :name "Eggs"))}))))))
+  (assert (= [{:kind :exists :id 3 :field nil :views {:task (t/row (s0 3))}}]
+             (err! (i/submit s0 {:ongoing (i/insert (s0 3))}))) "no upsert through a map merge")
+  ;; Updates of a missing task, and of a hidden or unknown field.
+  (assert (= :missing (:kind (first (err! (i/submit s0 {:today (i/rename 9 "x")}))))))
+  (assert (= :invalid (:kind (first (err! (i/submit s0 {:today (i/set-fields 3 {:note "x"})}))))))
+  (assert (= :invalid (:kind (first (err! (i/submit s0 {:today (i/set-fields 3 {:done "yes"})}))))))
+  ;; A conflict elsewhere rejects compatible edits too: atomic.
+  (let [r (i/submit s0 {:ongoing (intent (i/insert egg) (i/rename 3 "Run")) :today (i/rename 3 "Stretch")})]
+    (assert (= [:field] (mapv :kind (err! r))))
+    (assert (not (contains? r :ok))))
+  ;; Baseline: sequential commands never conflict; the later view wins.
+  (let [{:keys [source blocked]} (i/sequential s0 {:ongoing [(i/rename 3 "Run")] :today [(i/rename 3 "Stretch")]}
+                                               [:ongoing :today])]
+    (assert (= "Stretch" (get-in source [3 :name])) "sequential: last writer wins, silently")
+    (assert (empty? blocked)))
+  (let [{:keys [source blocked]} (i/sequential s0 {:ongoing [(i/complete 3)] :today [(i/delete 3)]}
+                                               [:today :ongoing])]
+    (assert (not (contains? source 3)))
+    (assert (= 1 (count blocked)) "sequential: the completion is blocked after the delete")))
+
+(defn- within-view! []
+  ;; then: later actions of one view replace earlier ones.
+  (assert (= (i/rename 3 "B") (intent (i/rename 3 "A") (i/rename 3 "B"))))
+  (assert (= {:inserts {4 (assoc egg :name "Eggs" :done true)} :updates {} :deletes #{}}
+             (intent (i/insert egg) (i/rename 4 "Eggs") (i/complete 4))))
+  (assert (= i/empty-intention (intent (i/insert egg) (i/delete 4))) "insert then delete: nothing")
+  (assert (= (i/delete 3) (intent (i/rename 3 "A") (i/delete 3))))
+  ;; A view's preview is the unchecked application.
+  (assert (= [1 4] (ids (i/preview s0 (intent (i/insert egg) (i/complete 3)) :ongoing)))))
+
+;; --- merge laws over an enumerated space ------------------------------------------
+
+(def actions
+  [i/empty-intention (i/rename 1 "A") (i/rename 1 "B") (i/rename 3 "A") (i/complete 1) (i/complete 3)
+   (i/postpone 3 2) (i/postpone 3 4) (i/delete 1) (i/delete 3) (i/insert egg)
+   (i/insert (assoc egg :name "Eggs")) (i/insert (assoc egg :id 6))
+   (intent (i/rename 3 "A") (i/postpone 1 1)) (intent (i/delete 2) (i/insert egg))])
+
+(defn- laws! []
+  (let [counts (atom {:pairs 0 :conflicts 0 :triples 0 :associative 0})
+        m (fn [& ws] (i/merge-all (zipmap [:a :b :c] ws)))
+        merged (fn [r] (:ok r))]
+    (doseq [a actions]
+      (assert (= {:ok a} (m a i/empty-intention)) "empty is an identity")
+      (assert (= {:ok a} (i/merge-all {:a a :b a})) "idempotent"))
+    (doseq [a actions b actions]
+      (swap! counts update :pairs inc)
+      (let [ab (m a b) ba (i/merge-all {:a b :b a})]
+        (assert (= (some? (:ok ab)) (some? (:ok ba))))
+        (if (:ok ab)
+          (do (assert (= (:ok ab) (:ok ba)) "commutative")
+              (when-let [s' (:ok (i/submit s0 {:a a :b b}))]
+                (assert (i/source-preserves? s0 (i/normalize s0 (:ok ab)) s'))
+                (doseq [v t/view-names]
+                  (assert (i/view-preserves? v (i/normalize s0 a) s' (t/project s' v)))
+                  (assert (i/view-preserves? v (i/normalize s0 b) s' (t/project s' v))))))
+          (swap! counts update :conflicts inc))))
+    ;; Associativity where every pairwise merge succeeds.
+    (doseq [a actions b actions c actions
+            :let [ab (merged (m a b)) bc (merged (m b c))]
+            :when (and ab bc)]
+      (swap! counts update :triples inc)
+      (let [l (merged (m ab c)) r (merged (m a bc)) all (merged (m a b c))]
+        (assert (= l r all) (pr-str [a b c]))
+        (when l (swap! counts update :associative inc))))
+    (println "   merge laws:" (pr-str @counts))))
+
+;; --- negative controls -------------------------------------------------------------
+
+(defn- caught? [f] (try (f) false (catch :default _ true)))
+
+(defn- controls! []
+  ;; Last-writer-wins: merge the views' intentions with clojure.core/merge-with.
+  (assert (caught? #(with-redefs [i/merge-all (fn [by-view]
+                                                {:ok (apply merge-with (fn [x y] (if (set? x) (into x y) (merge-with merge x y)))
+                                                            (vals by-view))})]
+                      (conflicts!)))
+          "control: last-writer-wins merge")
+  ;; Completion as deletion.
+  (assert (caught? #(with-redefs [i/complete (fn [id] (i/delete id))] (filter-ambiguity!)))
+          "control: completion as deletion")
+  ;; Hidden fields lost: an update replaces the task by its row.
+  (assert (caught? #(with-redefs [i/apply-unchecked
+                                  (let [f i/apply-unchecked]
+                                    (fn [s w] (reduce (fn [s id] (update s id t/row)) (f s w) (keys (:updates w)))))]
+                      (paper-batch!)))
+          "control: losing hidden fields")
+  (println "   controls: last-writer-wins, completion as deletion, lost hidden field (partial application: checks.tasks)"))
+
+(defn -main [& _]
+  (projections!)
+  (within-view!)
+  (paper-batch!)
+  (filter-ambiguity!)
+  (no-ops-and-stability!)
+  (conflicts!)
+  (laws!)
+  (controls!)
+  (println "Partial state: intentions passed"))
