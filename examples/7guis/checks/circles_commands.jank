@@ -11,7 +11,9 @@
    - can-do: when undo is offered, it moves the present onto the future
      and restores the last past entry;
    - undo/redo: redo after undo, and undo after redo, give back the
-     committed state;
+     committed state; and, from any idle state, undoing everything
+     offered walks the past back entry by entry and redoing everything
+     returns to the same history (restoration after sequences);
    - do: a command that changes the committed circles adds exactly one
      history entry and discards redo, and only a press on empty space, a
      drag's release or the dialog's close may do so. Any other command
@@ -202,6 +204,12 @@
     (assoc (r/step h cmd) :past (conj (:past h) (:present h)) :future [])
     (r/step h cmd)))
 
+(defn- bounded-undo
+  "Mutant: undo goes back at most three steps in a row (a bounded undo
+   stack), though Undo stays offered."
+  [h [op :as cmd]]
+  (if (and (= :undo op) (<= 3 (count (:future h)))) h (r/step h cmd)))
+
 (defn- leave-keeps-move
   "Mutant: incomplete cancellation. Escape reverses a continuous drag,
    but leaving the canvas only drops it, so the circle stays where the
@@ -258,6 +266,16 @@
   (assert-caught "each slider move commits" commits-each-preview :commit-by)
   (assert-caught "undo forgets redo" undo-forgets :redo-after-do)
   (assert-caught "empty history entry" empty-entries :history-without-change)
+  ;; Restoration after sequences: from a state with five commits, undo
+  ;; all, then redo all. The one-step laws see a bounded undo stack only
+  ;; at a state that already has three undone steps.
+  (let [deep (reduce #(second (step %1 %2)) c/initial (for [x [20 60 100 140 180]] [:press x 200]))]
+    (assert (nil? (laws/restoration r/step deep)))
+    (assert (= [:undo-sequence 4] (laws/restoration bounded-undo deep)) (pr-str (laws/restoration bounded-undo deep)))
+    (println "   bounded undo: restoration from 5 commits fails at" (pr-str (laws/restoration bounded-undo deep))))
+  ;; One-step undo/redo laws miss it (each single undo and redo is fine);
+  ;; only the sequence law sees the fourth undo do nothing.
+  (assert-caught "undo bounded to three steps" bounded-undo :undo-sequence)
   ;; Incomplete cancellation only shows in the mode that applies moves:
   ;; end-only has nothing to reverse, so the same mutant passes there.
   (assert (nil? (check-laws leave-keeps-move prefix)) "end-only has no effect to reverse")
