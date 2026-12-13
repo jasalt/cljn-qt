@@ -1,31 +1,38 @@
 (ns cljn-qt.model-test
   (:require [cljn-qt.core :as qt]
             [cljn-qt.model :as model]
-            [cljn-qt.model-demo :as demo])
+            [cljn-qt.model-demo :as demo]
+            [cljn-qt.native :as n])
   (:include "cljn_qt/model.hpp" "gc/gc.h"))
 
+; Takes a native jank::error_ref from catch, which a fn can't receive.
 (cpp/raw "namespace jqt_model_test {
-inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e->message); }
-inline jqt::object_ref rows(long long id) { return jqt::make_box(jqt_model::get(id)->rowCount()); }
-inline jqt::object_ref value(long long id, int row, int role) {
-  return jqt::to_jank(jqt_model::get(id)->data(jqt_model::get(id)->index(row, 0), role)); }
-inline bool write(long long id, int row, int role, jqt::object_ref value) {
-  return jqt_model::get(id)->setData(jqt_model::get(id)->index(row, 0), jqt::to_variant(value), role); }
-inline int item_flags(long long id, int row) {
-  return static_cast<int>(jqt_model::get(id)->flags(jqt_model::get(id)->index(row, 0))); }
-inline void select(long long view, int row) {
-  auto *v = qobject_cast<QAbstractItemView *>(jqt::object(view));
-  v->setCurrentIndex(v->model()->index(row, 0)); }
-inline void churn() {
-  for(int k{}; k < 10; ++k) { for(int i{}; i < 20000; ++i) jqt::make_box(\"garbage\"); GC_gcollect(); GC_invoke_finalizers(); } }
-inline void click(long long id) { qobject_cast<QAbstractButton *>(jqt::object(id))->click(); } }")
+inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e->message); } }")
 
-(defn- row-count [id] (cpp/jqt_model_test.rows (cpp/cast cpp/long id)))
-(defn- value [id row role] (cpp/jqt_model_test.value (cpp/cast cpp/long id) row (get model/roles role role)))
+(n/defnative QAbstractItemModel)
+
+(defmacro ^:private with-index
+  "Bind m to model id and i to its index at row, column 0, on the GUI thread."
+  [[m i] id row & body]
+  `(n/with [~m QAbstractItemModel ~id]
+     (let [~i (cpp/.index ~m (cpp/cast cpp/int ~row) (cpp/int 0))] ~@body)))
+
+(defn- role-number [role] (cpp/cast cpp/int (get model/roles role role)))
+(defn- row-count [id] (n/with [m QAbstractItemModel id] (cpp/.rowCount m)))
+(defn- value [id row role]
+  (let [r (role-number role)]
+    (with-index [m i] id row (cpp/jqt.to_jank (cpp/.data m i r)))))
 (defn- write [id row role value]
-  (cpp/jqt_model_test.write (cpp/cast cpp/long id) row (get model/roles role role) value))
-(defn- flags [id row] (cpp/jqt_model_test.item_flags (cpp/cast cpp/long id) row))
-(defn- click [id] (cpp/jqt_model_test.click (cpp/cast cpp/long id)))
+  (let [r (role-number role)]
+    (with-index [m i] id row (cpp/.setData m i (cpp/jqt.to_variant value) r))))
+(defn- flags [id row] (with-index [m i] id row (cpp/.toInt (cpp/.flags m i))))
+(defn- churn
+  "Make garbage and run the collector and finalizers, ten times over."
+  []
+  (dotimes [_round 10]
+    (dotimes [_i 20000] (str "garbage" 1))
+    (cpp/GC_gcollect)
+    (cpp/GC_invoke_finalizers)))
 (defn- thrown [f]
   (try (f) nil (catch cpp/jank.runtime.object_ref e e) (catch cpp/std.exception e (ex-info (cpp/.what e) {}))))
 
@@ -136,7 +143,7 @@ inline void click(long long id) { qobject_cast<QAbstractButton *>(jqt::object(id
       (assert (= 11 (f 10))))
     ;; Qt holds the only reference across collections.
     (assert (write m 0 :edit (atom :payload)))
-    (let [held (fn [] (cpp/jqt_model_test.churn) @@stored)]
+    (let [held (fn [] (churn) @@stored)]
       (assert (= :payload (held))))
     (let [w (qt/make :QLabel {})]
       (assert (write m 0 :edit {:nested [inc]}))
