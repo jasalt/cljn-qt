@@ -63,25 +63,26 @@ Four mutants are caught: one decimal, trailing zeros kept, `"-0"`, and a convers
 - **Blocked:** while busy, undo and redo are not offered and change nothing.
 - **Cannot-do:** with an empty past or future, undo or redo changes nothing.
 - **Can-do:** an offered undo moves present to future.
-- **Undo/redo:** redo after undo, and undo after redo, restore the committed state.
+- **Undo/redo:** redo after undo, and undo after redo, restore the committed state. From any idle state, undoing as far as offered walks the past back entry by entry, and redoing as far as offered returns to the same history. A bounded undo stack (Undo still offered after three steps but doing nothing) passes every one-step law and is caught only by this sequence law, at the fourth undo.
 - **Cancel:** Escape or leaving the canvas mid-drag shows exactly the recorded circles again and leaves past, present and future unchanged (added with the [continuous drag](#task-notes)).
 - **Do:** only a press on empty space, a drag's release or the dialog's close may commit. A commit adds exactly one entry and clears redo, and undo right after it restores the previous state. Any other command leaves history alone, so there are no empty entries and no entry per slider move.
 
 The same traces are replayed through `handles.circles` and `reactive.circles` with mouse, Escape, leave, menu, slider and button input. After each command the GUI is compared with the oracle: committed circles, preview, drag, Undo/Redo enabled and dialog presence. A disabled button, a menu that doesn't open, and a slider or close without a dialog are *blocked* outcomes the oracle must predict. Per system, 498 commands were done and 119 blocked, including 37 undo/redo attempts refused mid-drag and 22 mid-preview. Each system runs in both drag modes.
 
-The check found a bug in `handles.circles`: Undo stayed enabled while the dialog was open but not yet moved, because `refresh!` ran only on the first slider move. The domain still refused the undo. It is fixed. Five mutants are caught, each with its shrunk trace:
+The check found a bug in `handles.circles`: Undo stayed enabled while the dialog was open but not yet moved, because `refresh!` ran only on the first slider move. The domain still refused the undo. It is fixed. Six mutants are caught, each with its shrunk trace:
 - undo offered while busy, shrunk to *press, press on it, hover*;
 - a commit that keeps redo;
 - a commit per slider move;
 - undo that forgets redo;
-- an entry for a zero-length drag.
+- an entry for a zero-length drag;
+- undo bounded to three steps (sequence law only).
 
 **One trace format across checks? No** (#1, the multi-channel trace from the second proposal). The CRUD and Circle Drawer traces are vectors of domain commands folded by a task's `step`, and so are the others:
 - Timer replay uses `[at kind value]` through `reactive.timer/step`.
 - Async Flight completions are ordinary commands (`[:booked n message]`) through `reactive.flight-async/step`, and the command log replays through a fresh window.
 - Live revisions and destruction are single actions between steps (`upgrade!`, `unmount!`), each followed by asserts that only that check needs.
 
-So the format is already shared: a vector whose first element names the channel. A common interpreter would still need task-specific dispatch per channel, plus the driving that differs per check: real `qt/later!` delays for replies, a fake clock for Timer, `drain_deletes` after destruction. It would replace a `case` with a map without removing code, so the traces stay task-specific. `support.trace` keeps the parts that are actually duplicated: the seeded generator (seven checks) and shrinking. Bounded `dt` for Timer doesn't arise yet: Timer's replay is a fixed list, with no random generator.
+So the format is already shared: a vector whose first element names the channel. A common interpreter would still need task-specific dispatch per channel, plus the driving that differs per check: real `qt/later!` delays for replies, a fake clock for Timer, `drain_deletes` after destruction. It would replace a `case` with a map without removing code, so the traces stay task-specific. `support.trace` keeps the parts that are actually duplicated: the seeded generator (eight checks, now including `checks.live-timer`'s seeded Timer states) and shrinking. Reassessed after #9 and #6 added traces: the replay loops that remain are `checks.crud-trace`, `checks.circles-commands` (oracle vs GUI), `checks.cells-oracle` and `checks.cells-pull` (two sheets vs `recompute-all`). Each compares different things after each step: visible rows and notifications, history and enablement, values and refused cycles. Folding them into one interpreter would share only the `loop` header (about three lines each), so the decision stands. Bounded `dt` now arises in `checks.live-timer`, whose generator picks `dt` from 0.0567–2.5 s and feeds it straight to `domain.timer/tick`; it needed no trace type.
 
 **Circle Drawer** (`handles/` and `reactive/`). The canvas is a `cljn-qt.paint` widget. Input arrives through `qt/on-event!`, the menu is a native `QMenu`, and the diameter dialog is built with `ui/build`. Undo comes from persistent data: [`domain.circles`](domain/circles.jank) keeps the history as a vector of circle vectors. The dialog previews a diameter outside the history and commits once when it closes. The check drags the slider twice and requires a single undo to restore the original circle. Undo and Redo are disabled while a preview is open. The selection is derived from the last pointer position, so leaving the canvas, undo and redo can't leave a removed or distant circle gray. The paint API has no ellipse or fill command, so circles are 48-segment polylines and the selection fill is a thick ring.
 
