@@ -1,6 +1,8 @@
 # Literature for the 7GUIs research
 
-Reading list and findings behind `research-proposal.md` §6. PDFs are not kept in the repository (`*.pdf` is ignored); follow the links. Status column:
+Reading list and findings behind `research-proposal.md` §6. PDFs are not kept in the repository (`*.pdf` is ignored); follow the links.
+
+The research archive has 65 local PDFs: 19 read in full for the initial scan, 38 follow-up acquisitions (26 automated and 12 later) consulted selectively, and [eight additional P1 readings](#eight-later-p1-readings-which-experiments-change), all completed. The table below covers the initial scan; its status column distinguishes:
 - **full**: full text read on 2026-12-12; findings below.
 - **abstract**: only abstract and takeaway read (consensus.app search results).
 
@@ -262,7 +264,7 @@ The second search batch and later acquisitions added 38 local PDFs to the origin
 
 **Workbench (#7, parked).** [Gobert & Beaudouin-Lafon's Lorgnette](https://doi.org/10.1145/3586183.3606817) lets programmers define and reuse projections. Of 62 collected designs, 60% could use a table, graph or form; this is a design inventory, not a debugging-speed result. Only after the replay pilot helps: can a programmer adapt its projection (e.g. filter a trace by owner) without changing the recorder? [Ziegler, Lubin & Chasins](https://doi.org/10.1145/3729278) pair a **source patch** with a direct **output update**, proving agreement with forward execution for their geospatial language. Their 2.92× median interface-latency speedup is for that workload, not Qt. If an editor panel ever writes an effect spec, compare its incremental preview with evaluating the patched spec from scratch. A read-only trace scrubber needs neither patching nor reconciliation.
 
-### Plan changes, by issue
+### Plan changes from the initial scan, by issue
 
 | Issue | Change |
 |---|---|
