@@ -8,3 +8,10 @@ devenv.local.nix
 # Papers and transcripts used for the 7GUIs research; link to them instead.
 *.pdf
 examples/7guis/Czaplicki-ControllingTimeAndSpaceFRP.txt
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
