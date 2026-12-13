@@ -28,7 +28,7 @@ The local runner uses JIT and adds this directory to the module path. It doesn't
 
 ## Implementation handoff
 
-[#1](https://github.com/jasalt/cljn-qt/issues/1) and steps 1–2 of [#2](https://github.com/jasalt/cljn-qt/issues/2) are done: see [CRUD traces](#task-notes) and [Cells oracle](#task-notes). The pull-based Cells variant (#2 step 3) is a separate decision. It needs a table model, which is [#4](https://github.com/jasalt/cljn-qt/issues/4). [#9](https://github.com/jasalt/cljn-qt/issues/9) is done: see [Circle drag](#task-notes). Its Shift-constrained drag, drag-lock substitution and stock-widget event filter are optional change scenarios. [#3](https://github.com/jasalt/cljn-qt/issues/3) is done: see [Owned effects](#task-notes). The "no render triggers a render" count is done (see [No render triggers a render](#task-notes)); so is the animation consumer (see [Invalid-date fade](#task-notes)). [#4](https://github.com/jasalt/cljn-qt/issues/4) question 1 is done: `model/move!` is in the library, and CRUD is sorted and uses moves (see [Sorted CRUD](#task-notes)). Questions 2–3 and #2 step 3 are done example-local: see [Pull Cells](#task-notes). Promoting the table model is left to a second user. [#5](https://github.com/jasalt/cljn-qt/issues/5) is done for the resize dialog: see [Resize](#task-notes). Quiet writes and provenance differ observably, while priority fudging showed no effect on this planner. The agenda (stage 2) is done too. [#10](https://github.com/jasalt/cljn-qt/issues/10) is done: see [Switch](#task-notes). [#6](https://github.com/jasalt/cljn-qt/issues/6)'s pilot passes: see [Live revision pilot](#task-notes), including a ClojureNative var-reversion hazard. The issue order is exhausted. [`support.trace`](support/trace.jank) has the seeded generator and shrinking for command traces. #1's follow-ups are done: [Circle Drawer command properties](#task-notes), [Temperature laws](#task-notes), and a recorded decision against one [multi-channel trace format](#task-notes). Not done for #1: interrupts as random insertions (ChimpCheck's `*>>`: Escape, leave and close/reopen appear only as ordinary commands or scripted steps) and `preserves` as a generic combinator.
+[#1](https://github.com/jasalt/cljn-qt/issues/1) and steps 1–2 of [#2](https://github.com/jasalt/cljn-qt/issues/2) are done: see [CRUD traces](#task-notes) and [Cells oracle](#task-notes). The pull-based Cells variant (#2 step 3) is a separate decision. It needs a table model, which is [#4](https://github.com/jasalt/cljn-qt/issues/4). [#9](https://github.com/jasalt/cljn-qt/issues/9) is done: see [Circle drag](#task-notes). Its Shift-constrained drag, drag-lock substitution and stock-widget event filter are optional change scenarios. [#3](https://github.com/jasalt/cljn-qt/issues/3) is done: see [Owned effects](#task-notes). The "no render triggers a render" count is done (see [No render triggers a render](#task-notes)); so is the animation consumer (see [Invalid-date fade](#task-notes)). The two follow-ups from the issue comments are done too: cancellation isolation with real `task/start!` workers (see [Cancellation isolation with real tasks](#task-notes)) and handler-cost counts (see [Handler cost on high-frequency input](#task-notes)). This doesn't settle the effect question as a whole: the runner stays example-local, native work isn't stopped early, and the event bridge's per-event cost is recorded rather than fixed. [#4](https://github.com/jasalt/cljn-qt/issues/4) question 1 is done: `model/move!` is in the library, and CRUD is sorted and uses moves (see [Sorted CRUD](#task-notes)). Questions 2–3 and #2 step 3 are done example-local: see [Pull Cells](#task-notes). Promoting the table model is left to a second user. [#5](https://github.com/jasalt/cljn-qt/issues/5) is done for the resize dialog: see [Resize](#task-notes). Quiet writes and provenance differ observably, while priority fudging showed no effect on this planner. The agenda (stage 2) is done too. [#10](https://github.com/jasalt/cljn-qt/issues/10) is done: see [Switch](#task-notes). [#6](https://github.com/jasalt/cljn-qt/issues/6)'s pilot passes: see [Live revision pilot](#task-notes), including a ClojureNative var-reversion hazard. The issue order is exhausted. [`support.trace`](support/trace.jank) has the seeded generator and shrinking for command traces. #1's follow-ups are done: [Circle Drawer command properties](#task-notes), [Temperature laws](#task-notes), and a recorded decision against one [multi-channel trace format](#task-notes). Not done for #1: interrupts as random insertions (ChimpCheck's `*>>`: Escape, leave and close/reopen appear only as ordinary commands or scripted steps) and `preserves` as a generic combinator.
 
 **Open, in no fixed order:** a QuickPlan planner that might show Liland's flip (#5), and reporting the var-reversion hazard upstream. [Reviewed order and scope](research-proposal.md#suggested-order) and [tracker #8](https://github.com/jasalt/cljn-qt/issues/8) give the later acceptance criteria; #7 is parked. [Reactive reading](reactive-reading.md) explains the experiments already built. The [first](research-proposal.md) and [second](research-proposal-2.md) proposals preserve alternatives and review decisions; their original recommendations are not additional backlog items. [Literature](literature.md) is the evidence record.
 
@@ -224,6 +224,61 @@ If `old` was called once before the redefinition, the var stays v2. This is anot
 
 **No render triggers a render** (#3 leftover, Willow's third check; [`checks.render-cascade`](checks/render_cascade.jank)). For each of the seven mounted examples, the check applies inputs one at a time (typing, clicks, a slider drag, combo and checkbox changes) and lets the event loop settle twice. An input may cause at most one render, and the second settle must cause none. This makes the mounted convention "render must not write state" testable, including the indirect case: a render's `setValue` emits a signal whose `:on` handler swaps the atom. All seven render once per input. Timer's Reset renders 0 times, because its `QTimer` is stopped for the check and elapsed is already 0. The unguarded resize dialog (`mounted.resize` with `guard?` false) is the negative control: 2, 3, 1 and 4 renders per input, so the check fails.
 
+**Cancellation isolation with real tasks** (#3, Leijen §3.4; [`support.native-work`](support/native_work.jank), [`checks.task-isolation`](checks/task_isolation.jank)). The simulated booking above uses `qt/later!`. This check uses `cljn-qt.task/start!` with `:owner`.
+
+The work is one C++ call that ignores cancellation. It blocks on a gate, then returns 42 or throws `std::runtime_error`. It runs in `start!`'s ClojureNative `future`, not on `QThreadPool`, because `docs/qt-api/threads.md` leaves the GC question there unverified. The gate makes the order deterministic.
+
+Two owners, A and B, start work. A is cancelled either by destroying its window or by `task/cancel!`, at one of two moments:
+- **While running:** both workers are still blocked. They are released afterwards and finish.
+- **While queued:** A's worker has already returned and its delivery is waiting on a GUI thread that the check keeps busy.
+
+All 8 combinations (success/error × destroy/`cancel!` × running/queued) pass:
+- A receives no result and no error.
+- A's `:on-finished` runs exactly once: `:cancelled` when cancelled while running, the worker's own `:done` or `:failed` when cancelled while queued, as documented.
+- B receives its result or error, and its cleanup runs once.
+- Both workers finish, so delivery is suppressed while the work itself is not stopped.
+
+Controls run through the same scenario and are caught:
+- **No owner check:** a plain `future` plus `later!` delivers to the dead owner, both on the success and the error path and when queued.
+- **Missed cleanup.**
+- **Duplicate cleanup:** cleanup is also called from the result callback.
+
+Two injections into `cljn-qt.task` were caught and reverted: dropping the `silenced?` test in `deliver!` failed the queued cases, and delivering `:on-finished` twice failed every case.
+
+This covers delivery and cleanup for one task per owner. Stopping native work early (a cancellation flag the C++ code reads) and many tasks per owner are not covered.
+
+**Handler cost on high-frequency input** (#3, Willow; [`checks.handler-cost`](checks/handler_cost.jank)). Counts are taken by wrapping domain vars. Each var is called once first, because of [issue 6](../../docs/clojurenative-issues.md#6-calling-a-fn-value-captured-before-a-redefinition-reverts-the-var). Events are sent synchronously in one burst between two event-loop turns. Times are offscreen and JIT, from one machine and two runs.
+
+| 1000 events | domain calls | paint requests | paints | renders | dispatch |
+|---|---|---|---|---|---|
+| Circle drag, `handles` | 1000 `hover`, 0 `nearest` | 1000 | 1 | – | 556–592 ms |
+| Circle drag, `reactive` | 1000 `step` + `hover` | 1000 | 1 | – | 420–480 ms |
+| Circle hover, `handles` | 1000 `hover` + 1000 `nearest` | 1000 | 1 | – | 295–318 ms |
+| Circle hover, `reactive` | 1000 `step`, `hover`, `nearest` | 1000 | 1 | – | 432–463 ms |
+| Timer wakeups, `reactive`, fake clock, one burst | 1000 `step` + `tick`, 1 `label` | – | – | 1 | 3–4 ms |
+| Timer, real `QTimer` at 1 ms for 1 s, `handles` | ~1000 `tick` + `label` | – | – | – | – |
+| same, `mounted` | ~1000 `tick` + `label` | – | – | ~1000 | – |
+| same, `reactive` | ~1000 `step` + `tick` + `label` | – | – | ~1000 | – |
+
+Where the time goes, for 1000 hover moves:
+
+| | Time |
+|---|---|
+| Paint widget without a handler | 1 ms |
+| A no-op `qt/on-event!` handler | 304–312 ms |
+| `handles.circles` | 318–322 ms |
+| The domain alone, same paths | 2–4 ms |
+
+Building cljn-qt's event map accounts for about 280 of those ms; 120 of it is `kebab` on the event type name.
+
+What this shows:
+- **Domain work is per event and cheap.** A drag doesn't hit-test, because the dragged circle stays selected. A hover hit-tests the three circles once.
+- **Painting is already coalesced by Qt.** 1000 `update()` requests give one paint. The control that draws inside the handler shows 1001 draws.
+- **`mount!` coalesces renders per event-loop turn**, so a burst of 1000 Timer wakeups renders once and computes the label once. A real 1 ms `QTimer` puts every timeout in its own turn, so each tick renders. That is about 1000 renders a second, which this window keeps up with. The real timer runs at 100 ms.
+- **The dominant per-event cost is the cljn-qt event bridge**, about 0.3 ms per event, not handlers or the domain. At a typical 1000 Hz mouse that's about 30 % of a core while moving. It is a library finding (finding 10), not a reason for example-level throttling.
+
+So no throttling or coalescing was added, and no API: nothing measured here exceeds a frame budget because of handler or domain work.
+
 **Invalid-date fade** (#3, the optional animation consumer; [`reactive.flight-fade`](reactive/flight_fade.jank), [`checks.flight-fade`](checks/flight_fade.jank)). This uses `mounted.flight`'s view with the invalid style removed. Each invalid date field gets an effect `{:kind :fade :field k}`, derived from state like Timer's ticker and Circle Drawer's dialog. The fade is a `QVariantAnimation` parented to the window; its value sets the field's background alpha. Stopping it, because the date became valid or the window closed, destroys the animation and clears the style.
 
 With `(fade-kind :manual)` the animation isn't started. The check moves it through the writable `currentTime` (0, 150 and 300 ms give alpha 0, 128 and 255), as Timer replay feeds its own times.
@@ -279,6 +334,7 @@ Measured with the examples here. Line counts are non-blank, non-comment lines pe
 7. **Slots.** Starting a `QTimer` needs `native/with` and `cpp/.start`. Reflection reaches properties and signals, not slots. A `qt/invoke!` for slots and `Q_INVOKABLE`s would cover the remaining common no-argument calls (`start`, `close`, `selectAll`).
 8. **Testing.** User-level input helpers ([`checks/user.jank`](checks/user.jank)) belong in the library's test support. Qt 6 delegates commit on Return through a queued call, so a synchronous check must process events after the key press. `type!` replaces a field's text in one edit; `keys!` sends one key press per character at the cursor, which the Temperature check uses to show that a mounted render keeps the cursor and that every prefix (`-`, `-4`) is handled.
 9. **Provenance.** Spin boxes, sliders and check boxes have no user-only signal. `qt/set-quiet!` hides writes from every listener, so it is wrong when anything else observes the widget. `mount!` writes with `qt/set!` and can't mark its writes. In mounted views, comparing each signal with the rendered value worked for both widget kinds in [Resize](#task-notes), with no library change.
+10. **Event bridge cost.** Every `qt/on-event!` delivery builds an event map with `kebab` on the event type name: about 0.3 ms per event offscreen (JIT), against about 3 µs for Circle Drawer's domain work ([Handler cost](#task-notes)). Caching type keywords and building the map lazily would be the first step, if a consumer needs it.
 
 ## Not implemented yet
 
