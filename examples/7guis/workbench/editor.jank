@@ -1,9 +1,43 @@
 (ns workbench.editor
-  (:require [workbench.gesture :as g] [domain.circles :as c]
+  (:require [workbench.gesture :as g] [workbench.diff :as d] [domain.circles :as c]
             [cljn-qt.core :as qt] [cljn-qt.paint :as paint] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
+
+(def strip-margin 8)
+
+(defn strip-x
+  "Strip x of cursor i on a strip of width w for a trace of n events."
+  [w n i]
+  (+ strip-margin (* (- w (* 2 strip-margin)) (/ (double i) (max 1 n)))))
+
+(defn strip-cursor
+  "Nearest cursor to strip x."
+  [w n x]
+  (max 0 (min n (long (cpp/std.round (* (max 1 n) (/ (double (- x strip-margin)) (max 1 (- w (* 2 strip-margin))))))))))
+
+(defn strip-commands
+  "Divergences are full-height bars, gesture boundaries short ticks (a
+   cross for cancel) and the cursor a box outline: shape, not only colour."
+  [w h n cursors marks cursor]
+  (let [x #(strip-x w n %)]
+    (-> [[:background "#f4f4f4"] [:polyline "#999999" 1.0 [[(x 0) (- h 4)] [(x n) (- h 4)]]]]
+        (into (map (fn [i] [:polyline "#c62828" 3.0 [[(x i) 3] [(x i) (- h 9)]]])) cursors)
+        (into (mapcat (fn [[i op]]
+                        (if (= op :cancel)
+                          [[:polyline "#000000" 1.0 [[(- (x i) 3) (- h 8)] [(+ (x i) 3) (- h 1)]]]
+                           [:polyline "#000000" 1.0 [[(+ (x i) 3) (- h 8)] [(- (x i) 3) (- h 1)]]]]
+                          [[:polyline "#000000" (if (= op :press) 2.0 1.0) [[(x i) (- h 9)] [(x i) h]]]])))
+              marks)
+        (conj [:polyline "#1565c0" 1.5 [[(- (x cursor) 5) 1] [(+ (x cursor) 5) 1] [(+ (x cursor) 5) (dec h)]
+                                         [(- (x cursor) 5) (dec h)] [(- (x cursor) 5) 1]]]))))
 
 (defn open! []
   (let [state (atom g/initial)
+        cache (atom nil)
+        index! (fn [s] (let [k [(:trace s) (:before s) (:after s)]]
+                         (if (= k (first @cache)) (second @cache)
+                           (let [rows (d/index s) v {:rows rows :cursors (d/divergent-cursors rows)
+                                                       :marks (d/landmarks (:trace s))}]
+                             (reset! cache [k v]) v))))
         {:keys [root ids]} (ui/build
           [:QWidget {:layout :vbox :window-title "Gesture rule workbench"}
            [:QLabel {:text "In Draft: click the circle to grab, move, click to drop. Change snap while grabbed. Escape cancels."}]
@@ -17,17 +51,27 @@
            [:QWidget {:layout :hbox} [:QLabel {:text "History branch:"}]
             [:QComboBox {:id :branch :accessible-name "History branch"}]]
            [:QLabel {:id :status}]
+           [:QWidget {:id :strip-box :layout :vbox}]
            [:QSlider {:id :position :orientation :horizontal :minimum 0 :maximum 0
                       :accessible-name "Event position"}]
            [:QWidget {:layout :hbox}
             [:QPushButton {:id :prev :text "Previous"}] [:QPushButton {:id :next :text "Next"}]
-            [:QPushButton {:id :end :text "Live"}]]])
+            [:QPushButton {:id :end :text "Live"}]
+            [:QPushButton {:id :prev-div :text "Previous divergence"}]
+            [:QPushButton {:id :next-div :text "Next divergence"}]]])
         canvas (fn [k] (let [panel (ids k)
                              w (paint/make (fn [_ _ _] (let [s @state] (c/draw-commands (get-in s [k (:cursor s)]))))
                                            {:mouse-tracking true :focus-policy :click-focus
                                             :minimum-size {:width 260 :height 200}} panel)]
                          (qt/add! panel w {:stretch 1}) w))
         old (canvas :before) draft (canvas :after)
+        strip (paint/make (fn [_ w h] (let [s @state {:keys [cursors marks]} (index! s)]
+                                        (strip-commands w h (count (:trace s)) cursors marks (:cursor s))))
+                          {:minimum-size {:width 260 :height 26} :maximum-size {:width 16777215 :height 26}
+                           :accessible-name "Divergence strip"
+                           :tool-tip "Bars: Saved and Draft differ. Ticks: press, release; cross: cancel. Box: current event."}
+                          (:strip-box ids))
+        _ (qt/add! (:strip-box ids) strip)
         active? #(some? (get-in @state [:after (:cursor @state) :drag]))
         render! (fn [s]
                   (n/with [box QComboBox (:branch ids)]
@@ -37,14 +81,20 @@
                     (qt/set-quiet! (:branch ids) :current-index (:branch s)))
                   (qt/set-quiet! (:spacing ids) :value (:draft s))
                   (qt/set! (:saved ids) :text (str "Saved snap: " (:saved s) " px"))
-                  (qt/set! (:status ids) :text (str "Event " (:cursor s) " / " (count (:trace s)) "   "
-                                                    (pr-str (get (:trace s) (dec (:cursor s))))))
+                  (let [{:keys [rows cursors]} (index! s) c (:cursor s)
+                        changed (when (pos? c) (:changed (get rows (dec c))))]
+                    (qt/set! (:status ids) :text (str "Event " c " / " (count (:trace s)) "   "
+                                                      (pr-str (get (:trace s) (dec c)))
+                                                      "   " (count cursors) " divergent"
+                                                      (when (seq changed) (str "; here: " (pr-str changed)))))
+                    (qt/set! (:prev-div ids) :enabled (some? (d/prev-divergence cursors c)))
+                    (qt/set! (:next-div ids) :enabled (some? (d/next-divergence cursors c))))
                   (qt/set-quiet! (:position ids) :maximum (count (:trace s)))
                   (qt/set-quiet! (:position ids) :value (:cursor s))
                   (qt/set! (:prev ids) :enabled (pos? (:cursor s)))
                   (doseq [k [:next :end]] (qt/set! (ids k) :enabled (< (:cursor s) (count (:trace s)))))
                   (qt/set! (:accept ids) :enabled (not= (:saved s) (:draft s)))
-                  (paint/update! old) (paint/update! draft))]
+                  (paint/update! old) (paint/update! draft) (paint/update! strip))]
     (qt/on-event! draft :mouse-button-press
                   (fn [{:keys [x y button]}]
                     (when (= button :left)
@@ -59,9 +109,15 @@
     (qt/on! (:accept ids) :clicked #(swap! state g/accept))
     (doseq [[k delta] [[:prev -1] [:next 1]]]
       (qt/on! (ids k) :clicked #(swap! state (fn [s] (g/scrub s (+ (:cursor s) delta))))))
+    (doseq [[k f] [[:prev-div d/prev-divergence] [:next-div d/next-divergence]]]
+      (qt/on! (ids k) :clicked
+              #(swap! state (fn [s] (if-let [i (f (:cursors (index! s)) (:cursor s))] (g/scrub s i) s)))))
+    (qt/on-event! strip :mouse-button-press
+                  (fn [{:keys [x]}]
+                    (swap! state (fn [s] (g/scrub s (strip-cursor (qt/get strip :width) (count (:trace s)) x)))) true))
     (qt/on! (:end ids) :clicked #(swap! state (fn [s] (g/scrub s (count (:trace s))))))
     (add-watch state ::render (fn [_ _ a b] (when-not (identical? a b) (render! b))))
     (render! @state) (qt/show! root)
-    {:state state :root root :ids ids :draft draft}))
+    {:state state :root root :ids ids :draft draft :strip strip :index #(index! @state)}))
 
 (defn -main [& _] (qt/run! open!))

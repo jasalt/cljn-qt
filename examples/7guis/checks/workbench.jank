@@ -1,4 +1,5 @@
-(ns checks.workbench (:require [workbench.gesture :as g] [workbench.editor :as editor]
+(ns checks.workbench (:require [workbench.gesture :as g] [workbench.editor :as editor] [workbench.diff :as d]
+                               [support.replay :as rp]
                                [domain.circles :as c] [checks.user :as u] [cljn-qt.core :as qt]))
 
 (defn- oracle! [s]
@@ -6,20 +7,57 @@
     (assert (= (vec (reductions #(g/step (policy s) %1 %2) g/origin (:trace s))) (cache s))
             (str "patched timeline differs from fresh replay at spacing " (policy s)))))
 
+(defn- fresh-divergences
+  "Cursors where fresh replays under both rules observe differently."
+  [s]
+  (let [fold #(rp/run (rp/fold-system g/origin (fn [h cmd] (g/step % h cmd)) (fn [_ _ h] (d/observe h)))
+                      (:trace s))]
+    (mapv (comp inc :step) (filter (comp seq :changed) (rp/compare-runs (fold (:saved s)) (fold (:draft s)))))))
+
+(defn- index! [s]
+  (let [cursors (d/divergent-cursors (d/index s))]
+    (assert (= (fresh-divergences s) cursors) (pr-str [:index cursors :fresh (fresh-divergences s)]))
+    (doseq [c (range (inc (count (:trace s))))]
+      (let [nx (d/next-divergence cursors c) pv (d/prev-divergence cursors c)]
+        (assert (= nx (first (filter #(> % c) (fresh-divergences s)))))
+        (assert (or (nil? nx) (some #{nx} cursors)))
+        (assert (or (nil? pv) (and (< pv c) (some #{pv} cursors))))))
+    cursors))
+
 (defn -main [& _]
   (let [trace [[:press 80 80] [:move 93 86] [:release] [:press 93 86] [:move 100 100] [:cancel]]]
     (doseq [n (range (inc (count trace))) spacing [1 2 8 16 64]]
       (let [s (g/patch (reduce g/record g/initial (take n trace)) spacing)
             s (reduce g/record s (drop n trace))]
-        (oracle! s) (oracle! (g/patch s 3)) (oracle! (g/patch (g/accept s) 1)))))
+        (oracle! s) (oracle! (g/patch s 3)) (oracle! (g/patch (g/accept s) 1))
+        (index! s) (index! (g/patch s 3)))))
+  (let [s (g/patch (reduce g/record g/initial [[:press 80 80] [:move 93 86] [:move 80 80] [:release]]) 16)]
+    ;; Back on the anchor both rules agree again, so release commits the same.
+    (assert (= [2] (index! s)) (pr-str (index! s)))
+    (assert (= {1 :press 4 :release} (d/landmarks (:trace s))))
+    (assert (empty? (index! (g/patch s 1)))))
+  (doseq [n [0 1 5] i (range (inc n))]
+    (assert (= i (editor/strip-cursor 300 n (editor/strip-x 300 n i)))))
   (u/run-check! "Gesture workbench: live patch, scrub and accept"
     (fn [done]
-      (let [{:keys [state root ids draft]} (editor/open!)]
+      (let [{:keys [state root ids draft] :as wb} (editor/open!)]
         (u/press! draft 80 80 :left)
         (u/mouse! draft :move 93 86 :none)
         (let [journal (:trace @state)]
           (qt/set! (:spacing ids) :value 16)
           (assert (= journal (:trace @state)))
+          (assert (= [2] (index! @state)))
+          (assert (not (qt/get (:next-div ids) :enabled)))
+          (u/click! (:prev-div ids))
+          (assert (= 2 (:cursor @state)) "at the divergence itself, Previous goes nowhere earlier")
+          (qt/set! (:position ids) :value 0)
+          (u/click! (:next-div ids))
+          (assert (= 2 (:cursor @state)))
+          (assert (not (qt/get (:prev-div ids) :enabled)))
+          (assert (= [2] (:cursors ((:index wb)))))
+          (u/press! (:strip wb) 2 10 :left)
+          (assert (zero? (:cursor @state)) "strip click scrubs")
+          (u/click! (:end ids))
           (doseq [[k xy] [[:before [93 86]] [:after [96 80]]]]
             (let [h (peek (k @state))]
               (assert (:drag h))

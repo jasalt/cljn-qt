@@ -1,0 +1,34 @@
+(ns workbench.diff
+  "Saved vs Draft observations per event. Cursor i is the state after i
+   events; row i of the index compares the two states at cursor i + 1."
+  (:require [domain.circles :as c] [support.replay :as rp]))
+
+(defn observe
+  "What a user can see or later undo: drawn circles, selection, an active
+   drag and the committed history."
+  [h]
+  {:circles (mapv #(select-keys % [:id :x :y :d]) (c/circles h))
+   :selected (:selected h)
+   :drag? (some? (:drag h))
+   :committed (c/committed h)})
+
+(defn- run [trace states]
+  (mapv (fn [i cmd h] {:step i :command cmd :observation (observe h)}) (range) trace (rest states)))
+
+(defn index
+  "Compared rows for the active branch, one per event."
+  [{:keys [trace before after]}]
+  (rp/compare-runs (run trace before) (run trace after)))
+
+(defn divergent-cursors
+  "Sorted cursors whose Saved and Draft observations differ."
+  [rows]
+  (into [] (comp (filter (comp seq :changed)) (map (comp inc :step))) rows))
+
+(defn next-divergence [cursors cursor] (first (filter #(> % cursor) cursors)))
+(defn prev-divergence [cursors cursor] (last (filter #(< % cursor) cursors)))
+
+(defn landmarks
+  "{cursor op} for gesture boundaries: press, release and cancel."
+  [trace]
+  (into {} (keep-indexed (fn [i [op]] (when (#{:press :release :cancel} op) [(inc i) op]))) trace))
