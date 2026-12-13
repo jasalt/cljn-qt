@@ -1,0 +1,279 @@
+(ns checks.circles-commands
+  "Interacto's command properties for Circle Drawer (#1): can-do,
+   cannot-do, do, undo and redo, checked after every command of seeded
+   traces (a scripted prefix plus a random suffix, as in checks.crud-trace).
+
+   The pure part folds the commands through reactive.circles/step and
+   checks, at each state h and transition h -> h':
+   - blocked: during a drag or a diameter preview, undo and redo are not
+     offered and change nothing;
+   - cannot-do: with an empty past (future), undo (redo) changes nothing;
+   - can-do: when undo is offered, it moves the present onto the future
+     and restores the last past entry;
+   - undo/redo: redo after undo, and undo after redo, give back the
+     committed state;
+   - do: a command that changes the committed circles adds exactly one
+     history entry and discards redo, and only a press on empty space, a
+     drag's release or the dialog's close may do so. Any other command
+     leaves past, present and future alone (no empty entries, no commit
+     per slider move). Undo right after it restores the state before.
+
+   The GUI part replays the same traces through handles.circles and
+   reactive.circles with mouse, key, menu, slider and button input, and
+   compares each with the oracle after every command: committed circles,
+   preview, drag, Undo/Redo enabled and the dialog's presence. Undo or
+   Redo on a disabled button, a menu that doesn't open, and a slider or
+   close with no dialog are blocked outcomes, which the oracle must
+   predict."
+  (:require [domain.circles :as c] [reactive.circles :as r] [handles.circles :as h]
+            [checks.user :as u] [support.trace :as tr]
+            [cljn-qt.core :as qt] [cljn-qt.native :as n]))
+
+;; ---------------------------------------------------------------- oracle
+
+(defn- busy? [h] (boolean (or (:preview h) (:drag h))))
+
+(defn step
+  "[outcome h'] for one command. [:open x y] is a right-click and Adjust
+   from the menu; the other commands are reactive.circles/step's. Blocked
+   leaves h unchanged."
+  ([h cmd] (step r/step h cmd))
+  ([fold h [op a b :as cmd]]
+   (case op
+     :open (let [h1 (fold h [:menu a b])]
+             (if (:target h1) [:ok (dissoc (fold h1 [:adjust]) :target)] [:blocked h]))
+     :undo (if (c/can-undo? h) [:ok (fold h cmd)] [:blocked h])
+     :redo (if (c/can-redo? h) [:ok (fold h cmd)] [:blocked h])
+     (:preview :finish) (if (:preview h) [:ok (fold h cmd)] [:blocked h])
+     [:ok (fold h cmd)])))
+
+(defn- committed [h] (select-keys h [:past :present :future]))
+
+(def ^:private committing #{:press :release :finish})
+
+(defn violation
+  "The first law broken at state h by cmd under fold, as [law details], or
+   nil."
+  [fold h cmd]
+  (let [C (committed h)
+        undo #(fold % [:undo])
+        redo #(fold % [:redo])
+        [_ h'] (step fold h cmd)
+        changed? (not= (:present h') (:present h))]
+    (cond
+      (and (busy? h) (or (c/can-undo? h) (c/can-redo? h)))
+      [:blocked-offered (select-keys h [:preview :drag])]
+      (and (busy? h) (not= h (undo h))) [:blocked-undo-acted]
+      (and (busy? h) (not= h (redo h))) [:blocked-redo-acted]
+      (and (empty? (:past h)) (not= h (undo h))) [:cannot-undo-acted]
+      (and (empty? (:future h)) (not= h (redo h))) [:cannot-redo-acted]
+      (and (c/can-undo? h)
+           (not= (committed (undo h)) {:past (pop (:past h)) :present (peek (:past h))
+                                       :future (conj (:future h) (:present h))}))
+      [:undo-effect]
+      (and (c/can-undo? h) (not= C (committed (redo (undo h))))) [:redo-after-undo]
+      (and (c/can-redo? h) (not= C (committed (undo (redo h))))) [:undo-after-redo]
+      (#{:undo :redo} (first cmd)) nil
+      (and changed? (not (committing (first cmd)))) [:commit-by (first cmd)]
+      (and changed? (not= (committed h') {:past (conj (:past h) (:present h)) :present (:present h')
+                                          :future []}))
+      [:do-effect]
+      (and (not changed?) (not= (select-keys h' [:past :future]) (select-keys h [:past :future])))
+      [:history-without-change]
+      (and changed? (not= C (assoc (committed (undo h')) :future (:future h))))
+      [:undo-after-do]
+      (and changed? (not= (committed h') (committed (redo (undo h'))))) [:redo-after-do])))
+
+(defn check-laws
+  "nil, or {:step i :command cmd :law law} for the first violation."
+  [fold trace]
+  (loop [h c/initial [cmd & more :as cmds] (seq trace) i 0]
+    (when cmds
+      (if-let [v (violation fold h cmd)]
+        {:step i :command cmd :law v}
+        (recur (second (step fold h cmd)) more (inc i))))))
+
+;; --------------------------------------------------------------- traces
+
+;; Three circles, a drag with undo and redo refused mid-drag, a zero-length
+;; drag, a preview with both refused mid-preview, a dialog closed unchanged (no entry), and a
+;; new circle discarding redo.
+(def prefix
+  [[:press 50 50] [:press 150 50] [:press 250 100]
+   [:hover 52 50] [:press 52 50] [:hover 80 80] [:undo] [:redo] [:release]
+   [:undo] [:redo]
+   [:press 250 100] [:release]          ; a drag that doesn't move: no entry
+   [:open 150 50] [:preview 60] [:undo] [:redo] [:preview 80] [:finish]
+   [:undo]
+   [:open 150 50] [:finish]
+   [:press 200 150]
+   [:redo]])
+
+(def seeds [1 2 3 5 8 13 21 34])
+(def suffix-length 40)
+
+(def ^:private xs [50 60 100 150 200 250])
+(def ^:private ys [50 60 100 150])
+(def ^:private ds [4 20 30 60 120 200])
+
+(defn- command
+  "Commands weighted by what is in progress, so drags and previews are
+   long enough to try undo, redo and other gestures inside them."
+  [x h]
+  (let [[_ x1 x2] (tr/rng x)
+        pick tr/pick
+        ops (cond (:drag h) [:hover :hover :release :cancel :leave :undo :redo :press :open]
+                  (:preview h) [:preview :preview :finish :undo :redo :press :hover :open]
+                  :else [:press :press :open :undo :redo :hover :leave :release])]
+    (let [op (pick x ops)]
+      (case op
+        (:press :hover :open) [op (pick x1 xs) (pick x2 ys)]
+        :preview [:preview (pick x1 ds)]
+        [op]))))
+
+(defn suffix [seed n]
+  (tr/generate seed n (reduce #(second (step %1 %2)) c/initial prefix) command #(second (step %1 %2))))
+
+;; ------------------------------------------------------------------- GUI
+
+(defn- normalize
+  "Event coordinates are doubles; the oracle's are integers."
+  [h]
+  (let [circle #(-> % (update :x long) (update :y long))
+        circles #(mapv circle %)]
+    {:past (mapv circles (:past h)) :present (circles (:present h)) :future (mapv circles (:future h))
+     :preview (:preview h)
+     :drag (when-let [{:keys [id from to]} (:drag h)] {:id id :from (mapv long from) :to (mapv long to)})}))
+
+(defn expected [h]
+  (assoc (normalize h) :undo (boolean (c/can-undo? h)) :redo (boolean (c/can-redo? h))
+         :dialog (some? (:preview h))))
+
+(defn- dialog [root]
+  (first (filter #(and (= "adjust" (qt/get % :object-name)) (qt/get % :visible)) (qt/children root))))
+
+(defn- observe [root]
+  (assoc (normalize @(qt/state root :history))
+         :undo (qt/get (u/find! root "undo") :enabled) :redo (qt/get (u/find! root "redo") :enabled)
+         :dialog (some? (dialog root))))
+
+(defn- drive!
+  "Do cmd as a user would. h is the oracle state, which the previous step
+   showed the GUI agrees with; it only says which button a hover holds."
+  [root h [op a b]]
+  (let [w #(u/find! root %)
+        canvas (w "canvas")
+        button (fn [id] (if (qt/get (w id) :enabled) (do (u/click! (w id)) :ok) :blocked))]
+    (case op
+      :press (do (u/mouse! canvas :press a b :left) :ok)
+      :hover (do (u/mouse! canvas :move a b (if (:drag h) :left :none)) :ok)
+      :release (let [[x y] (or (:pointer h) [0 0])] (u/mouse! canvas :release x y :left) :ok)
+      :cancel (do (u/key! canvas :escape) :ok)
+      :leave (do (u/leave! canvas) :ok)
+      :open (do (u/mouse! canvas :press a b :right)
+                (u/mouse! canvas :release a b :right)
+                (if (qt/get (w "menu") :visible)
+                  (do (n/with [act QAction (w "adjust-action")] (cpp/.trigger act))
+                      (qt/set! (w "menu") :visible false)
+                      :ok)
+                  :blocked))
+      :undo (button "undo")
+      :redo (button "redo")
+      :preview (if-let [d (dialog root)] (do (u/drag! (u/find! d "diameter") a) :ok) :blocked)
+      :finish (if-let [d (dialog root)] (do (n/with [x QDialog d] (cpp/.close x)) :ok) :blocked))))
+
+(def systems {"handles" h/open! "reactive" r/open!})
+
+(defn run-gui
+  "Replay trace through every GUI; nil or the first disagreement. stats
+   counts outcomes per system, and blocked undo/redo while busy."
+  [trace stats]
+  (some (fn [[label open!]]
+          (let [root (open!)]
+            (try
+              (loop [h c/initial [cmd & more :as cmds] (seq trace) i 0]
+                (when cmds
+                  (let [[outcome h'] (step h cmd)
+                        gui (drive! root h cmd)
+                        actual (observe root)
+                        want (expected h')]
+                    (swap! stats update-in [label gui] (fnil inc 0))
+                    (when (and (= :blocked gui) (busy? h) (#{:undo :redo} (first cmd)))
+                      (swap! stats update-in [label (if (:drag h) :blocked-in-drag :blocked-in-preview)] (fnil inc 0)))
+                    (cond
+                      (not= outcome gui) {:system label :step i :command cmd :outcome {:oracle outcome :gui gui}}
+                      (not= want actual)
+                      {:system label :step i :command cmd
+                       :diff (into {} (keep (fn [k] (when (not= (want k) (actual k)) [k {:oracle (want k) :gui (actual k)}])))
+                                   (keys want))}
+                      :else (recur h' more (inc i))))))
+              (finally (qt/destroy! root) (cpp/jqt.drain_deletes)))))
+        systems))
+
+;; ---------------------------------------------------------------- mutants
+
+(defn- keeps-redo
+  "Mutant: a new commit doesn't discard redo."
+  [h cmd]
+  (let [h' (r/step h cmd)]
+    (if (and (not (#{:undo :redo} (first cmd))) (not= (:past h) (:past h')))
+      (assoc h' :future (:future h))
+      h')))
+
+(defn- commits-each-preview
+  "Mutant: every slider move commits, as an end-free continuous mode
+   without undo-on-cancel would."
+  [h [op :as cmd]]
+  (if (and (= :preview op) (:preview h))
+    (let [id (get-in h [:preview :id])]
+      (c/start-adjust (c/finish-adjust (r/step h cmd)) id))
+    (r/step h cmd)))
+
+(defn- undo-forgets
+  "Mutant: undo doesn't keep the undone state for redo."
+  [h [op :as cmd]]
+  (if (= :undo op) (assoc (r/step h cmd) :future (:future h)) (r/step h cmd)))
+
+(defn- empty-entries
+  "Mutant: a drag that ends where it started still adds an entry."
+  [h [op :as cmd]]
+  (if (and (= :release op) (:drag h) (= (c/circles h) (:present h)))
+    (assoc (r/step h cmd) :past (conj (:past h) (:present h)) :future [])
+    (r/step h cmd)))
+
+(defn- assert-caught [label fold law]
+  (let [fails? #(some? (check-laws fold %))
+        r (check-laws fold prefix)]
+    (assert r (str label " passed the laws"))
+    (assert (= law (first (:law r))) (str label ": " (pr-str r)))
+    (let [short (tr/shrink (subvec prefix 0 (inc (:step r))) fails?)]
+      (println "  " label "caught:" (pr-str (:law r)) "shrunk to" (pr-str short)))))
+
+(defn -main [& _]
+  ;; The laws hold on the domain and catch each mutant.
+  (let [traces (cons prefix (map #(into prefix (suffix % suffix-length)) seeds))]
+    (doseq [t traces]
+      (when-let [f (check-laws r/step t)]
+        (println "law broken; shrunk:" (pr-str (tr/shrink t #(some? (check-laws r/step %)))))
+        (throw (ex-info "Circle Drawer command law broken" f))))
+    (let [states (mapcat #(reductions (fn [h cmd] (second (step h cmd))) c/initial %) traces)]
+      (println "  " (count traces) "traces;" (count (filter :drag states)) "states mid-drag,"
+               (count (filter :preview states)) "mid-preview")))
+  (with-redefs [c/can-undo? (fn [h] (seq (:past h)))]
+    (assert-caught "undo offered while busy" r/step :blocked-offered))
+  (assert-caught "commit keeps redo" keeps-redo :do-effect)
+  (assert-caught "each slider move commits" commits-each-preview :commit-by)
+  (assert-caught "undo forgets redo" undo-forgets :redo-after-do)
+  (assert-caught "empty history entry" empty-entries :history-without-change)
+  (u/run-check! "Circle Drawer: command properties"
+    (fn [done]
+      (let [stats (atom {})]
+        (doseq [[seed t] (cons [:prefix prefix] (map (fn [s] [s (into prefix (suffix s suffix-length))]) seeds))]
+          (when-let [f (run-gui t stats)]
+            (println "Circle Drawer trace failed: seed" seed (pr-str f))
+            (throw (ex-info "Circle Drawer trace failed" f))))
+        (println "   per system:" (pr-str @stats))
+        (doseq [[label s] @stats]
+          (assert (pos? (get s :blocked-in-drag 0)) (str label ": no undo/redo refused mid-drag"))
+          (assert (pos? (get s :blocked-in-preview 0)) (str label ": no undo/redo refused mid-preview"))))
+      (done))))
