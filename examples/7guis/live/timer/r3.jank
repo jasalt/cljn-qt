@@ -11,7 +11,7 @@
 (defn migrate [s] (->ms s))
 (defn valid? [{:keys [elapsed-ms duration-ms] :as s}]
   (and (= #{:elapsed-ms :duration-ms} (set (keys s))) (int? elapsed-ms) (int? duration-ms)
-       (<= 0 elapsed-ms duration-ms)))
+       (<= 0 elapsed-ms) (<= 0 duration-ms)))
 (defn tick [s dt]
   (let [{:keys [duration-ms elapsed-ms]} s]
     (if (< elapsed-ms duration-ms) (assoc s :elapsed-ms (min duration-ms (+ elapsed-ms (long (* 1000 dt))))) s)))

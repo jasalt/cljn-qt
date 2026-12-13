@@ -6,7 +6,7 @@
    puts a fn in the state, or a migration that renames without converting,
    is refused with state and code unchanged. Also: re-opening returns the
    same window, and the state atom holds no fns."
-  (:require [live.timer :as live] [checks.user :as u] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+  (:require [live.timer :as live] [live.timer.r1] [live.timer.r3] [checks.user :as u] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
 (defn- text [root n] (qt/get (u/find! root n) :text))
 (defn- seconds [root] (parse-double (re-find #"[\d.]+" (text root "elapsed"))))
@@ -45,7 +45,13 @@
               (assert (= :invalid (:rejected r)) (pr-str r))
               (assert (= 'live.timer.r2 @live/revision))
               (assert (contains? @live/state :elapsed)))
-           ;; r3: explicit seconds -> milliseconds.
+;; A lowered duration (elapsed > duration, timer stopped) is a valid
+           ;; state, so it doesn't block an upgrade.
+           #(let [s @live/state
+                  stopped (assoc s :duration (/ (:elapsed s) 2))]
+              (assert (live.timer.r1/valid? stopped) "r1: lowered duration is valid")
+              (assert (live.timer.r3/valid? (live.timer.r3/migrate stopped)) "r3: lowered duration is valid"))
+                      ;; r3: explicit seconds -> milliseconds.
            #(let [s (:elapsed @live/state)
                   r (live/upgrade! 'live.timer.r3)
                   ms (:elapsed-ms @live/state)]

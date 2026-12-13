@@ -5,5 +5,7 @@
 (defn initial [] timer/initial)
 (def view m/view)
 (defn tick [s dt] (timer/tick s dt))
-(defn valid? [{:keys [elapsed duration]}] (and (number? elapsed) (number? duration) (<= 0 elapsed duration)))
+;; elapsed > duration is valid: lowering the duration stops the timer
+;; without losing elapsed time (domain.timer/tick).
+(defn valid? [{:keys [elapsed duration]}] (and (number? elapsed) (number? duration) (<= 0 elapsed) (<= 0 duration)))
 (defn migrate [s] s)
