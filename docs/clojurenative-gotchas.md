@@ -239,3 +239,12 @@ class template, so one partial specialization covers all registered flags.
 A bare integer literal is a native `int` and doesn't convert to an enum;
 pass `(identity 2)`. `QtPrivate::IsQEnumHelper<T>::Value` is an enumerator,
 not a `bool`, so a `requires` clause must cast it.
+
+## Don't hold uncalled fn values across a reload
+
+A `defn` compiles lazily on first call and then rebinds its var to the
+compiled code. If a fn value captured before a redefinition is called for
+the first time *after* it, the var reverts to the old code for every caller
+([issue 6](clojurenative-issues.md#6-calling-a-fn-value-captured-before-a-redefinition-reverts-the-var)).
+For anything meant to survive a reload, register vars (`#'handler`) or
+resolve them at call time, as `examples/7guis/live/timer.jank` does.

@@ -112,6 +112,66 @@ second message also has a typo (`flesh`). `rseq` may be covered by the
 umbrella issue [#635](https://github.com/clojurenative/clojurenative/issues/635)
 ("[clojure-test-suite] Pending port", open), which doesn't list it by name.
 
+## 6. Calling a fn value captured before a redefinition reverts the var
+
+**Status:** not verified (tracker searched 2026-12-13 for "redefine",
+"reload", "deferred_cpp_function", "bind_root"). Different from
+[#947](https://github.com/clojurenative/clojurenative/issues/947) (closed),
+which is a segfault when a running loop and its callee are redefined together.
+
+```clojure
+(ns i)
+(defn f [] :v1)
+(defn -main [& _]
+  (let [old f]
+    (binding [*ns* (find-ns 'i)] (eval '(defn f [] :v2)))
+    (println "through var:" ((var f)))
+    (println "old value:  " (old))
+    (println "through var:" ((var f)))))
+```
+
+Expected `:v2`, `:v1`, `:v2`. Actual, in JIT:
+
+```
+through var: :v2
+old value:   :v1
+through var: :v1
+```
+
+After the old value is called, every caller that goes through the var runs
+the old code again. A var call written as `(f)` inside another fn behaves the
+same way. The change happens silently and stays.
+
+| Variant | Var afterwards |
+|---|---|
+| `old` called once *before* the redefinition | `:v2` (correct) |
+| `old` never called before the redefinition, called after | `:v1` (reverted) |
+| `(defn g [] (f))`, then redefine `f`, call `old`, call `g` | `g` returns `:v1` |
+
+**Cause.** Since deferred function compilation
+([PR #669](https://github.com/clojurenative/clojurenative/pull/669)), `defn`
+creates a `deferred_cpp_function` that compiles on first call. In
+`deferred_cpp_function::realize`
+(`compiler+runtime/src/cpp/jank/runtime/obj/deferred_cpp_function.cpp`,
+unchanged on `main` at `ea349dd1b`), the deferred function compiles itself
+and then calls `var->bind_root(compiled_fn)` on the var it was created
+for. It doesn't check whether the var's root is still itself. The comment
+there expects a captured value to be called late ("we just proxy the args").
+The rebind ignores that a redefinition may have happened in between.
+
+**Suggested fix:** rebind only if the root is unchanged, for example
+`if(var->deref() == this) var->bind_root(compiled_fn);`, or a
+compare-and-set on the root.
+
+**Where it bites.** Live reloading: any callback registered as a fn value
+(a Qt signal handler, a `add-watch` fn, a timer callback) that fires for the
+first time after its namespace is reloaded puts the old code back. cljn-qt's
+live-revision pilot (`examples/7guis/live/timer.jank`) holds revision
+namespaces as symbols and resolves vars on each call, so it doesn't hold
+such values. **Workaround:** register `#'f` (a var) rather than `f`, or
+resolve the var at call time. Don't keep fn values that haven't been called
+yet across a reload.
+
 ## Already reported
 
 - Integer arithmetic wraps silently: `(+ 2147483647 1)` is `-2147483648`.

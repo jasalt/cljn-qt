@@ -164,7 +164,7 @@ Metrics the check can measure: state and widget identity survival, ticker contin
 4. call `old`: v1;
 5. call through the var again: **v1**.
 
-If `old` was called once before the redefinition, the var stays v2. This is another reason the host holds symbols rather than fn values. It would affect any library handler stored as a fn value (`qt/on!` with a fn) that first fires after a reload. It hasn't been reported upstream yet.
+If `old` was called once before the redefinition, the var stays v2. This is another reason the host holds symbols rather than fn values. It would affect any library handler stored as a fn value (`qt/on!` with a fn) that first fires after a reload. It is drafted, with a Qt-free repro and a suggested fix, as [issue 6](../../docs/clojurenative-issues.md#6-calling-a-fn-value-captured-before-a-redefinition-reverts-the-var); it hasn't been reported upstream yet.
 
 ## Reactive experiments
 
