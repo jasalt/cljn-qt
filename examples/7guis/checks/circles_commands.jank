@@ -115,12 +115,12 @@
 (defn- dialog [root]
   (first (filter #(and (= "adjust" (qt/get % :object-name)) (qt/get % :visible)) (qt/children root))))
 
-(defn- observe [root]
+(defn observe [root]
   (assoc (normalize @(qt/state root :history))
          :undo (qt/get (u/find! root "undo") :enabled) :redo (qt/get (u/find! root "redo") :enabled)
          :dialog (some? (dialog root))))
 
-(defn- drive!
+(defn drive!
   "Do cmd as a user would. h is the oracle state, which the previous step
    showed the GUI agrees with; it only says which button a hover holds."
   [root h [op a b]]
@@ -154,9 +154,11 @@
              [(str gui "/" mode) [#(open! initial) initial]])))
 
 (defn run-gui
-  "Replay trace through every GUI; nil or the first disagreement. stats
-   counts outcomes per system, and blocked undo/redo while busy."
-  [trace stats]
+  "Replay trace through every GUI (or those of systems, label -> [open!
+   initial]); nil or the first disagreement. stats counts outcomes per
+   system, and blocked undo/redo while busy."
+  ([trace stats] (run-gui systems trace stats))
+  ([systems trace stats]
   (some (fn [[label [open! initial]]]
           (let [root (open!)]
             (try
@@ -177,7 +179,7 @@
                                    (keys want))}
                       :else (recur h' more (inc i))))))
               (finally (qt/destroy! root) (cpp/jqt.drain_deletes)))))
-        systems))
+        systems)))
 
 ;; ---------------------------------------------------------------- mutants
 
