@@ -91,7 +91,7 @@
          send! (fn [g] (swap! state (comp with-runs g)))]
      (qt/set! m :object-name "rows-model")
      (model/attach! (:rows ids) m)
-     (n/with [c QComboBox (:fault ids)] (cpp/.addItems c (mapv (comp name :id) f/faults)))
+     (qt/set-items! (:fault ids) (mapv (comp name :id) f/faults))
      (qt/on! (:fault ids) :current-index-changed
              #(when (<= 0 %) (send! (fn [s] (assoc s :fault % :selected nil)))))
      (qt/on! (:ops ids) :text-changed #(send! (fn [s] (assoc s :ops % :selected nil))))

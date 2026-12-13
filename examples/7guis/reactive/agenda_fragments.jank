@@ -4,7 +4,7 @@
    paints domain.agenda-view/draw and sends pointer and key events as
    commands to domain.agenda-view/step, which picks from the same
    projection. A label shows the selected item's solved values."
-  (:require [domain.agenda-view :as v] [cljn-qt.core :as qt] [cljn-qt.native :as n]
+  (:require [domain.agenda-view :as v] [cljn-qt.core :as qt]
             [cljn-qt.ui :as ui] [cljn-qt.paint :as paint]))
 
 (defn- describe [s]
@@ -32,7 +32,7 @@
                    (when (not= (:day s) (qt/get (:day ids) :current-index))
                      (qt/set! (:day ids) :current-index (:day s)))
                    (paint/update! canvas))]
-     (n/with [c QComboBox (:day ids)] (cpp/.addItems c v/day-names))
+     (qt/set-items! (:day ids) v/day-names)
      (qt/add! root canvas {:stretch 1})
      (add-watch state ::ui (fn [_ _ old new] (when (not= old new) (render! new))))
      (qt/on! (:day ids) :current-index-changed #(when (<= 0 %) (send! [:day %])))

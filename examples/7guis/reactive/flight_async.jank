@@ -17,7 +17,7 @@
    commands) through a fresh window that shares the journal rebuilds the
    state without sending it again. Closing the window stops delivery."
   (:require [domain.flight :as flight] [support.effects :as fx]
-            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
 (def initial (assoc flight/initial :request {:status :idle} :requests 0))
 
@@ -59,6 +59,7 @@
         {:keys [start-valid? return-enabled? return-valid? bookable?]} (flight/status s)]
     [:QWidget {:layout :vbox :window-title "Book Flight"}
      [:QComboBox {:id :kind :object-name "kind"
+                  :items (mapv flight/kind-labels flight/kinds)
                   :on {:current-index-changed
                        (fn [i] (when-let [k (get flight/kinds i)]
                                  (when (not= k (:kind @state)) (send! [:edit :kind k]))))}}]
@@ -86,8 +87,6 @@
          log (atom [])
          send! (fn [command] (swap! log conj command) (swap! state step command))
          mount (ui/mount! nil #(view state send!) {:watch [state]})]
-     (n/with [c QComboBox (:kind (ui/ids mount))]
-       (cpp/.addItems c (mapv flight/kind-labels flight/kinds)))
      (fx/bind! runner (ui/root mount) state effects send!)
      (qt/show! (ui/root mount))
      {:mount mount :state state :send! send! :runner runner :log log :session session})))

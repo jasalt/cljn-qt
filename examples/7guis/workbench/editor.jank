@@ -142,7 +142,6 @@ inline void warn(long long parent, char const *text) {
         overlay? (atom false)
         ;; {:goal g :key [trace before locked] :groups [...]}
         goal-state (atom nil)
-        shown-labels (atom [])
         locked (fn [s] (cond-> {} (qt/get (:lock-x ids) :checked) (assoc :sx (get-in s [:draft :sx]))
                                   (qt/get (:lock-y ids) :checked) (assoc :sy (get-in s [:draft :sy]))))
         search! (fn [s]
@@ -217,11 +216,11 @@ inline void warn(long long parent, char const *text) {
         _ (qt/add! (:landscape-box ids) land {:stretch 1})
         active? #(some? (get-in @state [:after (:cursor @state) :drag]))
         render! (fn [s]
-                  (n/with [box QComboBox (:branch ids)]
-                    (doseq [i (range (cpp/.count box) (count (:lineage s)))]
-                      (let [[parent event] (get (:lineage s) i)]
-                        (cpp/.addItems box [(if parent (str "Branch " i " (from " parent ", event " event ")") "0: Main")])))
-                    (qt/set-quiet! (:branch ids) :current-index (:branch s)))
+                  (qt/set-items! (:branch ids)
+                                 (vec (map-indexed (fn [i [parent event]]
+                                                     (if parent (str "Branch " i " (from " parent ", event " event ")") "0: Main"))
+                                                   (:lineage s))))
+                  (qt/set-quiet! (:branch ids) :current-index (:branch s))
                   (doseq [k [:sx :sy]] (qt/set-quiet! (ids k) :value (get-in s [:draft k])))
                   (qt/set! (:saved ids) :text (str "Saved snap: x " (get-in s [:saved :sx]) ", y " (get-in s [:saved :sy]) " px"))
                   (let [{:keys [rows cursors]} (index! s) c (:cursor s)
@@ -242,11 +241,7 @@ inline void warn(long long parent, char const *text) {
                   (qt/set! (:accept ids) :enabled (not= (:saved s) (:draft s)))
                   (search! s)
                   (let [{gl :goal groups :groups} @goal-state]
-                    (n/with [box QComboBox (:candidates ids)]
-                      (let [labels (mapv goal/label groups)]
-                        (when (not= labels @shown-labels)
-                          (reset! shown-labels labels)
-                          (cpp/.blockSignals box true) (cpp/.clear box) (cpp/.addItems box labels) (cpp/.blockSignals box false))))
+                    (qt/set-items! (:candidates ids) (mapv goal/label groups))
                     (qt/set! (:use ids) :enabled (boolean (seq groups)))
                     (qt/set! (:clear-goal ids) :enabled (some? gl))
                     (qt/set! (:goal-status ids) :text
@@ -295,7 +290,7 @@ inline void warn(long long parent, char const *text) {
             (fn [on?] (qt/set! (:landscape-box ids) :visible on?) (qt/set! (:pin ids) :visible on?) (render! @state)))
     (let [kinds [[:keys "same first changed keys"] [:final "final state differs"] [:any "any divergence"]]
           result (atom nil)]
-      (n/with [box QComboBox (:shrink-kind ids)] (cpp/.addItems box (mapv second kinds)))
+      (qt/set-items! (:shrink-kind ids) (mapv second kinds))
       (qt/on! (:shrink ids) :clicked
               #(let [s @state kind (first (kinds (qt/get (:shrink-kind ids) :current-index)))
                      ctx {:saved (:saved s) :draft (:draft s) :origin (first (:before s)) :trace (:trace s)}
@@ -377,8 +372,7 @@ inline void warn(long long parent, char const *text) {
     (qt/on! (:end ids) :clicked #(swap! state (fn [s] (g/scrub s (count (:trace s))))))
     (let [load-into! (fn [s]
                        (reset! goal-state nil)
-                       (reset! shown-labels [])
-                       (n/with [box QComboBox (:branch ids)] (cpp/.blockSignals box true) (cpp/.clear box) (cpp/.blockSignals box false))
+                       (qt/set-items! (:branch ids) [])
                        (reset! state s))
           try! (fn [f] (try (f) (catch cpp/jank.runtime.object_ref e
                                   (cpp/jqt_workbench.warn root (str (or (ex-message e) (pr-str e)))))))]

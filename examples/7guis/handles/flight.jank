@@ -1,7 +1,7 @@
 (ns handles.flight
   "Flight Booker, imperative: the widgets hold the state. Every change reads
    them back into a domain map and re-applies the derived constraints."
-  (:require [domain.flight :as flight] [cljn-qt.core :as qt] [cljn-qt.native :as n]))
+  (:require [domain.flight :as flight] [cljn-qt.core :as qt]))
 
 (defn open! []
   (let [win (qt/make :QWidget {:layout :vbox :window-title "Book Flight"})
@@ -21,8 +21,7 @@
                      (qt/set! return {:enabled return-enabled?
                                       :style-sheet (if return-valid? "" flight/invalid-style)})
                      (qt/set! book :enabled bookable?)))]
-    (n/with [c QComboBox kind]
-      (cpp/.addItems c (mapv flight/kind-labels flight/kinds)))
+    (qt/set-items! kind (mapv flight/kind-labels flight/kinds))
     (qt/on! kind :current-index-changed (fn [_] (refresh!)))
     (qt/on! start :text-changed (fn [_] (refresh!)))
     (qt/on! return :text-changed (fn [_] (refresh!)))

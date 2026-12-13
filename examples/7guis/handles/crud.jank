@@ -3,8 +3,7 @@
    is an atom; a QListWidget shows the filtered rows. After every change the
    list is rebuilt and the selected person (an id, not a row number) is
    re-selected when still listed."
-  (:require [domain.crud :as crud] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]
-            [cljn-qt.native :as n]))
+  (:require [domain.crud :as crud] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
 (def layout
   [:QWidget {:layout :grid :window-title "CRUD"}
@@ -27,12 +26,8 @@
   "Replace the list items and current row without emitting selection
    signals: repopulating is not the user choosing someone."
   [list labels current-row]
-  (n/with [l QListWidget list]
-    (let [blocked (cpp/.blockSignals l true)]
-      (cpp/.clear l)
-      (cpp/.addItems l labels)
-      (cpp/.setCurrentRow l (cpp/cast cpp/int current-row))
-      (cpp/.blockSignals l blocked))))
+  (qt/quietly list #(do (qt/set-items! list labels)
+                        (qt/set! list :current-row current-row))))
 
 (defn open! []
   (let [{:keys [root ids]} (ui/build layout)

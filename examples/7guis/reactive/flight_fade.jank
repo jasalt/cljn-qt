@@ -9,7 +9,7 @@
    animation and clears the style. A check drives it through its writable
    currentTime instead of waiting for real time."
   (:require [domain.flight :as flight] [mounted.flight :as m] [support.effects :as fx]
-            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
 (cpp/raw "#include <QVariantAnimation>
 #ifndef SEVENGUIS_FADE
@@ -72,8 +72,6 @@ inline bool registered{ jqt::register_class(\"QVariantAnimation\", [] { return s
   ([runner]
    (let [state (atom flight/initial)
          mount (ui/mount! nil #(strip-style (m/view state)) {:watch [state]})]
-     (n/with [c QComboBox (:kind (ui/ids mount))]
-       (cpp/.addItems c (mapv flight/kind-labels flight/kinds)))
      (fx/bind! runner (ui/root mount) state effects (fn [_]))
      (qt/show! (ui/root mount))
      {:mount mount :state state :runner runner})))
