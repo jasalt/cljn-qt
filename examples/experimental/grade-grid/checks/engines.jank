@@ -14,7 +14,7 @@
           (let [b (:book @st) memo (atom {})]
             (doseq [n (g/outputs b)]
               (assert (= (g/fresh b n memo) (e/demand! st n)) (pr-str [policy cmd n])))
-            (assert (= (set (keys @memo)) (set (keys (:memo @st)))) (pr-str [policy cmd :stale-entries]))))))
+            (assert (= (set (keys @memo)) (set (keys (or (:values @st) (:memo @st))))) (pr-str [policy cmd :stale-entries]))))))
     (let [st (e/open book :pull)]
       (assert (= [579 "F"] (e/demand! st [:row 0])))
       (assert (= 7 (get-in @st [:counts :evaluated])) "four grades, one shared avg, letter, row")

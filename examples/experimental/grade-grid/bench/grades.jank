@@ -1,0 +1,20 @@
+(ns bench.grades (:require [domain.engine :as e] [domain.workload :as w]))
+
+(cpp/raw "#include <chrono>
+#include <sys/resource.h>
+inline long grid_peak_kib(){struct rusage r{}; getrusage(RUSAGE_SELF,&r); return r.ru_maxrss;}
+inline double grid_ms(){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();}")
+
+(defn -main [& _]
+  (let [book (w/book 2000 1000 32) nodes (vec (w/viewport book 0 16))]
+    (doseq [policy (if-let [p (cpp/std.getenv "GRADE_POLICY")] [(keyword (cpp/std.string p))] [:full :eager :pull])]
+      (let [st (e/open book policy)
+            read! #(mapv (fn [n] (e/demand! st n)) nodes)]
+        (read!)
+        (swap! st assoc :counts {})
+        (let [ts (vec (sort (for [raw [511 530 531 550 551 570 571 590 591]]
+                              (let [t (cpp/grid_ms)] (e/edit! st [:score 0 0 raw]) (read!) (- (cpp/grid_ms) t)))))
+              cache (or (:values @st) (:memo @st))]
+          (println policy "quartiles-ms" (mapv #(nth ts %) [2 4 6]) "counts" (:counts @st)
+                   "process peak KiB" (cpp/grid_peak_kib)
+                   "cache entries" (count cache) "dependency edges" (reduce + (map count (vals (:users @st))))))))))

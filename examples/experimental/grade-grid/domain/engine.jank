@@ -14,6 +14,7 @@
     (if (seq left) (assoc users dep left) (dissoc users dep))))
 
 (defn demand! [st n]
+  (if (= :full (:policy @st)) (get (:values @st) n)
   (let [{:keys [book memo dirty]} @st]
     (if (g/input? n)
       (g/input book n)
@@ -36,13 +37,19 @@
                                                              (keys @reads))))
                                     (assoc-in [:memo n] {:value v :deps @reads})
                                     (update :dirty disj n))))
-              v)))))))
+              v))))))))
+
+(defn rebuild! [st]
+  (let [book (:book @st) values (atom {})]
+    (doseq [n (g/outputs book)] (g/fresh book n values))
+    (swap! st assoc :values @values)
+    (swap! st update-in [:counts :evaluated] (fnil + 0) (count @values))))
 
 (defn materialize! [st] (doseq [n (g/outputs (:book @st))] (demand! st n)))
 
 (defn open [book policy]
   (let [st (atom (start book policy))]
-    (when (not= policy :pull) (materialize! st)) st))
+    (case policy :full (rebuild! st) :eager (materialize! st) :pull nil) st))
 
 (defn- affected [users changed]
   (loop [todo (vec changed) seen #{}]
@@ -55,7 +62,7 @@
         {b :book :keys [changed retired]} (g/edit book cmd)]
     (when (seq changed)
       (if (= :full policy)
-        (do (swap! st assoc :book b :memo {} :users {} :dirty #{}) (materialize! st))
+        (do (swap! st assoc :book b) (rebuild! st))
         (let [dirty (affected users changed)
               gone (filter #(g/retired? retired %) dirty)]
           (swap! st assoc :book b)
