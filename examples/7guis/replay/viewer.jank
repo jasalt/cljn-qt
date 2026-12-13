@@ -1,0 +1,104 @@
+(ns replay.viewer
+  "Read-only replay viewer (cljn-qt-cpl.4). Pick a fault: its trace is
+   replayed through the buggy and the fixed system, and a list shows one
+   row per command with the observation keys that changed. Above the
+   list, the first changed observation; filters narrow the rows by
+   command and observation key, or to changed rows only, without touching
+   what was recorded. Selecting a row shows both observations.
+
+   Nothing is edited here: no source, no patches, no live revisions."
+  (:require [support.replay :as rp] [support.replay-faults :as f]
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.model :as model]
+            [cljn-qt.native :as n] [clojure.string :as string]))
+
+(def initial {:fault 0 :ops "" :keys "" :changed-only? false :selected nil :runs {}})
+
+(defn- words [s] (seq (remove empty? (string/split (string/trim s) #"[ ,]+"))))
+
+(defn parse-filter
+  "{:ops :keys :changed-only?} from the filter fields: space-separated
+   command names (\"undo release\") and observation keys (\"history\",
+   or cell names such as \"C0\")."
+  [{:keys [ops keys changed-only?]}]
+  {:ops (some->> (words ops) (map keyword) set)
+   :keys (some->> (words keys) (mapcat (fn [w] [(keyword w) w])) set)
+   :changed-only? changed-only?})
+
+(defn rows
+  "The compared rows of the selected fault, with runs (fault index ->
+   rows) as a cache so filtering never replays."
+  [s]
+  (get (:runs s) (:fault s)))
+
+(defn shown [s] (rp/filter-rows (rows s) (parse-filter s)))
+
+(defn row-text [{:keys [step command changed]}]
+  (str (if (seq changed) "* " "  ") step "  " (pr-str command)
+       (when (seq changed) (str "   changed " (pr-str changed)))))
+
+(defn first-text [s]
+  (if-let [{:keys [step command changed]} (rp/first-divergence (rows s))]
+    (str "First changed observation: step " step " " (pr-str command) ", keys " (pr-str changed))
+    "No observation changed."))
+
+(defn detail-text [s]
+  (if-let [r (get (vec (shown s)) (:selected s))]
+    (str "before fix: " (pr-str (:before r)) "\nafter fix:  " (pr-str (:after r)))
+    ""))
+
+(defn with-runs
+  "s with the selected fault replayed, once."
+  [s]
+  (if (contains? (:runs s) (:fault s))
+    s
+    (assoc-in s [:runs (:fault s)] (f/compare-fault (nth f/faults (:fault s))))))
+
+(defn open!
+  ([] (open! (atom initial)))
+  ([state]
+   (let [{:keys [root ids]} (ui/build
+           [:QWidget {:layout :vbox :window-title "Replay: before and after a fix (read-only)"}
+            [:QComboBox {:id :fault :object-name "fault"}]
+            [:QLabel {:id :doc :object-name "doc"}]
+            [:QLabel {:id :first :object-name "first"}]
+            [:QWidget {:layout [:hbox {:margins 0}]}
+             [:QLineEdit {:id :ops :object-name "ops" :placeholder-text "commands, e.g. undo release"}]
+             [:QLineEdit {:id :keys :object-name "keys" :placeholder-text "observation keys, e.g. history"}]
+             [:QCheckBox {:id :changed-only :object-name "changed-only" :text "Changed only"}]]
+            [:QListView {:id :rows :object-name "rows" :stretch 1}]
+            [:QLabel {:id :detail :object-name "detail" :word-wrap true}]])
+         listed (atom [])
+         syncing (atom false)
+         m (model/make {:row-count (fn [_] (count @listed))
+                        :data (fn [_ {:keys [row]} role] (when (= role :display) (get @listed row)))}
+                       root)
+         render! (fn [s]
+                   (reset! syncing true)
+                   (try
+                     (let [texts (mapv row-text (shown s))]
+                       (when (not= texts @listed) (model/reset! m #(reset! listed texts))))
+                     (model/set-current! (:rows ids) (or (:selected s) -1))
+                     (qt/set! (:doc ids) :text (str (name (:family (nth f/faults (:fault s)))) ": " (:doc (nth f/faults (:fault s)))))
+                     (qt/set! (:first ids) :text (first-text s))
+                     (qt/set! (:detail ids) :text (detail-text s))
+                     (finally (reset! syncing false))))
+         send! (fn [g] (swap! state (comp with-runs g)))]
+     (qt/set! m :object-name "rows-model")
+     (model/attach! (:rows ids) m)
+     (n/with [c QComboBox (:fault ids)] (cpp/.addItems c (mapv (comp name :id) f/faults)))
+     (qt/on! (:fault ids) :current-index-changed
+             #(when (<= 0 %) (send! (fn [s] (assoc s :fault % :selected nil)))))
+     (qt/on! (:ops ids) :text-changed #(send! (fn [s] (assoc s :ops % :selected nil))))
+     (qt/on! (:keys ids) :text-changed #(send! (fn [s] (assoc s :keys % :selected nil))))
+     (qt/on! (:changed-only ids) :toggled #(send! (fn [s] (assoc s :changed-only? % :selected nil))))
+     (let [selection (n/with [v QListView (:rows ids)] (cpp/.selectionModel v))]
+       (qt/on! selection :current-changed
+               (fn [current _] (when-not @syncing (send! #(assoc % :selected (:row current)))))))
+     (add-watch state ::ui (fn [_ _ old new] (when (not= old new) (render! new))))
+     (swap! state with-runs)
+     (render! @state)
+     (qt/assoc-state! root :state state)
+     (qt/show! root)
+     root)))
+
+(defn -main [& _] (qt/run! open!))
