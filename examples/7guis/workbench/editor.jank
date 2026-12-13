@@ -1,6 +1,6 @@
 (ns workbench.editor
   (:require [workbench.gesture :as g] [workbench.diff :as d] [workbench.goal :as goal]
-            [workbench.capsule :as capsule] [workbench.landscape :as ls] [workbench.why :as why] [workbench.shrink :as shrink] [workbench.lanes :as lanes] [domain.circles :as c]
+            [workbench.capsule :as capsule] [workbench.landscape :as ls] [workbench.why :as why] [workbench.shrink :as shrink] [workbench.lanes :as lanes] [workbench.machine :as machine] [domain.circles :as c]
             [clojure.string :as string]
             [cljn-qt.core :as qt] [cljn-qt.paint :as paint] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
 
@@ -93,6 +93,14 @@ inline void warn(long long parent, char const *text) {
            [:QWidget {:id :lanes-box :layout :hbox :visible false}
             [:QLabel {:text "Input\nTransition\nQt events\nSignals\nWrites\nRenders" :alignment #{:align-right :align-top}}]]
            [:QLabel {:id :lanes-text :visible false :word-wrap true :text-format :rich-text}]
+           [:QWidget {:layout :hbox}
+            [:QCheckBox {:id :show-machine :text "Interaction state"}]
+            [:QPushButton {:id :insert-release :text "Insert release here" :visible false
+                           :tool-tip "New branch: a release after this event, then the rest of the trace"}]
+            [:QPushButton {:id :insert-cancel :text "Insert cancel here" :visible false}]]
+           [:QWidget {:id :machine-box :layout :vbox :visible false}
+            [:QLabel {:text "Idle → Over a circle → Dragging   (grey: Saved, blue: Draft, arrow: last transition)"}]]
+           [:QLabel {:id :machine-text :visible false}]
            [:QCheckBox {:id :show-why :text "Why?" :tool-tip "Explain the selected (or first changed) circle at this event"}]
            [:QLabel {:id :why :visible false :word-wrap true :accessible-name "Explanation"
                      :text-interaction-flags #{:text-selectable-by-mouse}}]
@@ -145,6 +153,13 @@ inline void warn(long long parent, char const *text) {
                                {:minimum-size {:width 260 :height 96} :accessible-name "Native lanes"}
                                (:lanes-box ids))
         _ (qt/add! (:lanes-box ids) lanes-view {:stretch 1})
+        machine-view (paint/make (fn [_ w h] (let [s @state i (:cursor s)]
+                                               (machine/commands w h (machine/state-of (get-in s [:before i]))
+                                                                 (machine/state-of (get-in s [:after i]))
+                                                                 (when (pos? i) (get (machine/edges (:trace s) (:after s)) (dec i))))))
+                                 {:minimum-size {:width 260 :height 48} :accessible-name "Interaction state"}
+                                 (:machine-box ids))
+        _ (qt/add! (:machine-box ids) machine-view)
         why-cache (atom nil)
         causes (fn [s] (let [k [(first (:before s)) (:trace s) (:saved s) (:draft s)]]
                          (if (= k (first @why-cache)) (second @why-cache)
@@ -215,6 +230,13 @@ inline void warn(long long parent, char const *text) {
                   (qt/set! (:landscape-labels ids) :text
                            (string/join "\n" (map #(str "x " (:sx %) " y " (:sy %)) (land-rules s))))
                   (when (qt/get (:show-why ids) :checked) (qt/set! (:why ids) :text (why-text s)))
+                  (when (qt/get (:show-machine ids) :checked)
+                    (let [i (:cursor s) nm #(name (machine/state-of (get-in s [% i])))]
+                      (qt/set! (:machine-text ids) :text
+                               (str "Saved: " (nm :before) "   Draft: " (nm :after)
+                                    (when (pos? i) (let [[a op b] (get (machine/edges (:trace s) (:after s)) (dec i))]
+                                                     (str "   Draft transition: " (name a) " —" (name op) "→ " (name b)))))))
+                    (paint/update! machine-view))
                   (when (qt/get (:show-lanes ids) :checked)
                     (qt/set! (:lanes-text ids) :text (lanes/text @lane-log s (:cursor s)))
                     (paint/update! lanes-view))
@@ -291,6 +313,11 @@ inline void warn(long long parent, char const *text) {
                     (let [n (inc (count (:trace @state)))]
                       (swap! state g/scrub (lanes/cursor-at (qt/get lanes-view :width) n x))) true))
     (qt/on-event! root :close (fn [_] (qt/unobserve! [::lanes root]) nil))
+    (qt/on! (:show-machine ids) :toggled
+            (fn [on?] (doseq [k [:machine-box :machine-text :insert-release :insert-cancel]] (qt/set! (ids k) :visible on?))
+              (render! @state)))
+    (doseq [[k cmd] [[:insert-release [:release]] [:insert-cancel [:cancel]]]]
+      (qt/on! (ids k) :clicked #(swap! state machine/insert cmd)))
     (qt/on! (:show-why ids) :toggled (fn [on?] (qt/set! (:why ids) :visible on?) (render! @state)))
     (qt/on! (:pin ids) :toggled
             (fn [on?] (let [r (:draft @state)]

@@ -1,0 +1,56 @@
+(ns workbench.machine
+  "The gesture as a small state machine, derived from history states:
+   :idle (nothing under the pointer), :over (a circle selected under the
+   pointer), :dragging. Visualization only; the machine is not editable."
+  (:require [workbench.gesture :as g]))
+
+(def states [:idle :over :dragging])
+(def transitions
+  "[from input to] edges the workbench's inputs can take."
+  ;; A press is located by its own coordinates, so it can grab a circle
+  ;; from :idle (no hover first) or add one from :over (pointer moved off
+  ;; between hover and press is not modelled as a separate state).
+  #{[:idle :press :idle] [:idle :press :over] [:idle :press :dragging]
+    [:idle :move :idle] [:idle :move :over]
+    [:over :move :over] [:over :move :idle]
+    [:over :press :dragging] [:over :press :over] [:over :press :idle]
+    [:dragging :move :dragging] [:dragging :release :over] [:dragging :release :idle]
+    [:dragging :cancel :over] [:dragging :cancel :idle]
+    [:idle :release :idle] [:over :release :over] [:idle :cancel :idle] [:over :cancel :over]})
+
+(defn state-of [h]
+  (cond (:drag h) :dragging (some? (:selected h)) :over :else :idle))
+
+(defn path
+  "States at cursors 0..n of history vector hs."
+  [hs]
+  (mapv state-of hs))
+
+(defn edges
+  "[from op to] for every event of trace over history vector hs."
+  [trace hs]
+  (mapv (fn [[op] a b] [(state-of a) op (state-of b)]) trace hs (rest hs)))
+
+(def hypotheticals [[:release] [:cancel]])
+
+(defn insert
+  "Branch s at its cursor with cmd inserted, then replay the rest of the
+   active trace after it. Leaves the original branch parked unchanged."
+  [s cmd]
+  (let [i (:cursor s) tail (subvec (:trace s) i)]
+    (g/scrub (reduce g/record (g/record (g/fork s) cmd) tail) (inc i))))
+
+(defn commands
+  "Three boxes in a row for the states, the current Saved state outlined
+   thin and Draft thick; the last edge drawn as an arrow between boxes."
+  [w h saved draft last-edge]
+  (let [bw (/ (- w 40) 3.0) x0 #(+ 10 (* % (+ bw 10))) y0 8 y1 (- h 8)
+        idx (zipmap states (range))
+        box (fn [i colour width] [:polyline colour width [[(x0 i) y0] [(+ (x0 i) bw) y0] [(+ (x0 i) bw) y1] [(x0 i) y1] [(x0 i) y0]]])]
+    (cond-> (into [[:background "#ffffff"]] (map #(box % "#bdbdbd" 1.0) (range 3)))
+      saved (conj (box (idx saved) "#808080" 2.0))
+      draft (conj (box (idx draft) "#1565c0" 4.0))
+      (and last-edge (not= (first last-edge) (last last-edge)))
+      (conj (let [[a _ b] last-edge xa (+ (x0 (idx a)) (/ bw 2)) xb (+ (x0 (idx b)) (/ bw 2)) ym (/ h 2.0)
+                  dir (if (< xa xb) 1 -1)]
+              [:polyline "#2e7d32" 2.0 [[xa ym] [xb ym] [(- xb (* dir 8)) (- ym 6)] [xb ym] [(- xb (* dir 8)) (+ ym 6)]]])))))

@@ -1,5 +1,5 @@
 (ns checks.workbench (:require [workbench.gesture :as g] [workbench.editor :as editor] [workbench.diff :as d]
-                               [workbench.goal :as goal] [workbench.capsule :as capsule] [workbench.landscape :as ls] [workbench.why :as why] [workbench.shrink :as shrink] [workbench.lanes :as lanes]
+                               [workbench.goal :as goal] [workbench.capsule :as capsule] [workbench.landscape :as ls] [workbench.why :as why] [workbench.shrink :as shrink] [workbench.lanes :as lanes] [workbench.machine :as machine]
                                [support.replay :as rp] [clojure.string :as string]
                                [domain.circles :as c] [checks.user :as u] [cljn-qt.core :as qt]))
 
@@ -179,8 +179,32 @@
       (assert (= (first-keys long-trace) (first-keys t)) (pr-str t)))
     (assert (try (shrink/shrink (constantly false) long-trace) false (catch :default _ true)))))
 
+(defn- machine-check! []
+  (let [s (-> (reduce g/record g/initial long-trace) (g/patch {:sx 16 :sy 16}))]
+    (doseq [hs [(:before s) (:after s)]]
+      (assert (= (count hs) (count (machine/path hs))))
+      (doseq [e (machine/edges (:trace s) hs)]
+        (assert (machine/transitions e) (pr-str e))))
+    ;; long-trace event 4 is the press on circle 0; it starts a drag.
+    (assert (= :dragging (machine/state-of (get (:after s) 4))) (pr-str (machine/path (:after s))))
+    ;; Insert a release mid-drag: new branch, original parked unchanged, both match fresh replay.
+    (let [mid (g/scrub s 6) inserted (machine/insert mid [:release])]
+      (assert (= :dragging (machine/state-of (get (:after mid) 6))))
+      (assert (= (count (:lineage s)) (dec (count (:lineage inserted)))))
+      (assert (= (inc (count long-trace)) (count (:trace inserted))))
+      (assert (= [:release] (get (:trace inserted) 6)))
+      (assert (= 7 (:cursor inserted)))
+      (assert (= (subvec long-trace 6) (subvec (:trace inserted) 7)))
+      (assert (= :over (machine/state-of (get (:after inserted) 7))) (pr-str (machine/state-of (get (:after inserted) 7))))
+      (oracle! inserted)
+      (assert (= long-trace (:trace (get (:parked inserted) (:branch s))))))
+    (let [inserted (machine/insert (g/scrub s 6) [:cancel])]
+      (oracle! inserted)
+      (assert (= (get-in s [:after 4 :present]) (get-in inserted [:after 7 :present])) "cancel restores the drag start"))))
+
 (defn -main [& _]
   (capsule-check!)
+  (machine-check!)
   (shrink-check!)
   (why-check!)
   (landscape-check!)
@@ -354,6 +378,19 @@
             (qt/set! (:show-lanes ids) :checked false)
             (assert (not (qt/observing)) "no observers remain after closing lanes")
             (u/click! (:end ids)))
+          ;; Interaction state view and hypothetical insertion through the UI.
+          (qt/set! (:show-machine ids) :checked true)
+          (assert (string/starts-with? (qt/get (:machine-text ids) :text) "Saved: ") (qt/get (:machine-text ids) :text))
+          (let [n-branches (count (:lineage @state)) n (count (:trace @state))]
+            (qt/set! (:position ids) :value 1)
+            (u/click! (:insert-cancel ids))
+            (assert (= (inc n-branches) (count (:lineage @state))))
+            (assert (= [:cancel] (get (:trace @state) 1)))
+            (assert (= (inc n) (count (:trace @state))))
+            (oracle! @state)
+            (u/choose! (:branch ids) (first (peek (:lineage @state))))
+            (u/click! (:end ids)))
+          (qt/set! (:show-machine ids) :checked false)
           ;; Shrink: preview, then save as a new branch; the parent keeps its trace.
           (let [parent (:branch @state) parent-trace (:trace @state) n-branches (count (:lineage @state))]
             (qt/set! (:shrink-kind ids) :current-index 2)
