@@ -1,9 +1,17 @@
-(ns bench.grades (:require [domain.engine :as e] [domain.workload :as w]))
+(ns bench.grades
+  (:require [domain.engine :as e] [domain.workload :as w])
+  (:include "chrono" "sys/resource.h"))
 
-(cpp/raw "#include <chrono>
-#include <sys/resource.h>
-inline long grid_peak_kib(){struct rusage r{}; getrusage(RUSAGE_SELF,&r); return r.ru_maxrss;}
-inline double grid_ms(){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();}")
+(defn- now-ms []
+  (cpp/.count (cpp/cast (std.chrono.duration double std.milli)
+                        (cpp/.time_since_epoch (cpp/std.chrono.steady_clock.now)))))
+
+(defn- peak-kib
+  "Peak resident set size of this process (getrusage ru_maxrss, KiB on Linux)."
+  []
+  (let [r (cpp/rusage)]
+    (cpp/getrusage cpp/RUSAGE_SELF (cpp/& r))
+    (cpp/.-ru_maxrss r)))
 
 (defn -main [& _]
   (let [book (w/book 2000 1000 32) nodes (vec (w/viewport book 0 16))]
@@ -13,8 +21,8 @@ inline double grid_ms(){return std::chrono::duration<double,std::milli>(std::chr
         (read!)
         (swap! st assoc :counts {})
         (let [ts (vec (sort (for [raw [511 530 531 550 551 570 571 590 591]]
-                              (let [t (cpp/grid_ms)] (e/edit! st [:score 0 0 raw]) (read!) (- (cpp/grid_ms) t)))))
+                              (let [t (now-ms)] (e/edit! st [:score 0 0 raw]) (read!) (- (now-ms) t)))))
               cache (or (:values @st) (:memo @st))]
           (println policy "quartiles-ms" (mapv #(nth ts %) [2 4 6]) "counts" (:counts @st)
-                   "process peak KiB" (cpp/grid_peak_kib)
+                   "process peak KiB" (peak-kib)
                    "cache entries" (count cache) "dependency edges" (reduce + (map count (vals (:users @st))))))))))
