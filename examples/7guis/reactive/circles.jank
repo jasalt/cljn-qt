@@ -59,7 +59,7 @@
    command and paint."
   ([] (open! (fx/runner kinds)))
   ([runner] (open! runner {}))
-  ([runner {history :history step-fn :step draw-fn :draw}]
+  ([runner {history :history step-fn :step draw-fn :draw move-command :move-command}]
   (let [history (or history (atom c/initial))
         step (or step-fn step)
         draw (or draw-fn c/draw-commands)
@@ -78,7 +78,7 @@
     (qt/set! action :object-name "adjust-action")
     (qt/add! root canvas {:stretch 1})
     (add-watch history ::ui (fn [_ _ old new] (when (not= old new) (render! new))))
-    (qt/on-event! canvas :mouse-move (fn [{:keys [x y]}] (send! [:hover x y]) nil))
+    (qt/on-event! canvas :mouse-move (fn [{:keys [x y] :as event}] (send! (if move-command (move-command event) [:hover x y])) nil))
     (qt/on-event! canvas :leave (fn [_] (send! [:leave]) nil))
     (qt/on-event! canvas :mouse-button-press
       (fn [{:keys [x y button]}]

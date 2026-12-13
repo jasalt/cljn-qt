@@ -1,0 +1,20 @@
+(ns checks.shift-drag (:require [domain.circles :as c] [reactive.shift-drag :as drag]))
+
+(defn xy [h] ((juxt :x :y) (first (c/circles h))))
+
+(defn -main [& _]
+  (doseq [initial [c/initial c/continuous]]
+    (let [base (drag/step initial [:press 50 50])
+          pressed (drag/step base [:press 52 50])
+          move (fn [s x y mods] (drag/step s (drag/move-command {:x x :y y :modifiers mods})))
+          horizontal (move pressed 62 60 #{:shift})
+          vertical (move horizontal 54 70 #{:shift})
+          free (move vertical 54 70 #{})
+          commit (drag/step vertical [:release])]
+      (assert (= [60 50] (xy horizontal)))
+      (assert (= [50 70] (xy vertical)))
+      (assert (= [52 70] (xy free)))
+      (assert (= (c/committed base) (c/committed (drag/step vertical [:cancel]))))
+      (assert (= (inc (count (:past base))) (count (:past commit))))
+      (assert (= (xy base) (xy (drag/step commit [:undo]))))))
+  (println "Shift drag: both modes, modifier release, cancel and undo passed"))

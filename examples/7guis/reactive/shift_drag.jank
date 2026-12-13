@@ -1,0 +1,19 @@
+(ns reactive.shift-drag
+  "Optional Circle Drawer change: constrain the larger displacement axis
+   while Shift is held (horizontal on ties). No change to undo history
+   or either drag mode."
+  (:require [reactive.circles :as r] [support.effects :as fx] [cljn-qt.core :as qt]))
+
+(defn move-command [{:keys [x y modifiers]}]
+  [(if (contains? modifiers :shift) :axis-hover :hover) x y])
+
+(defn step [h [op x y :as cmd]]
+  (if (= op :axis-hover)
+    (if-let [[sx sy] (get-in h [:drag :from])]
+      (let [dx (- x sx) dy (- y sy)]
+        (r/step h (if (>= (* dx dx) (* dy dy)) [:hover x sy] [:hover sx y])))
+      (r/step h [:hover x y]))
+    (r/step h cmd)))
+
+(defn -main [& _]
+  (qt/run! #(r/open! (fx/runner r/kinds) {:step step :move-command move-command})))
