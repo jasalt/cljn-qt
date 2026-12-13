@@ -62,25 +62,36 @@ Each note records the question, the check that answers it, the measurements and 
 
 Background is in [`docs/research/`](../../docs/research/README.md): the literature record, the reactive reading and the two reviewed proposals. "#N" refers to the archived GitHub issues in [`docs/github-issues/`](../../docs/github-issues/README.md); open work is tracked in beads (`bd ready`).
 
-## Findings for cljn-qt
+## What 7GUIs changed in cljn-qt
 
-Measured with the examples here. Line counts are non-blank, non-comment lines per file, namespace docstring included, `domain/` and `support/` excluded: Counter 13/17 (handles/mounted), Temperature 15/18, Flight 31/33, Timer 31/33, CRUD 65/80. On these small tasks, the mounted versions are not shorter. Their gain is that derived properties cannot be left stale, while user-owned state at the Qt boundary still needs explicit care.
+Line counts (non-blank, non-comment, namespace docstring included, `domain/` and `support/` excluded), handles/mounted: Counter 13/17, Temperature 15/18, Flight 31/33, Timer 31/33, CRUD 65/80. On these small tasks the mounted versions are not shorter; their gain is that derived properties can't go stale. User-owned state at the Qt boundary still needs explicit care.
 
-1. **Fixed: subclass properties shadowed by base declarations.** `(qt/set! dialog :modal true)` threw "read-only": `QWidget` declares a read-only `modal` and `QDialog` redeclares it writable, but reflection kept the first declaration. `core.jank` now keeps the last, as Qt does; `smoke_test` covers it.
-2. **Item population was the main gap.** Combo items, list items and table cells all needed `native/with` or a `cpp/raw` helper. **Added:** a `ui` `:items` prop and `qt/set-items!` for `QComboBox`/`QListWidget` texts (`cljn-qt-sas.2`). The flight variants, the agenda, workbench and replay viewer (now in `examples/experimental`) and handles CRUD no longer touch `QComboBox`/`QListWidget` natively. Tables remain. CRUD's mounted list needs an example-specific watch, a model and a re-entrancy flag. A declarative `:items` prop for combos and lists, plus a table model (`cljn-qt.model` is list-only), would remove most native code here. The example-local [`support.table-model`](support/table_model.jank) (about 60 lines of C++) is enough for `pull.cells`. It takes a fixed size and two roles. A library version would need `cljn-qt.model`'s row operations for both axes before a second user justifies it.
-3. **Non-QObject handles.** `QTableWidgetItem` is not a `QObject`, so it has no id; Cells needs about 20 lines of C++ to read and write cell text. A table model avoids items altogether, as `pull.cells` shows.
-4. **Quiet writes.** `qt/set-quiet!` covers properties, but repopulating a list (`clear`, `addItems`, `setCurrentRow`) needs a `blockSignals` around several native calls. **Added:** `(qt/quietly id f)` (`cljn-qt-sas.2`); handles CRUD's `fill-list!` is now `set-items!` and a `:current-row` write inside it.
-5. **Effects beside a mount.** Mounted Timer and CRUD attach a `QTimer` or model to `ui/root` themselves, outside the view. A mount option for owned effects with cleanup, or keyed non-widget children, would make the ownership explicit. The example-local [`support.effects`](support/effects.jank) (#3) does this for three consumers. It made their lifetimes checkable but did not shorten them, so it stays out of the library for now (see [Owned effects](notes/effects.md#owned-effects)).
-6. **Painting.** Circle Drawer needs ellipses and fills; polylines approximate them.
-7. **Slots.** Starting a `QTimer` needed `native/with` and `cpp/.start`, because reflection reached properties and signals, not slots. **Added:** `qt/invoke!` calls public slots and `Q_INVOKABLE`s by keyword or signature, with argument conversion and overload choice by value (`cljn-qt-sas.1`). Every Timer, the effect runner, search and the fade start their `QTimer` or animation with `(qt/invoke! t :start)`. Non-slot member functions such as `QComboBox::addItems` still need `native/with`.
-8. **Testing.** User-level input helpers belonged in the library's test support. **Added:** [`cljn-qt.test`](../../docs/qt-api/test.md) (`cljn-qt-sas.3`). [`checks/user.jank`](checks/user.jank) now re-exports it and keeps only the item-model tester (Qt6Test) and run helpers. Keys go by `Qt::Key` name with modifiers, and mouse events take modifiers. Qt 6 delegates commit on Return through a queued call, so a synchronous check must process events after the key press. `type!` replaces a field's text in one edit; `keys!` sends one key press per character at the cursor, which the Temperature check uses to show that a mounted render keeps the cursor and that every prefix (`-`, `-4`) is handled.
-9. **Provenance.** Spin boxes, sliders and check boxes have no user-only signal. `qt/set-quiet!` hides writes from every listener, so it is wrong when anything else observes the widget. `mount!` writes with `qt/set!` and can't mark its writes. In mounted views, comparing each signal with the rendered value worked for both widget kinds in [Resize](../experimental/constraints/README.md), with no library change.
+Added or fixed in the library because a task needed it:
+
+| Need | Change |
+|---|---|
+| `(qt/set! dialog :modal true)` threw "read-only": reflection kept `QWidget`'s read-only `modal` over `QDialog`'s writable one. | Properties keep the last declaration, as Qt does. |
+| Combo and list items needed `native/with` or `cpp/raw`. | `ui` `:items` prop and `qt/set-items!` (`cljn-qt-sas.2`). |
+| Repopulating a list needed `blockSignals` around several native calls. | `(qt/quietly id f)` (`cljn-qt-sas.2`). |
+| Starting a `QTimer` needed `native/with`: reflection reached properties and signals, not slots. | `qt/invoke!` for public slots and `Q_INVOKABLE`s (`cljn-qt-sas.1`). |
+| Every check reimplemented user input. | [`cljn-qt.test`](../../docs/qt-api/test.md) (`cljn-qt-sas.3`). |
+| Event maps cost about 0.3 ms per event, against about 3 µs of Circle Drawer domain work ([handler cost](notes/effects.md#handler-cost-on-high-frequency-input)). | Cached type and key keywords: a no-op handler costs about 7 µs (`cljn-qt-sas.4`). |
+| A `qt/later!` still pending when the loop stopped crashed at exit ([owned effects](notes/effects.md#owned-effects)). | Delayed jobs use a self-deleting, unparented `QTimer`. |
+| CRUD needed to move rows, not reset the model (#4). | `model/move!`. |
+
+Open gaps, each waiting for a second user:
+
+- **Tables.** `QTableWidgetItem` isn't a `QObject`, so Cells needs about 20 lines of C++ for cell text. A table model avoids items: the example-local [`support.table-model`](support/table_model.jank) (about 60 lines) is enough for `pull.cells`, but `cljn-qt.model` is list-only.
+- **Effects beside a mount.** Mounted Timer and CRUD attach a `QTimer` or model to `ui/root` outside the view. The example-local [`support.effects`](support/effects.jank) makes three lifetimes checkable but doesn't shorten them.
+- **Provenance.** Spin boxes, sliders and check boxes have no user-only signal, and `qt/set-quiet!` hides writes from every listener. Comparing each signal with the rendered value works in mounted views ([constraints](../experimental/constraints/README.md)).
+- **Painting.** No ellipses or fills; Circle Drawer approximates them with polylines.
+- **Non-slot member functions** such as `QComboBox::addItems` still need `native/with`.
 
 ## Not implemented yet
 
-- **Mounted Circle Drawer and Cells.** In both, most of the state is in a non-child Qt object: the canvas painting and menu, or table items. A mounted version would mostly duplicate `handles/` around a `ui/mount!` shell without better table-item and mount-owned effect support (the existing list model does not cover either task) (findings 2, 3 and 5).
-- **A general signals/events library.** The `reactive/` experiments are deliberately separate and example-local. None needed `hold`/`snapshot` adapters, and none of them shrank the wiring enough to justify one. The likeliest API candidate is a fold-commands pattern for windows with modal sub-interactions. The row-move operation for `cljn-qt.model` is now `model/move!` (#4). Representing the count with an atom does not require REScala.
-- `defclass :generated` widgets, `:moc` objects and the `:runtime` backend are alternatives for virtual overrides and Qt-visible properties. None of the tasks needs them yet.
+- **Mounted Circle Drawer and Cells.** Most of their state is in a non-child Qt object (canvas and menu, or table items), so a mounted version would mostly wrap `handles/` until tables and mount-owned effects exist.
+- **A general signals/events library.** None of the `reactive/` experiments needed `hold`/`snapshot` adapters or shrank enough to justify one. The likeliest candidate is a fold-commands pattern for windows with modal sub-interactions.
+- **Class backends** (`defclass :generated`, `:moc`, `:runtime`): no task needs virtual overrides or Qt-visible properties yet.
 
 API references: [core](../../docs/qt-api/core.md), [declarative UI](../../docs/qt-api/ui.md), [typed native access](../../docs/qt-api/native.md), [model](../../docs/qt-api/model.md), [paint](../../docs/qt-api/paint.md), [class backends](../../docs/qt-api/class.md).
 
