@@ -439,6 +439,61 @@ What `cljn-qt.task` already guarantees, and the example didn't have to add: sile
 
 On the open question of flushable promises: the per-request gates made the reply order deterministic without fake promises. What the checks still lack is a way to wait until every delivery has run. They poll the native in-flight counter and then wait 50 ms for the queued deliveries. A task-level "await quiescence" would remove that wait. It hasn't been added, because one consumer doesn't justify it.
 
+**Identified graphical fragments** (beads `cljn-qt-cpl.2`, [prompt](todo-loa.md), after Loa; [`domain.circle-fragments`](domain/circle_fragments.jank), [`reactive.circle-fragments`](reactive/circle_fragments.jank), [`checks.circle-fragments`](checks/circle_fragments.jank); [`domain.agenda-view`](domain/agenda_view.jank), [`reactive.agenda-fragments`](reactive/agenda_fragments.jank), [`checks.agenda-fragments`](checks/agenda_fragments.jank)). The question: can a pure projection produce fragments whose hit targets map to stable domain ids, so painting and picking share one view description? The baseline is `reactive.circles`. The one experimental factor is the picking rule: `domain.circles/nearest` (closest centre) against the topmost fragment in paint order. Everything else stays as it is: history, drag modes, the menu target, the dialog and the Qt wiring (`reactive.circles/open!` with `:history` and `:draw`).
+
+A fragment has three identities, kept apart:
+- `:fragment/id` names the visual occurrence: `[:circle 3]`, or for the agenda `[:item 3]`, `[:origin 3]` (the place a dragged item left) and `[:slot day k]`.
+- `:domain/id` is the id that domain commands use.
+- `:target` is what dispatch receives (`{:kind :circle :id 3}`, `{:kind :empty-slot :day 1 :slot 9 :time 270}`). It is nil for decoration such as the background, guides and the drag origin.
+
+A fragment's geometry (centre and radius, or a half-open rect) is the only input both to its paint commands and to its hit test. Its `:z` is its index in paint order.
+
+Shared domain changes (two commits, each run against the existing Circle checks):
+- `domain.circles/hit` is a multimethod on the history's `:pick`. The default is `nearest`, so `reactive.circles`, `handles.circles` and their checks don't change.
+- `:z-order :raise-on-drag` (Loa's `Hand`) raises the pressed circle at press, but only if a circle above it overlaps it. This prevents undo entries for z-changes nobody can see.
+- The raise belongs to the drag. On release it commits as one undo step together with the move, even a zero-length one. Escape and leaving the canvas restore both the position and the order. In continuous mode, the raise is applied to `:present` during the drag and is undone on cancel, like the position.
+
+Policies:
+- **Circle target removal.** A menu target or drag holds an id. When undo removes that circle, `:adjust` starts nothing, and no other circle takes its place.
+- **Agenda target removal.** Every agenda command except hover, release and Escape first cancels an active drag. A Remove or a day switch mid-drag therefore never moves an item, and a late release does nothing. `domain.agenda` still owns items, values, structural edits and solving. The view only reads solved values. The view's step adds an interaction (press on an item to select and lift it, release to move it to the index its fragment's position implies, press on an empty slot to append an item ending there). No agenda transition changed.
+
+What differs observably from geometric picking:
+- In `reactive.circles`, circles are transparent outlines, so no circle is visibly on top and nearest-centre picking isn't wrong.
+- The difference appears once painting is opaque. The fragment variant paints white disks.
+- Pixel probe: at points inside two overlapping circles, the fragment variant selects circle 1, and its selection fill is the pixel colour at all four probe points. The control paints the same opaque fragments but picks with `nearest`. It selected circle 0 at 106,100, where the rendered pixel is circle 1's white.
+- Over the states that 11 overlap-heavy traces reach, the two rules disagree at 1,227 probe points.
+- On 17 traces (the prefix plus seeded suffixes, plus the overlap-heavy ones), the command laws of `support.circle-laws` hold in both drag modes. Both modes show identical circles and committed histories after every command. The GUI replays the first five against the oracle in both modes.
+
+Mutants and what catches them:
+- **Bottom-first hit test:** the Circle picking checks and the Agenda cancellation-policy checks.
+- **Paint order out of step with hit order:** `paint-follows-fragments!`.
+- **Cancel that keeps the raise:** `support.circle-laws` (`:interrupt-preserves` on `:cancel`).
+- **Agenda hit geometry shifted 4 px from paint:** the Agenda picking checks.
+
+The two "target by vector position" controls (a raise, and an agenda removal) show that a position names another object afterwards. Neither implementation stores positions, so these controls demonstrate the hazard; they don't catch a bug.
+
+Agenda checks:
+- Item rects equal the solved start..end (sorted, since an edit can make a duration negative). Paint stays inside each fragment's rect, and anything pickable is painted, including a 1-unit item.
+- Where a negative duration makes items overlap, the later item is drawn on top and is the one picked.
+- 30 seeded traces of 60 view commands (1,800 steps, 97 obsolete adjacencies) check `holds?`, the obsolete-adjacency property of `checks.agenda`, that days not shown are untouched, and that a drag or selection never names a missing item.
+- The Qt check samples rendered pixels, then drags to reorder and tests Escape, Remove and a day switch mid-drag, and insertion through an empty slot.
+
+Cost:
+- `domain.circles`: 62 added lines.
+- Circle variant: 121 domain lines and 17 wiring lines.
+- Agenda view: 206 domain lines and 52 wiring lines.
+
+The projection is recomputed on each paint and each pointer event. Circle shares one cached layout per circle vector, checked against `layout` as the oracle: hovering reuses it, with 0 layouts over 20 moves. The agenda has no cache: a fresh projection is the oracle, and no incremental projection was attempted.
+
+**No `support.fragments`.** The two consumers share only `fragment-at` (topmost containing fragment, 2 lines) and `by-id` (1 line). Hit shapes, layout, paint and interaction all differ. Extracting them would be manufactured reuse, which is a negative result for a library. No new public cljn-qt API either: `cljn-qt.paint` has no fill, so both variants fill with wide polylines, and that was enough.
+
+Limitations:
+- No incremental projection or retained scene.
+- Fragments aren't nested (Loa's anchors).
+- Circle Drawer has no delete, so "removal" is undo of a creation.
+- The agenda's selection is view state and isn't kept across day switches.
+- The agenda has no undo.
+
 ## Reactive experiments
 
 Each `reactive.*` namespace reuses the domain and, where possible, the baseline's widgets, so the diff is the propagation strategy. Each check targets the interaction that distinguishes it.

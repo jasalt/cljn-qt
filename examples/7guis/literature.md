@@ -47,6 +47,7 @@ On 2026-12-12 we ran 18 searches through the consensus.app API, starting from th
 | Blouin & Jézéquel, *Interacto*, TSE 2021, [arXiv](https://arxiv.org/abs/2105.13428) | interactions → undoable commands, #9 | full |
 | Appert & Beaudouin-Lafon, *SwingStates*, SPE 2007, [doi](https://doi.org/10.1002/spe.867) | interaction state machines, #9 | full |
 | Blanch & Beaudouin-Lafon, *HsmTk*, AVI 2006, [doi](https://doi.org/10.1145/1133265.1133275) | #9 | abstract |
+| Beaudoux, Clavreul, Blouin, Yang, Barais & Jézéquel, *Specifying and Running Rich Graphical Components with Loa*, EICS 2012, pp. 169–178, ISBN 978-1-4503-1168-7 (local copy; DOI not checked) | identified fragments, `cljn-qt-cpl.2` | full |
 | Motara, *A software pattern for complex interruptible interactions*, 2026, [doi](https://doi.org/10.2139/ssrn.7592570) | #9 | abstract |
 | Grolaux, Nguyen & Vanderdonckt, *Async/await is an Effective Paradigm for Event Management of User Interfaces*, 2026, [doi](https://doi.org/10.1145/3807968.3810928) | #9, skipped | abstract |
 | Bock et al., *Concrete and Abstract Cost Semantics for Spreadsheets*, ITU TR-2018-203, [pdf](https://vbn.aau.dk/ws/files/302792485/ITU_TR_2018_203_1_.pdf) | recalculation cost, #2 | full |
@@ -138,6 +139,12 @@ On 2026-12-12 we ran 18 searches through the consensus.app API, starting from th
   In both, the command enters history only on `end`.
 - *Drawback in their large case study (LaTeXDraw):* complex binders need temporary variables shared across routines. Interacto complements data binding rather than replacing it.
 - *For #9:* this names the design choice. Circle Drawer's existing preview kept outside history is the "end-only" mode; continuous plus undo-on-cancel is the alternative. Compare the two on the cancel check. Interacto binders attach to arbitrary widgets; cljn-qt's event filter allows the same, so run the machine on a stock widget as well as on the canvas.
+
+**Loa 2012.**
+- *Templates become fragments.* A template class (e.g. `Stamp`) is instantiated into a DOM fragment, and its anchors are bound to observable containers. Adding to a collection container instantiates one child fragment per element.
+- *Collection projection and reverse mapping.* `c.stamps ::= … .teachings.map(T2S)` binds a domain collection to fragments. `s.rmap(T2S)` maps a picked fragment back to the domain object it came from. Its `Hand` interactor picks a `Stamp`, raises it (`calendar.stamps += s`, "put s on the top"), and edits the teaching through `rmap`.
+- *How it differs from Interacto:* the interactor lifecycle (Begin/Do/End/Abort, undo data) is Malai's and close to Interacto's, which #9 already covers. What Loa adds is the identified projection, so picking returns a domain object rather than a position.
+- *For `cljn-qt-cpl.2`:* the projection here is a pure function from state to a fragment vector, not bound containers. `:target` plays the part of `rmap`. Raise-on-drag is taken from `Hand` and committed with the move. Nested anchors and SVG templates are out of scope.
 
 **SwingStates 2007.**
 - *Worked example:* press-drag-release that moves a shape if pressed on one, otherwise pans. Adding a Shift-constrained move means one new state, against changes to three handlers plus a global variable.
