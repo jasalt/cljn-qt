@@ -5,69 +5,54 @@
    that an edit whose dependents are scrolled out of view evaluates none
    of them until they are shown."
   (:require [pull.cells :as pc] [checks.user :as u] [domain.cells :as cells]
-            [support.table-model :as tm] [cljn-qt.core :as qt] [cljn-qt.native :as n]))
+            [support.table-model :as tm] [cljn-qt.core :as qt] [cljn-qt.native :as n])
+  (:include "QApplication"))
 
 (n/defnative QAbstractItemView)
-(n/defnative QTableView)
 
-(cpp/raw "#include <QTableView>
-#include <QAbstractItemModel>
-#include <QScrollBar>
-#include <QApplication>
-#ifndef SEVENGUIS_CELLS_VIEW
-#define SEVENGUIS_CELLS_VIEW
-namespace sevenguis_cells_view {
-inline QTableView *view(long long id) { return qobject_cast<QTableView *>(jqt::object(id)); }
-inline jqt::object_ref shown(long long id, int row, int col) {
-  auto *m{ view(id)->model() };
-  return jqt::str(m->data(m->index(row, col), Qt::DisplayRole).toString());
-}
-inline long long open_editor(long long id, int row, int col) {
-  auto *v{ view(id) };
-  auto const i{ v->model()->index(row, col) };
-  v->setCurrentIndex(i);
-  v->edit(i);
-  auto *w{ v->indexWidget(i) };
-  return w ? jqt::id_of(w) : 0;
-}
-// Paint the viewport now, as an exposed window would.
-inline void paint(long long id) {
-  auto *v{ view(id) };
-  v->viewport()->repaint();
-  QApplication::processEvents();
-}
-inline void scroll_to(long long id, int row, int col) {
-  auto *v{ view(id) };
-  v->scrollTo(v->model()->index(row, col), QAbstractItemView::PositionAtTop);
-  QApplication::processEvents();
-}
-inline bool visible(long long id, int row, int col) {
-  auto *v{ view(id) };
-  auto const r{ v->visualRect(v->model()->index(row, col)) };
-  return r.isValid() && v->viewport()->rect().intersects(r);
-}
-}
-#endif
-")
+(defmacro ^:private index
+  "Model index of cell [col row] in view pointer v. A macro: a native pointer
+   can't be passed to a fn."
+  [v cell]
+  `(let [[col# row#] ~cell]
+     (cpp/.index (cpp/.model ~v) (cpp/cast cpp/int row#) (cpp/cast cpp/int col#))))
 
-(defn- shown [view [col row]]
-  (qt/gui #(cpp/sevenguis_cells_view.shown (cpp/cast cpp/long view) (cpp/cast cpp/int row) (cpp/cast cpp/int col))))
+(defn- shown [view cell]
+  (n/with [v QAbstractItemView view]
+    (cpp/jqt.str (cpp/.toString (cpp/.data (cpp/.model v) (index v cell) cpp/Qt.DisplayRole)))))
 
-(defn- open-editor! [view [col row]]
-  (let [id (qt/gui #(cpp/sevenguis_cells_view.open_editor (cpp/cast cpp/long view) (cpp/cast cpp/int row) (cpp/cast cpp/int col)))]
-    (when (zero? id) (throw (ex-info "check: no editor" {:cell [col row]})))
-    id))
+(defn- open-editor! [view cell]
+  (or (n/with [v QAbstractItemView view]
+        (let [i (index v cell)]
+          (cpp/.setCurrentIndex v i)
+          (cpp/.edit v i)
+          (let [w (cpp/.indexWidget v i)]
+            (when-not (= cpp/nullptr w) (cpp/jqt.id_of w)))))
+      (throw (ex-info "check: no editor" {:cell cell}))))
 
 (defn- edit! [view cell text]
   (let [editor (open-editor! view cell)]
     (u/type! editor text)
     (u/key! editor :return)))
 
-(defn- paint! [view] (qt/gui #(cpp/sevenguis_cells_view.paint (cpp/cast cpp/long view))))
-(defn- scroll-to! [view [col row]]
-  (qt/gui #(cpp/sevenguis_cells_view.scroll_to (cpp/cast cpp/long view) (cpp/cast cpp/int row) (cpp/cast cpp/int col))))
-(defn- visible? [view [col row]]
-  (qt/gui #(cpp/sevenguis_cells_view.visible (cpp/cast cpp/long view) (cpp/cast cpp/int row) (cpp/cast cpp/int col))))
+(defn- paint!
+  "Paint the viewport now, as an exposed window would."
+  [view]
+  (n/with [v QAbstractItemView view]
+    (cpp/.repaint (cpp/.viewport v))
+    (cpp/QApplication.processEvents)
+    nil))
+
+(defn- scroll-to! [view cell]
+  (n/with [v QAbstractItemView view]
+    (cpp/.scrollTo v (index v cell) cpp/QAbstractItemView.PositionAtTop)
+    (cpp/QApplication.processEvents)
+    nil))
+
+(defn- visible? [view cell]
+  (n/with [v QAbstractItemView view]
+    (let [r (cpp/.visualRect v (index v cell))]
+      (and (cpp/.isValid r) (cpp/.intersects (cpp/.rect (cpp/.viewport v)) r)))))
 
 (defn- evaluations [st cell] (get-in @st [:stats :evaluations cell] 0))
 
