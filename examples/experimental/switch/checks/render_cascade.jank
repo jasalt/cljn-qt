@@ -1,0 +1,31 @@
+(ns checks.render-cascade
+  "No render triggers a render (Willow's third check, moved here from the
+   7GUIs checks.render-cascade with this experiment): each input may cause
+   at most one render, and settling again must cause none."
+  (:require [mounted.switch :as switch] [support.user :as su] [cljn-qt.test :as u]
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+
+(defn- w [mount name] (u/find! (ui/root mount) name))
+(defn- renders [m] (:renders (ui/stats m)))
+
+(def inputs
+  [#(u/click! (w % "click")) #(u/click! (w % "toggle")) #(u/click! (w % "bump-b")) #(u/click! (w % "toggle"))])
+
+(defn -main [& _]
+  (su/run-check! "Switch (mounted): no render triggers a render"
+    (fn [done]
+      (let [m (switch/open!) log (atom [])]
+        (su/steps! 30
+          (mapcat (fn [input]
+                    [#(do (swap! log conj {:before (renders m)}) (input m))
+                     #(swap! log update (dec (count @log)) assoc :settled (renders m))
+                     #(swap! log update (dec (count @log)) assoc :again (renders m))])
+                  inputs)
+          #(let [per-input (mapv (fn [{:keys [before settled]}] (- settled before)) @log)
+                 extra (mapv (fn [{:keys [settled again]}] (- again settled)) @log)]
+             (println "   renders per input" per-input)
+             (assert (every? (fn [n] (<= n 1)) per-input) (str "an input caused " per-input " renders"))
+             (assert (every? zero? extra) (str "a render caused a render " extra))
+             (assert (pos? (reduce + per-input)) "inputs rendered nothing; check is vacuous")
+             (ui/unmount! m)
+             (done)))))))

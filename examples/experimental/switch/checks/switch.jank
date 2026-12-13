@@ -12,7 +12,7 @@
    in between) changes A's count. Domain only: the GUIs run Czaplicki's
    fixed script, not the seeded run."
   (:require [domain.switch :as s] [mounted.switch :as m] [handles.switch :as h]
-            [checks.user :as u] [support.trace :as tr] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+            [support.user :as su] [cljn-qt.test :as u] [support.trace :as tr] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
 (def expected {:reset 0 :pause 5 :history 10})
 
@@ -79,7 +79,7 @@
     (let [mount (m/open! policy)
           root (ui/root mount)
           a-widgets (atom nil)]
-      (u/steps! 10
+      (su/steps! 10
         (concat (czaplicki-steps root a-widgets)
                 [(fn [])
                  #(do (cpp/jqt.drain_deletes)
@@ -94,7 +94,7 @@
 
 (defn- run-handles [done]
   (let [win (h/open!) a-widgets (atom nil)]
-    (u/steps! 10
+    (su/steps! 10
       (concat (czaplicki-steps win a-widgets)
               [#(do (cpp/jqt.drain_deletes)
                     (assert (= "0" (text win "count-a")))
@@ -104,5 +104,5 @@
 
 (defn -main [& _]
   (check-domain)
-  (u/run-check! "Switch: reset, pause, history"
+  (su/run-check! "Switch: reset, pause, history"
     (fn [done] (run-mounted [:reset :pause :history] #(run-handles done)))))
