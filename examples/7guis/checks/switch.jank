@@ -8,13 +8,40 @@
    switching back. Also: history's state is one number per counter, not
    a log, and duplicate gives two counters that diverge."
   (:require [domain.switch :as s] [mounted.switch :as m] [handles.switch :as h]
-            [checks.user :as u] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+            [checks.user :as u] [support.trace :as tr] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
 (def expected {:reset 0 :pause 5 :history 10})
+
+(defn- preserves-checks
+  "G preserves P (ChimpCheck) with support.trace/preserves, at every
+   state of a seeded run: G is switching out and back with nothing in
+   between, P is the switched counter's count. Pause and history
+   preserve it; reset doesn't, unless it was already 0. With clicks in
+   between (Czaplicki's G), only pause preserves it. Returns failures per
+   policy, so the check states which policies preserve what."
+  []
+  (let [round-trip #(s/step (s/step % [:toggle]) [:toggle])
+        clicked #(reduce s/step % (concat [[:toggle]] (repeat 5 [:click]) [[:toggle]]))
+        a-count #(get-in % [:counts :a])
+        events (fn [policy] (tr/generate 7 40 (s/initial policy)
+                                         (fn [x _] (tr/pick x [[:click] [:click] [:bump :a] [:bump :b] [:toggle]]))
+                                         s/step))
+        broken (fn [policy g]
+                 (count (keep #(when (:a (:shown %)) (tr/preserves :count a-count g %))
+                              (reductions s/step (s/initial policy) (events policy)))))]
+    (into {} (for [policy (keys expected)]
+               [policy {:round-trip (broken policy round-trip) :czaplicki (broken policy clicked)}]))))
 
 (defn- check-domain []
   (doseq [[policy n] expected]
     (assert (= n (get-in (s/run policy s/czaplicki) [:counts :a])) (str policy)))
+  ;; preserves: states where switching away and back changes A's count.
+  (let [r (preserves-checks)]
+    (println "   states where G breaks 'A's count is preserved':" (pr-str r))
+    (assert (= 0 (get-in r [:pause :round-trip]) (get-in r [:history :round-trip])) (pr-str r))
+    (assert (pos? (get-in r [:reset :round-trip])) "reset loses the count")
+    (assert (= 0 (get-in r [:pause :czaplicki])) (pr-str r))
+    (assert (pos? (get-in r [:history :czaplicki])) "history counts clicks while hidden"))
   ;; B, shown while A is out, saw five clicks under every policy but
   ;; reset, where it was itself reset when A came back.
   (assert (= {:reset 0 :pause 5 :history 10}
