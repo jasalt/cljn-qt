@@ -1,0 +1,103 @@
+(ns search.window
+  "The window shared by the three search wirings (search.direct,
+   search.latest, search.effects), so they differ only in how requests run
+   and stop. One atom, folded by domain.search/step; the view is mounted.
+
+   A wiring passes (attach! app) which receives the app map after the
+   window exists. It must arrange for [:fire g] after each edit's debounce
+   and for completions of the requests that appear in :outstanding. Each
+   task the wiring starts reports to (started! app n) and, once, from its
+   :on-finished, to (finished! app n status).
+
+   Window stats (atom :stats): domain steps, commands by kind, tasks
+   started, cleanups per request, steps after close (must stay 0), and the
+   latency from the last edit to each change of the shown result."
+  (:require [domain.search :as s] [support.clock :refer [now-seconds]]
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
+
+(defn view [state send!]
+  (let [st @state
+        {:keys [matches]} (:shown st)]
+    [:QWidget {:layout :vbox :window-title (str "Search (" (name (:policy st)) ")")}
+     [:QLineEdit {:object-name "query" :text (:text st) :placeholder-text "Search words"
+                  :on {:text-edited #(send! [:edit %])}}]
+     [:QProgressBar {:object-name "progress" :maximum 100 :text-visible false
+                     :value (long (* 100 (s/progress st)))}]
+     [:QLabel {:object-name "status" :text (s/status-text st)}]
+     [:QLabel {:object-name "matches" :text (clojure.string/join " " matches)}]
+     [:QLabel {:object-name "log" :text (s/log-text st)}]]))
+
+(defn- record [stats old new command t]
+  (let [stats (-> stats
+                  (update :steps inc)
+                  (update-in [:commands (first command)] (fnil inc 0)))
+        stats (if (= :edit (first command)) (assoc stats :last-edit t) stats)]
+    (if (and (not= (:shown old) (:shown new)) (:shown new) (:last-edit stats))
+      (update stats :latencies conj (- t (:last-edit stats)))
+      stats)))
+
+(defn open!
+  "opts: :policy, :debounce-ms, :max-outstanding (domain.search), :service
+   (support.dictionary), :step (default domain.search/step, for negative
+   controls). attach! wires requests. Returns the app map."
+  [opts attach!]
+  (let [state (atom (s/initial opts))
+        step-fn (or (:step opts) s/step)
+        stats (atom {:steps 0 :commands {} :started 0 :cleanups {} :after-close 0
+                     :latencies [] :last-edit nil})
+        closed (atom false)
+        send! (fn [command]
+                (when @closed (swap! stats update :after-close inc))
+                (let [[old new] (swap-vals! state step-fn command)]
+                  (swap! stats record old new command (now-seconds)))
+                nil)
+        mount (ui/mount! nil #(view state send!) {:watch [state]})
+        root (ui/root mount)
+        app {:mount mount :root root :state state :send! send! :stats stats
+             :service (:service opts) :closed closed}]
+    (swap! qt/forget-hooks assoc [::window root]
+           (fn [id] (when (= id root)
+                      (reset! closed true)
+                      (swap! qt/forget-hooks dissoc [::window root]))))
+    (attach! app)
+    (qt/show! root)
+    app))
+
+(defn started! [app n] (swap! (:stats app) update :started inc) nil)
+
+(defn finished! [app n status]
+  (swap! (:stats app) update-in [:cleanups n] (fnil conj []) status)
+  nil)
+
+(defn close! [app]
+  (ui/unmount! (:mount app))
+  (cpp/jqt.drain_deletes)
+  nil)
+
+(defn debouncer
+  "A single-shot QTimer parented to owner. (arm! g) restarts it; when it
+   runs out it sends [:fire g] for the generation armed last. Destroying
+   the owner destroys it, so a pending debounce never fires after close."
+  [owner ms send!]
+  (let [t (qt/make :QTimer {:interval ms :single-shot true} owner)
+        armed (atom nil)]
+    (qt/on! t :timeout #(send! [:fire @armed]))
+    (fn [g]
+      (reset! armed g)
+      (n/with [q QTimer t] (cpp/.start q)))))
+
+(defn new-requests
+  "Requests outstanding in new but not in old: {n query}."
+  [old new]
+  (into {} (keep (fn [[n r]] (when-not (contains? (:outstanding old) n) [n (:query r)])))
+        (:outstanding new)))
+
+(defn callbacks
+  "task/start! callbacks for request n delivering into app."
+  [app n]
+  (let [send! (:send! app)]
+    {:owner (:root app)
+     :on-progress (fn [x] (send! [:progress n x]))
+     :on-done (fn [r] (send! [:reply n r]))
+     :on-error (fn [e] (send! [:failed n (ex-message e)]))
+     :on-finished (fn [status] (finished! app n status))}))

@@ -1,0 +1,23 @@
+(ns search.direct
+  "Search wiring 1: one task/start! per issued request, with :owner, never
+   cancelled. Stale replies still arrive and domain.search drops them, so
+   abandoned work runs to the end. The debounce is a single-shot QTimer
+   parented to the window."
+  (:require [search.window :as w] [support.dictionary :as dict]
+            [cljn-qt.core :as qt] [cljn-qt.task :as task]))
+
+(defn attach! [{:keys [root state send! service] :as app}]
+  (let [arm! (w/debouncer root (:debounce-ms @state) send!)]
+    (add-watch state ::direct
+               (fn [_ _ old new]
+                 (when (not= (:gen old) (:gen new)) (arm! (:gen new)))
+                 (doseq [[n q] (sort (w/new-requests old new))]
+                   (w/started! app n)
+                   (task/start! (dict/job service n q) (w/callbacks app n)))))))
+
+(defn open!
+  ([] (open! {}))
+  ([opts] (w/open! (merge {:service (dict/service)} opts) attach!)))
+
+(defn -main [& _]
+  (qt/run! #(open! {:service (dict/service {:latency-ms 300 :cooperative? true :passes 20})})))

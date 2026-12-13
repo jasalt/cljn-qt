@@ -1,0 +1,25 @@
+(ns search.latest
+  "Search wiring 2: one cljn-qt.task/latest slot per window; each issued
+   request goes through task/run!, which cancels the previous task. Fits
+   the :latest policy, where an edit abandons the older request anyway.
+   Under :every it cancels requests the domain still waits for, so the
+   log stalls: a recorded negative result, not a bug to fix here."
+  (:require [search.window :as w] [support.dictionary :as dict]
+            [cljn-qt.core :as qt] [cljn-qt.task :as task]))
+
+(defn attach! [{:keys [root state send! service] :as app}]
+  (let [arm! (w/debouncer root (:debounce-ms @state) send!)
+        slot (task/latest)]
+    (add-watch state ::latest
+               (fn [_ _ old new]
+                 (when (not= (:gen old) (:gen new)) (arm! (:gen new)))
+                 (doseq [[n q] (sort (w/new-requests old new))]
+                   (w/started! app n)
+                   (task/run! slot (dict/job service n q) (w/callbacks app n)))))))
+
+(defn open!
+  ([] (open! {}))
+  ([opts] (w/open! (merge {:service (dict/service)} opts) attach!)))
+
+(defn -main [& _]
+  (qt/run! #(open! {:service (dict/service {:latency-ms 300 :cooperative? true :passes 20})})))

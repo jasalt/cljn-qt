@@ -30,6 +30,6 @@ case ${1:-} in
     run "$1" ;;
   *)
     echo "usage: examples/7guis/run <approach>.<task> | checks" >&2
-    (cd "$here" && ls -1 */*.jank | sed 's/\.jank$//; s|/|.|; s/_/-/g' | grep -v '^domain\.\|^support\.\|^checks\.user$' | column) >&2
+    (cd "$here" && ls -1 */*.jank | sed 's/\.jank$//; s|/|.|; s/_/-/g' | grep -v '^domain\.\|^support\.\|^checks\.user$\|^search\.window$' | column) >&2
     exit 2 ;;
 esac

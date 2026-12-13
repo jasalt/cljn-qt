@@ -1,0 +1,42 @@
+(ns search.effects
+  "Search wiring 3: support.effects. domain.search/effects derives the
+   debounce and one search per outstanding request from state; the runner
+   starts what appears and stops what disappears. A stopped search is
+   task/cancel!ed, and the runner also drops any completion that arrives
+   after its effect stopped. The debounce spec carries the generation, so
+   an edit restarts it."
+  (:require [domain.search :as s] [search.window :as w] [support.dictionary :as dict]
+            [support.effects :as fx] [cljn-qt.core :as qt] [cljn-qt.task :as task]
+            [cljn-qt.native :as n]))
+
+(defn debounce
+  "Kind: a single-shot QTimer delivering [:fire gen] after ms."
+  [owner {:keys [gen ms]} deliver!]
+  (let [t (qt/make :QTimer {:interval ms :single-shot true} owner)]
+    (qt/on! t :timeout #(deliver! [:fire gen]))
+    (n/with [q QTimer t] (cpp/.start q))
+    #(qt/destroy! t)))
+
+(defn search
+  "Kind for app: a task for request n; stopping cancels it."
+  [app]
+  (fn [_owner {:keys [n query]} deliver!]
+    (w/started! app n)
+    (let [t (task/start! (dict/job (:service app) n query)
+                         (assoc (w/callbacks (assoc app :send! deliver!) n)
+                                :on-finished (fn [status] (w/finished! app n status))))]
+      #(task/cancel! t))))
+
+(defn attach! [{:keys [root state send!] :as app}]
+  (let [runner (fx/runner {:debounce debounce :search (search app)})]
+    (fx/bind! runner root state s/effects send!)
+    (swap! (:stats app) assoc :runner runner)))
+
+(defn runner-stats [app] (fx/stats (:runner @(:stats app))))
+
+(defn open!
+  ([] (open! {}))
+  ([opts] (w/open! (merge {:service (dict/service)} opts) attach!)))
+
+(defn -main [& _]
+  (qt/run! #(open! {:service (dict/service {:latency-ms 300 :cooperative? true :passes 20})})))
