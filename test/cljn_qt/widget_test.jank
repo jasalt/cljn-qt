@@ -2,19 +2,18 @@
   "defwidget: generated subclasses, handler conversion, fallback policy,
    error reporting and live redefinition. Public Qt headers only."
   (:require [cljn-qt.core :as qt]
+            [cljn-qt.native :as n]
+            [cljn-qt.test :as t]
             [cljn-qt.widget :as w])
-  (:include "cljn_qt/widget.hpp" "QMouseEvent" "QCoreApplication"))
+  (:include "cljn_qt/widget.hpp" "QAbstractItemModel"))
 
-(cpp/raw "namespace jqt_widget_test {
-inline void press(long long id, double x, double y) {
-  auto *o = jqt::object(id);
-  QMouseEvent e(QEvent::MouseButtonPress, QPointF(x, y), QPointF(x, y), Qt::LeftButton, Qt::LeftButton, Qt::ShiftModifier);
-  QCoreApplication::sendEvent(o, &e); }
-inline bool close(long long id) { return static_cast<QWidget *>(jqt::object(id))->close(); }
-inline int rows(long long id) { return jqt_widget::list(id)->rowCount(); }
-inline jqt::object_ref value(long long id, int row) {
-  auto *m = jqt_widget::list(id);
-  return jqt::to_jank(m->data(m->index(row, 0), Qt::DisplayRole)); } }")
+(n/defnative QAbstractItemModel)
+
+(defn- close! [id] (n/with [w QWidget id] (cpp/.close w)))
+(defn- rows [id] (n/with [m QAbstractItemModel id] (cpp/.rowCount m)))
+(defn- value [id row]
+  (n/with [m QAbstractItemModel id]
+    (cpp/jqt.to_jank (cpp/.data m (cpp/.index m row 0) cpp/Qt.DisplayRole))))
 
 (defn hint [_id] {:width 120 :height 40})
 
@@ -92,7 +91,7 @@ inline bool unready_falls_back() {
         (qt/get p :size-hint))
       (assert (= [[:override :size-hint] [:override :size-hint]] @errors) (pr-str @errors))
       ;; Events arrive as qt/on-event! maps.
-      (cpp/jqt_widget_test.press p (cpp/cast cpp/double 3) (cpp/cast cpp/double 4))
+      (t/mouse! p :press 3 4 :left {:modifiers #{:shift}})
       (let [e (last @seen)]
         (assert (= [:mouse-button-press 3.0 4.0 :left #{:shift}]
                    ((juxt :type :x :y :button :modifiers) e)) (pr-str e)))
@@ -102,21 +101,21 @@ inline bool unready_falls_back() {
       (assert (some #(= {:type :resize :width 50} %) @seen) (pr-str @seen))
       ;; false vetoes a close.
       (qt/swap-state! p assoc :veto true)
-      (assert (not (cpp/jqt_widget_test.close p)))
+      (assert (not (close! p)))
       (assert (qt/get p :visible))
       (qt/swap-state! p assoc :veto false)
-      (assert (cpp/jqt_widget_test.close p))
+      (assert (close! p))
       ;; set-handlers! swaps declared handlers at runtime.
       (w/set-handlers! 'TestPanel {:size-hint (fn [_] {:width 1 :height 2})})
       (assert (= {:width 1 :height 2} (qt/get p :size-hint)))
       (w/set-handlers! 'TestPanel {:size-hint #'hint})
       ;; Generated list model; pure virtuals fall back to safe values.
       (let [m (qt/make :TestList {})]
-        (assert (= 2 (cpp/jqt_widget_test.rows m)))
-        (assert (= "b" (cpp/jqt_widget_test.value m 1)))
+        (assert (= 2 (rows m)))
+        (assert (= "b" (value m 1)))
         (reset! errors [])
         (with-redefs [items :not-a-vector]
-          (assert (= 0 (cpp/jqt_widget_test.rows m))))
+          (assert (= 0 (rows m))))
         (assert (= [[:override :row-count]] @errors))
         (qt/destroy! m))
       (qt/destroy! p)
