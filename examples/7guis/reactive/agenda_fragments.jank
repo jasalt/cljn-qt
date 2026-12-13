@@ -1,0 +1,52 @@
+(ns reactive.agenda-fragments
+  "Agenda through identified fragments (cljn-qt-cpl.2, second consumer).
+   A day combo box and a Remove button are standard controls; the canvas
+   paints domain.agenda-view/draw and sends pointer and key events as
+   commands to domain.agenda-view/step, which picks from the same
+   projection. A label shows the selected item's solved values."
+  (:require [domain.agenda-view :as v] [cljn-qt.core :as qt] [cljn-qt.native :as n]
+            [cljn-qt.ui :as ui] [cljn-qt.paint :as paint]))
+
+(defn- describe [s]
+  (if-let [id (:selected s)]
+    (let [vals (:values (v/agenda s))]
+      (str "item " id ": start " (vals [:s id]) ", duration " (vals [:d id]) ", end " (vals [:e id])))
+    (str "end " (get-in (v/agenda s) [:values :E]))))
+
+(defn open!
+  ([] (open! (atom v/initial)))
+  ([state]
+   (let [{:keys [root ids]} (ui/build
+           [:QWidget {:layout :vbox :window-title "Agenda"}
+            [:QWidget {:layout [:hbox {:margins 0}]}
+             [:QComboBox {:id :day :object-name "day"}]
+             [:QPushButton {:id :remove :object-name "remove" :text "Remove"}]
+             [:QLabel {:id :info :object-name "info" :stretch 1}]]])
+         canvas (paint/make (fn [_ _ _] (v/draw @state))
+                            {:object-name "canvas" :mouse-tracking true :focus-policy :click-focus
+                             :minimum-size {:width 360 :height (+ v/top v/horizon 10)}} root)
+         send! (fn [command] (swap! state v/step command))
+         render! (fn [s]
+                   (qt/set! (:remove ids) :enabled (some? (:selected s)))
+                   (qt/set! (:info ids) :text (describe s))
+                   (when (not= (:day s) (qt/get (:day ids) :current-index))
+                     (qt/set! (:day ids) :current-index (:day s)))
+                   (paint/update! canvas))]
+     (n/with [c QComboBox (:day ids)] (cpp/.addItems c v/day-names))
+     (qt/add! root canvas {:stretch 1})
+     (add-watch state ::ui (fn [_ _ old new] (when (not= old new) (render! new))))
+     (qt/on! (:day ids) :current-index-changed #(when (<= 0 %) (send! [:day %])))
+     (qt/on! (:remove ids) :clicked #(send! [:remove]))
+     (qt/on-event! canvas :mouse-move (fn [{:keys [x y]}] (send! [:hover x y]) nil))
+     (qt/on-event! canvas :mouse-button-press
+       (fn [{:keys [x y button]}] (when (= :left button) (send! [:press x y])) true))
+     (qt/on-event! canvas :mouse-button-release
+       (fn [{:keys [button]}] (when (= :left button) (send! [:release])) nil))
+     (qt/on-event! canvas :key-press
+       (fn [{:keys [key]}] (when (= :escape key) (send! [:cancel])) nil))
+     (qt/assoc-state! root :state state)
+     (render! @state)
+     (qt/show! root)
+     root)))
+
+(defn -main [& _] (qt/run! open!))

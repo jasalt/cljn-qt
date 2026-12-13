@@ -1,0 +1,206 @@
+(ns domain.agenda-view
+  "The agenda (domain.agenda) as identified graphical fragments, the
+   second consumer of the cljn-qt-cpl.2 experiment after
+   domain.circle-fragments. A view state holds one agenda per day and the
+   interaction; project turns it into fragments in paint order, from which
+   both paint commands and picking derive. domain.agenda stays the only
+   owner of item ids and order, start/duration/end, structural edits and
+   constraint solving: the projection reads solved values and never solves
+   or stores a second agenda.
+
+   Layout: one lane per shown day, time running down, one pixel per unit
+   from the top margin. An item spans its solved start to end; with a
+   negative duration (an edit can make one) it spans end to start and may
+   overlap others, later items in the order drawn on top. Slots of
+   slot-length after the agenda's end E are empty slots, interactive
+   fragments that name day, slot and time.
+
+   Fragments (as domain.circle-fragments): :fragment/id, :domain/id,
+   :target ({:kind :item :id 3}, {:kind :empty-slot :day 1 :slot 9 :time
+   270}, or nil for decoration), :rect [x0 y0 x1 y1] (the geometry used for
+   both painting and hit tests; half-open), :z, :role.
+
+   Interaction (step):
+     [:press x y]  on an item: select it and lift it for a reorder drag;
+                   on an empty slot: append an item ending at the slot's
+                   end; elsewhere: clear the selection
+     [:hover x y]  move a lifted item
+     [:release]    drop it at the index its position implies (from the
+                   other items' fragments); same index, no edit
+     [:cancel]     drop the drag, nothing changes (Escape)
+     [:remove]     remove the selected item
+     [:day d]      show day d
+     [:edit v x]   domain.agenda/edit on the shown day
+   Cancellation policy: every command except :hover, :release and :cancel
+   first cancels an active drag, so a removal or a day switch during a drag
+   never moves anything, and the drag, which holds an item id rather than a
+   position, can't be retargeted. A press can't arrive mid-drag from Qt
+   (the button is held); in a trace it is treated the same way."
+  (:require [domain.agenda :as a]))
+
+(def left 60)
+(def right 340)
+(def top 10)
+;; Units shown per day.
+(def horizon 480)
+(def slot-length 30)
+(def day-names ["Mon" "Tue" "Wed" "Thu" "Fri"])
+
+(def initial
+  {:days (mapv #(a/init 0 %) [[60 30 90] [120 45] [] [30 30 30 30] [240]])
+   :day 0 :selected nil :drag nil})
+
+(defn agenda [v] (get-in v [:days (:day v)]))
+(defn- set-agenda [v ag] (assoc-in v [:days (:day v)] ag))
+
+(defn- y-of [t] (+ top t))
+
+(defn- item-rect [{:keys [values]} id]
+  (let [s (values [:s id]) e (values [:e id])]
+    [left (y-of (min s e)) right (y-of (max s e))]))
+
+(defn- slots
+  "Empty slots after the agenda's end, up to the horizon."
+  [day E]
+  (for [k (range (quot horizon slot-length))
+        :let [t0 (max E (* k slot-length)) t1 (* (inc k) slot-length)]
+        :when (< t0 t1)]
+    {:fragment/id [:slot day k] :domain/id nil
+     :target {:kind :empty-slot :day day :slot k :time (* k slot-length)}
+     :rect [left (y-of t0) right (y-of t1)] :role :slot}))
+
+(defn- lifted-rect [v]
+  (let [{:keys [id grab y]} (:drag v)
+        [x0 y0 x1 y1] (item-rect (agenda v) id)
+        dy (- y grab)]
+    [x0 (+ y0 dy) x1 (+ y1 dy)]))
+
+(defn project
+  "Fragments for view state v, in paint order: background, guides,
+   empty slots, items in agenda order, and during a drag the item's
+   origin (decoration) in its place and the lifted item on top."
+  [v]
+  (let [{:keys [items values] :as ag} (agenda v)
+        {:keys [selected drag]} v
+        guides (for [t (range 0 (inc horizon) 60)]
+                 {:fragment/id [:guide t] :domain/id nil :target nil
+                  :rect [(- left 50) (y-of t) right (inc (y-of t))] :role :guide :time t})
+        item-frag (fn [id]
+                    {:fragment/id [:item id] :domain/id id :target {:kind :item :id id}
+                     :rect (item-rect ag id) :role (if (= id selected) :selected-item :item)})
+        frags (concat [{:fragment/id [:background] :domain/id nil :target nil :role :background}]
+                      guides
+                      (slots (:day v) (values :E))
+                      (for [id items]
+                        (if (= id (:id drag))
+                          {:fragment/id [:origin id] :domain/id id :target nil
+                           :rect (item-rect ag id) :role :origin}
+                          (item-frag id)))
+                      (when drag
+                        [(assoc (item-frag (:id drag)) :rect (lifted-rect v) :role :lifted)]))]
+    (vec (map-indexed (fn [i f] (assoc f :z i)) frags))))
+
+(defn contains-point? [{[x0 y0 x1 y1] :rect} px py]
+  (and (<= x0 px) (< px x1) (<= y0 py) (< py y1)))
+
+(defn fragment-at
+  "The topmost interactive fragment containing (px, py), or nil."
+  [frags px py]
+  (some #(when (and (:target %) (contains-point? % px py)) %) (reverse frags)))
+
+(defn target-at [v px py] (:target (fragment-at (project v) px py)))
+
+(defn by-id [frags] (into {} (map (juxt :fragment/id identity)) frags))
+
+;; --- painting ---------------------------------------------------------------
+
+(def palette ["#e6194b" "#3cb44b" "#4363d8" "#f58231" "#911eb4" "#42d4f4" "#f032e6" "#bfef45"])
+(defn item-color [id] (palette (mod id (count palette))))
+(def slot-color "#f4f4f4")
+(def guide-color "#d0d0d0")
+(def origin-color "#e0e0e0")
+
+(defn- fill
+  "One polyline zig-zagging over the inside of rect, so nothing is painted
+   outside it: a 2 px pen on rows y0+1 .. y1-1, or a 1 px pen on the one
+   row of a rect 1 px tall. Any rect that contains a point is painted."
+  [color [x0 y0 x1 y1]]
+  (let [h (- y1 y0)
+        [width ys] (if (< h 2)
+                     [1 [(+ y0 0.5)]]
+                     [2 (concat (range (+ y0 1) (- y1 1) 1.5) [(- y1 1)])])
+        xa (+ x0 (/ width 2.0)) xb (- x1 (/ width 2.0))]
+    (when (and (pos? h) (< x0 x1))
+      [[:polyline color width
+        (vec (mapcat (fn [i y] (if (even? i) [[xa y] [xb y]] [[xb y] [xa y]])) (range) ys))]])))
+
+(defn- frame [color [x0 y0 x1 y1]]
+  [:polyline color 1 [[(+ x0 0.5) (+ y0 0.5)] [(- x1 0.5) (+ y0 0.5)] [(- x1 0.5) (- y1 0.5)]
+                      [(+ x0 0.5) (- y1 0.5)] [(+ x0 0.5) (+ y0 0.5)]]])
+
+(defn fragment-paint
+  "Paint commands of one fragment: from its role and rect only."
+  [{:keys [role rect domain/id]}]
+  (case role
+    :background [[:background "#ffffff"]]
+    :guide (let [[x0 y0 x1 _] rect] [[:polyline guide-color 1 [[x0 (+ y0 0.5)] [x1 (+ y0 0.5)]]]])
+    :slot (fill slot-color rect)
+    :origin (fill origin-color rect)
+    (:item :lifted) (fill (item-color id) rect)
+    ;; Selected: the item's colour inside a 3 px black border.
+    :selected-item (let [[x0 y0 x1 y1] rect]
+                     (into (fill "#000000" rect) (fill (item-color id) [(+ x0 3) (+ y0 3) (- x1 3) (- y1 3)])))))
+
+(defn paint-commands [frags] (into [] (mapcat fragment-paint) frags))
+
+(defn draw [v] (paint-commands (project v)))
+
+;; --- interaction --------------------------------------------------------------
+
+(defn drop-index
+  "Where the lifted item lands: the number of other items whose fragment's
+   middle is above the lifted fragment's middle."
+  [frags]
+  (when-let [{[_ y0 _ y1] :rect} (first (filter #(= :lifted (:role %)) frags))]
+    (let [mid (/ (+ y0 y1) 2.0)]
+      (count (filter (fn [{r :rect role :role}]
+                       (and (#{:item :selected-item} role) (< (/ (+ (r 1) (r 3)) 2.0) mid)))
+                     frags)))))
+
+(defn- cancel [v] (assoc v :drag nil))
+
+(defn- press [v px py]
+  (let [{:keys [kind id slot]} (target-at v px py)
+        ag (agenda v)]
+    (case kind
+      :item (assoc v :selected id :drag {:id id :grab py :y py})
+      :empty-slot (let [E (get-in ag [:values :E])
+                        d (max 1 (- (* (inc slot) slot-length) E))
+                        ag' (a/add-item ag (count (:items ag)) d)]
+                    (assoc (set-agenda v ag') :selected (:next-id ag)))
+      (assoc v :selected nil))))
+
+(defn- release [v]
+  (if-let [{:keys [id]} (:drag v)]
+    (let [ag (agenda v)
+          i (drop-index (project v))
+          v (cancel v)]
+      (if (and (some #{id} (:items ag)) (not= i (count (take-while #(not= id %) (:items ag)))))
+        (set-agenda v (a/move-item ag id i))
+        v))
+    v))
+
+(defn step
+  [v [op a b :as cmd]]
+  (case op
+    :hover (if (:drag v) (assoc-in v [:drag :y] b) v)
+    :release (release v)
+    :cancel (cancel v)
+    (let [v (cancel v)]
+      (case op
+        :press (press v a b)
+        :remove (if-let [id (:selected v)]
+                  (-> v (set-agenda (a/remove-item (agenda v) id)) (assoc :selected nil))
+                  v)
+        :day (if (contains? (:days v) a) (assoc v :day a :selected nil) v)
+        :edit (set-agenda v (a/edit (agenda v) a b))))))
