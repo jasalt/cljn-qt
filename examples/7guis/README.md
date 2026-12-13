@@ -9,8 +9,12 @@ devenv shell
 examples/7guis/run                       # list the runnable namespaces
 examples/7guis/run handles.cells
 examples/7guis/run mounted.crud
-examples/7guis/run checks                # every check, offscreen
+examples/7guis/run checks                # routine regression checks, offscreen
+examples/7guis/run checks-all            # exhaustive, offscreen
+QT_QPA_PLATFORM=offscreen examples/7guis/run checks.flight-async  # one affected feature
 ```
+
+Use `checks` during everyday development. It starts four namespaces: `domain-check` for conversion, booking, timer and CRUD rules; `cells-check` for formula propagation and history; `crud` for real Qt model/selection updates across three implementations; and `circles` for mouse input, dialog lifetime and undo. Add the specific namespace for the feature being changed. Use `checks-all` before releases or after cross-cutting changes: it discovers every runnable check, including seeded traces, async isolation, live revisions and negative controls. New experimental checks join that suite automatically, not the routine one.
 
 The local runner uses JIT and adds this directory to the module path. It doesn't change the repository's `./run` AOT or `./dev` nREPL launchers. The first start of each namespace compiles for some seconds.
 

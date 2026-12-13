@@ -202,7 +202,7 @@ examples/7guis/run checks.live-circles
 examples/7guis/run checks.agenda
 examples/7guis/run checks.circle-fragments
 examples/7guis/run checks.agenda-fragments
-examples/7guis/run checks
+examples/7guis/run checks-all
 ```
 
 Use actual runnable namespace names if they differ. Do not treat a failing unrelated pre-existing check as caused by this work without evidence; identify and report it separately.

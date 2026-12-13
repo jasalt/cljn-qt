@@ -2,7 +2,8 @@
 # Run a 7GUIs namespace in JIT mode inside the repository's devenv shell:
 #   examples/7guis/run handles.counter
 #   QT_QPA_PLATFORM=offscreen examples/7guis/run checks.counter
-#   examples/7guis/run checks          # every check, offscreen
+#   examples/7guis/run checks          # routine regression checks, offscreen
+#   examples/7guis/run checks-all      # every check, offscreen
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.."
@@ -20,6 +21,11 @@ run() { "${JANK:-jank}" "${flags[@]}" -I src --module-path src:examples/7guis ru
 case ${1:-} in
   checks)
     export QT_QPA_PLATFORM=offscreen
+    for ns in domain-check cells-check crud circles; do
+      run "checks.$ns"
+    done ;;
+  checks-all)
+    export QT_QPA_PLATFORM=offscreen
     for f in "$here"/checks/*.jank; do
       ns=$(basename "$f" .jank)
       [ "$ns" = user ] && continue
@@ -29,7 +35,7 @@ case ${1:-} in
     [ -f "$here/$(echo "${1//-/_}" | tr . /).jank" ] || { echo "no such namespace: $1" >&2; exit 2; }
     run "$1" ;;
   *)
-    echo "usage: examples/7guis/run <approach>.<task> | checks" >&2
+    echo "usage: examples/7guis/run <approach>.<task> | checks | checks-all" >&2
     (cd "$here" && ls -1 */*.jank | sed 's/\.jank$//; s|/|.|; s/_/-/g' | grep -v '^domain\.\|^support\.\|^checks\.user$\|^search\.window$' | column) >&2
     exit 2 ;;
 esac
