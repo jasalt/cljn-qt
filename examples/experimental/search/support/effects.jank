@@ -1,0 +1,113 @@
+(ns support.effects
+  "An example-local effect runner, shared by reactive Timer, Circle Drawer
+   and async Flight booking (issue #3). Not a cljn-qt API.
+
+   A window derives the effects it wants from its state, as a map
+   {key spec}; each spec has a :kind. (reconcile! r owner wanted dispatch!)
+   starts effects that are newly wanted, restarts those whose spec changed
+   and stops those no longer wanted. Whether a timer runs or a dialog is
+   open then follows from state, like an Elm subscription.
+
+   A kind is (fn [owner spec deliver!]) that starts the effect and returns
+   a stop function. (deliver! command) passes a command to dispatch! only
+   while that effect is current and its owner alive: a completion from a
+   stopped or superseded effect, or after the owner was destroyed, is
+   dropped and counted, never delivered.
+
+   A spec with :external id is an external call (a booking request). The
+   runner records id in a journal and doesn't start it again, so replaying
+   a trace through a fresh window that shares the journal doesn't repeat
+   the call: at most once per journal. Its stop can't recall the call; it
+   only makes later completions stale."
+  (:require [cljn-qt.core :as qt]))
+
+(defonce ^:private next-id (atom 0))
+
+(defn- stop-entry! [r k]
+  (when-let [{:keys [stop]} (get-in @r [:running k])]
+    (swap! r #(-> % (update :running dissoc k) (update-in [:stats :stopped] inc)))
+    (stop)))
+
+(defn- stop-owner! [r owner]
+  (doseq [k (filter #(= owner (first %)) (keys (:running @r)))]
+    (stop-entry! r k))
+  (swap! r update :dead conj owner))
+
+(defn runner
+  "A runner for effects of these kinds ({kind start-fn}). journal (an atom
+   holding a set) can be shared between runners to replay without repeating
+   external calls. Owners' effects stop when the owner is destroyed."
+  ([kinds] (runner kinds (atom #{})))
+  ([kinds journal]
+   (let [r (atom {:kinds kinds :running {} :dead #{} :journal journal
+                  :stats {:started 0 :stopped 0 :delivered 0 :dropped 0 :skipped 0}})
+         id (swap! next-id inc)]
+     (swap! qt/forget-hooks assoc [::runner id]
+            (fn [obj] (when (some #(= obj (first %)) (keys (:running @r)))
+                        (stop-owner! r obj))))
+     r)))
+
+(defn- start! [r owner key spec dispatch!]
+  (let [k [owner key]
+        token (swap! next-id inc)
+        current? #(and (= token (get-in @r [:running k :token]))
+                       (not (contains? (:dead @r) owner)))
+        deliver! (fn [command]
+                   (if (current?)
+                     (do (swap! r update-in [:stats :delivered] inc) (dispatch! command))
+                     (swap! r update-in [:stats :dropped] inc))
+                   nil)
+        external (:external spec)
+        journal (:journal @r)]
+    (swap! r assoc-in [:running k] {:spec spec :token token :stop (fn [])})
+    (if (and external (contains? @journal external))
+      (swap! r update-in [:stats :skipped] inc)
+      (let [start (or (get (:kinds @r) (:kind spec))
+                      (throw (ex-info "effects: unknown kind" {:spec spec})))]
+        (when external (swap! journal conj external))
+        (swap! r update-in [:stats :started] inc)
+        (let [stop (start owner spec deliver!)]
+          (when (= token (get-in @r [:running k :token]))
+            (swap! r assoc-in [:running k :stop] (or stop (fn [])))))))))
+
+(defn reconcile!
+  "Make owner's running effects match wanted ({key spec}). Ignored once the
+   owner has been destroyed."
+  [r owner wanted dispatch!]
+  (when (and (not (contains? (:dead @r) owner)) (qt/alive? owner))
+    (let [running (into {} (keep (fn [[[o key] e]] (when (= o owner) [key (:spec e)]))) (:running @r))]
+      (doseq [[key spec] running
+              :when (not= spec (get wanted key))]
+        (stop-entry! r [owner key]))
+      (doseq [[key spec] (sort-by (comp str key) wanted)
+              :when (not= spec (get running key))]
+        (start! r owner key spec dispatch!))))
+  nil)
+
+(defn bind!
+  "Reconcile owner's effects with (effects @state) now and after every
+   change of state. dispatch! receives delivered commands."
+  [r owner state effects dispatch!]
+  (add-watch state [::bind r owner]
+             (fn [_ _ old new]
+               (when (not= (effects old) (effects new))
+                 (reconcile! r owner (effects new) dispatch!))))
+  (reconcile! r owner (effects @state) dispatch!))
+
+(defn running
+  "{key spec} of owner's current effects."
+  [r owner]
+  (into {} (keep (fn [[[o key] e]] (when (= o owner) [key (:spec e)]))) (:running @r)))
+
+(defn stats [r] (:stats @r))
+
+;; --- kinds shared by consumers ----------------------------------------------
+
+(defn timer
+  "Kind: a repeating QTimer parented to the owner. Delivers (:command spec)
+   every (:interval spec) ms."
+  [owner {:keys [interval command]} deliver!]
+  (let [t (qt/make :QTimer {:interval interval} owner)]
+    (qt/on! t :timeout #(deliver! command))
+    (qt/invoke! t :start)
+    #(qt/destroy! t)))

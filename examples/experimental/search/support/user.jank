@@ -1,0 +1,20 @@
+(ns support.user
+  "Check helpers for this experiment: run and step helpers, kept local so
+   the experiment doesn't depend on 7GUIs code. User input comes from
+   cljn-qt.test."
+  (:require [cljn-qt.core :as qt]))
+
+(defn steps!
+  "Run (f) for each f with delay-ms between them on the GUI thread, then
+   (done). Checks that need the event loop (timers) are a chain of these."
+  [delay-ms fs done]
+  (if-let [[f & more] (seq fs)]
+    (qt/later! delay-ms (fn [] (f) (steps! delay-ms more done)))
+    (qt/later! 0 done)))
+
+(defn run-check!
+  "Run (setup done) in an offscreen-capable app; setup calls (done) when
+   finished. Any error quits with a failure."
+  [title setup]
+  (qt/run! (fn [] (setup (fn [] (qt/stop!)))) {:on-error :quit})
+  (println title "passed"))

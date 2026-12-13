@@ -1,6 +1,8 @@
 # Implementation prompt: search-as-you-type with overlapping native work
 
-Implement a focused, example-local experiment: a search field that starts a native dictionary lookup per accepted query, with several requests outstanding for one owner. Beads: `cljn-qt-cpl.1`; rationale in [the supplemental suggestion](../experimental/suggested-supplemental-examples-for-7guis.md) §1. This is a 7GUIs-style experiment, not a new public cljn-qt API.
+> Done. Since moved from `examples/7guis` to this directory; paths below are as they were when this prompt was written.
+
+Implement a focused, example-local experiment: a search field that starts a native dictionary lookup per accepted query, with several requests outstanding for one owner. Beads: `cljn-qt-cpl.1`; rationale in [the supplemental suggestion](../suggested-supplemental-examples-for-7guis.md) §1. This is a 7GUIs-style experiment, not a new public cljn-qt API.
 
 Work in small atomic commits. Keep existing examples and checks unchanged. At the end, report commits, commands and results, measured differences, and anything deliberately left out.
 

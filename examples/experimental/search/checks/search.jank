@@ -15,7 +15,7 @@
    run through the same scenarios."
   (:require [domain.search :as s] [support.dictionary :as dict] [support.trace :as trace]
             [search.window :as w] [search.direct :as direct] [search.latest :as latest]
-            [search.effects :as sfx] [support.clock :as clock] [checks.user :as u]
+            [search.effects :as sfx] [support.clock :as clock] [support.user :as su] [cljn-qt.test :as u]
             [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.task :as task]))
 
 ;; --- pure ---------------------------------------------------------------------
@@ -368,7 +368,7 @@
   (pure-check!)
   (println "   dictionary:" (dict/size) "words")
   (let [reports (atom [])]
-    (u/run-check! "Search as you type: three wirings, two policies"
+    (su/run-check! "Search as you type: three wirings, two policies"
       (fn [done]
         (let [keeper (qt/make :QWidget {:object-name "keeper"})]
           (qt/show! keeper)
