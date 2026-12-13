@@ -1,0 +1,68 @@
+(ns checks.render-cascade
+  "Issue #3, Willow's third check: no render triggers a further render. For
+   each mounted example, apply one input at a time and let the event loop
+   settle; the input may cause at most one render, and settling again
+   must cause none. A render that writes state (directly, or through a
+   widget signal whose handler swaps the atom on a programmatic write)
+   would schedule another render and fail this. Timer is paused (its
+   QTimer stopped) so ticks don't count as inputs."
+  (:require [mounted.counter :as counter] [mounted.temperature :as temperature]
+            [mounted.flight :as flight] [mounted.crud :as crud] [mounted.timer :as timer]
+            [mounted.resize :as resize] [mounted.switch :as switch]
+            [checks.user :as u] [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
+
+(n/defnative QTimer)
+
+(defn- w [mount name] (u/find! (ui/root mount) name))
+
+(def cases
+  ;; [label open-fn [input-fn ...]], input-fn takes the mount.
+  [["counter" counter/open! (repeat 3 #(u/click! (w % "increment")))]
+   ["temperature" temperature/open!
+    [#(u/type! (w % "celsius") "100") #(u/type! (w % "fahrenheit") "-40") #(u/type! (w % "celsius") "-")]]
+   ["flight" flight/open!
+    [#(u/choose! (w % "kind") 1) #(u/type! (w % "return") "nonsense")
+     #(u/type! (w % "return") "28.02.2030") #(u/click! (w % "book"))]]
+   ["crud" crud/open!
+    [#(u/type! (w % "name") "Hans") #(u/type! (w % "surname") "Adler") #(u/click! (w % "create"))
+     #(u/type! (w % "prefix") "A") #(u/type! (w % "prefix") "")]]
+   ["timer" (fn [] (let [m (timer/open!)]
+                     (doseq [t (qt/children (ui/root m)) :when (= "QTimer" (str (:class (qt/describe t))))] (n/with [q QTimer t] (cpp/.stop q)))
+                     m))
+    [#(u/drag! (w % "duration") 50) #(u/click! (w % "reset"))]]
+   ["resize" resize/open!
+    [#(qt/set! (w % "absolute-width") :value 320) #(qt/set! (w % "relative-width") :value 33.33)
+     #(qt/set! (w % "keep-aspect") :checked false) #(qt/set! (w % "absolute-height") :value 100)]]
+   ["switch" switch/open!
+    [#(u/click! (w % "click")) #(u/click! (w % "toggle")) #(u/click! (w % "bump-b")) #(u/click! (w % "toggle"))]]])
+
+(defn- renders [m] (:renders (ui/stats m)))
+
+(defn- run-case [[label open inputs] k]
+  (let [m (open) log (atom [])]
+    (u/steps! 30
+      (concat
+        (mapcat (fn [i input]
+                  [#(do (swap! log conj {:input i :before (renders m)}) (input m))
+                   ;; Settled once: the input's render (if any) has run.
+                   #(swap! log update (dec (count @log)) assoc :settled (renders m))
+                   ;; Settled again: nothing more.
+                   #(swap! log update (dec (count @log)) assoc :again (renders m))])
+                (range) inputs))
+      #(let [per-input (mapv (fn [{:keys [before settled]}] (- settled before)) @log)
+             extra (mapv (fn [{:keys [settled again]}] (- again settled)) @log)]
+         (println "  " label "renders per input" per-input)
+         (assert (every? (fn [n] (<= n 1)) per-input) (str label ": an input caused " per-input " renders"))
+         (assert (every? zero? extra) (str label ": a render caused a render " extra))
+         (assert (pos? (reduce + per-input)) (str label ": inputs rendered nothing; check is vacuous"))
+         (ui/unmount! m)
+         (k)))))
+
+(defn- run-all [cs done]
+  (if-let [[c & more] (seq cs)]
+    (run-case c #(run-all more done))
+    (done)))
+
+(defn -main [& _]
+  (u/run-check! "No render triggers a render (mounted)"
+    (fn [done] (run-all cases done))))
