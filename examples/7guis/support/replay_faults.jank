@@ -1,0 +1,165 @@
+(ns support.replay-faults
+  "Faults for the read-only replay pilot (cljn-qt-cpl.4): the injected
+   bugs the checks already catch, each as a failing trace, a buggy and a
+   fixed system (support.replay: trace -> one observation per command),
+   and its first divergent observation as predicted from the code before
+   any replay (:predicted {:step i :keys [...]}).
+
+   Circle Drawer: six command mutants from checks.circles-commands,
+   folded through support.circle-laws/step on its scripted prefix.
+   CRUD: two notification mutants from checks.crud-trace, replayed through
+   mounted.crud windows (Qt), observing rows and the notifications each
+   command emitted. Cells: checks.cells-pull's negative control (dirty
+   marking that stops at direct users). Flight: a completion applied
+   without checking its request number, the stale reply of
+   checks.flight-async."
+  (:require [support.replay :as rp] [support.circle-laws :as laws]
+            [domain.circles :as c] [reactive.circles :as rc]
+            [checks.circles-commands :as cc] [checks.crud-trace :as ct]
+            [mounted.crud :as mc] [reactive.crud :as rcrud]
+            [domain.cells :as cells] [domain.cells-pull :as p]
+            [reactive.flight-async :as fa] [cljn-qt.ui :as ui]))
+
+;; ---------------------------------------------------------------- Circle Drawer
+
+(defn- circle-observation [outcome h]
+  {:outcome outcome
+   :shown (mapv (juxt :x :y :d) (c/circles h))
+   :history [(count (:past (c/committed h))) (count (:future (c/committed h)))]
+   :undo (boolean (c/can-undo? h)) :redo (boolean (c/can-redo? h))
+   :busy (cond (:drag h) :drag (:preview h) :preview :else nil)})
+
+(defn circle-system [fold]
+  (fn [trace]
+    (loop [h c/initial [cmd & more :as cmds] (seq trace) acc []]
+      (if cmds
+        (let [[o h'] (laws/step fold h cmd)] (recur h' more (conj acc (circle-observation o h'))))
+        acc))))
+
+(defn- circle-fault
+  ([id doc fold predicted observed] (circle-fault id doc fold cc/prefix predicted observed))
+  ([id doc fold trace predicted observed]
+   {:id id :family :circles :doc doc :trace trace :fold fold
+    :before (circle-system fold) :after (circle-system rc/step) :predicted predicted :observed observed}))
+
+(def deep-undo-trace
+  "Five commits, then undo everything: the one-step laws can't see a
+   bounded undo stack, the restoration law can."
+  (into (vec (for [x [20 60 100 140 180]] [:press x 200])) (repeat 5 [:undo])))
+
+(def escape-preview-trace
+  "Escape while the diameter dialog previews: an interrupt the scripted
+   prefix never sends."
+  [[:press 150 50] [:open 150 50] [:preview 60] [:cancel] [:undo]])
+
+;; ---------------------------------------------------------------- CRUD
+
+(defn crud-system
+  "A mounted.crud window whose list uses update-rows!; observes, after
+   each command, the oracle's view of the GUI (rows, current row, form,
+   enablement) and the model notifications the command emitted."
+  [update-rows!]
+  (fn [trace]
+    (let [sys (ct/mounted-system "replay" #(mc/open-with! update-rows!) {})]
+      (try
+        (loop [s ct/initial [cmd & more :as cmds] (seq trace) acc []]
+          (if cmds
+            (let [[_ s'] (ct/step s cmd)
+                  _ (reset! (:log sys) [])
+                  outcome (ct/drive! sys s cmd)]
+              ((:render! sys))
+              (recur s' more (conj acc (assoc (ct/observe sys) :outcome outcome :notes @(:log sys)))))
+            acc))
+        (finally ((:close! sys)))))))
+
+(defn- crud-fault [id doc mutant predicted observed]
+  {:id id :family :crud :doc doc :trace ct/prefix :qt? true :mutant mutant
+   :before (crud-system mutant) :after (crud-system rcrud/update-rows!) :predicted predicted :observed observed})
+
+;; ---------------------------------------------------------------- Cells
+
+(def ^:private cell-refs (vec (for [col (range 3) row (range 3)] [col row])))
+
+(defn cells-system
+  "Edit with edit-fn, then demand every cell of the 3x3 corner; observes
+   the values by name."
+  [edit-fn]
+  (fn [trace]
+    (loop [st p/empty-state [[cell text :as cmd] & more] trace acc []]
+      (if cmd
+        (let [st (edit-fn st cell text)
+              [st vs] (reduce (fn [[s vs] k] (let [[s v] (p/demand s k)] [s (assoc vs (cells/cell-name k) v)]))
+                              [st {}] cell-refs)]
+          (recur st more (conj acc vs)))
+        acc))))
+
+(defn shallow
+  "checks.cells-pull's negative control around edit: dirty marking that
+   stops at the edited cell's direct users."
+  [edit]
+  (fn [st cell text]
+    (let [st' (edit st cell text)]
+      (assoc st' :dirty (into (:dirty st) (cons cell (get-in st' [:sheet :users cell])))))))
+
+(def cells-trace
+  "A0 <- B0 <- C0 and B1 <- C1 chains, a diamond on C2, then edits at
+   the roots."
+  [[[0 0] "1"] [[1 0] "=A0"] [[2 0] "=add(B0, 1)"] [[0 1] "5"] [[1 1] "=mul(A1, 2)"]
+   [[2 1] "=B1"] [[2 2] "=add(B0, B1)"] [[0 1] "6"] [[0 0] "2"] [[0 0] "3"]])
+
+;; ---------------------------------------------------------------- Flight
+
+(defn ignores-request-number
+  "Mutant: a completion is applied whenever a request is in flight,
+   without checking that it is the current one."
+  [s [op a b :as cmd]]
+  (if (and (#{:booked :failed} op) (= :requesting (get-in s [:request :status])))
+    (fa/step s [op (get-in s [:request :n]) b])
+    (fa/step s cmd)))
+
+(defn flight-system [step]
+  (rp/fold-system fa/initial step
+                  (fn [_ _ s] {:status (fa/status-text s) :request (:status (:request s))
+                               :in-flight (get-in (fa/effects s) [:booking :n])})))
+
+(def flight-trace
+  [[:book] [:edit :start "28.03.2014"] [:book] [:edit :start "29.03.2014"] [:book]
+   [:booked 1 "You have booked a one-way flight on 27.03.2014."]
+   [:booked 3 "You have booked a one-way flight on 29.03.2014."]])
+
+;; ---------------------------------------------------------------- catalog
+
+(def faults
+  ":predicted is the first divergent observation of the buggy run against
+   the fixed run as reasoned from the mutant's code and the trace, written
+   before either was replayed; :observed is what the first replay
+   showed, kept as a regression value. They differ for three faults (see
+   README, \"Read-only replay pilot\")."
+  [(circle-fault :commit-keeps-redo "A new commit doesn't discard redo." cc/keeps-redo
+                 {:step 31 :keys [:history :redo]} {:step 31 :keys [:history :redo]})
+   (circle-fault :each-preview-commits "Every slider move commits." cc/commits-each-preview
+                 {:step 25 :keys [:history :undo]} {:step 23 :keys [:history]})
+   (circle-fault :undo-forgets-redo "Undo doesn't keep the undone state for redo." cc/undo-forgets
+                 {:step 6 :keys [:busy :history :redo :shown]} {:step 9 :keys [:history :redo]})
+   (circle-fault :empty-history-entry "A drag that ends where it started adds an entry." cc/empty-entries
+                 {:step 21 :keys [:history :undo]} {:step 21 :keys [:history]})
+   (circle-fault :bounded-undo "Undo goes back at most three steps in a row." cc/bounded-undo deep-undo-trace
+                 {:step 8 :keys [:history :shown]} {:step 8 :keys [:history :shown]})
+   (circle-fault :escape-commits-preview "Escape with the dialog open commits the preview." cc/escape-finishes-preview
+                 escape-preview-trace {:step 3 :keys [:busy :history :undo]} {:step 3 :keys [:busy :history :undo]})
+   (crud-fault :missing-notifications "Rows change without telling Qt." ct/missing-notifications
+               {:step 0 :keys [:notes]} {:step 0 :keys [:notes]})
+   (crud-fault :wrong-row "A display change notifies row 0." ct/wrong-row
+               {:step 3 :keys [:notes]} {:step 3 :keys [:notes]})
+   {:id :shallow-dirty :family :cells :doc "Dirty marking stops at direct users." :trace cells-trace
+    :before (cells-system (shallow p/edit)) :after (cells-system p/edit) :predicted {:step 8 :keys ["C0" "C2"]} :observed {:step 7 :keys ["C1" "C2"]}}
+   {:id :stale-reply :family :flight :doc "A reply to an older request is applied." :trace flight-trace
+    :before (flight-system ignores-request-number) :after (flight-system fa/step)
+    :predicted {:step 5 :keys [:in-flight :request :status]} :observed {:step 5 :keys [:in-flight :request :status]}}])
+
+(defn by-id [id] (first (filter #(= id (:id %)) faults)))
+
+(defn compare-fault
+  "Replay a fault's trace through both systems: compared rows."
+  [{:keys [before after trace]}]
+  (rp/compare-runs (rp/run before trace) (rp/run after trace)))

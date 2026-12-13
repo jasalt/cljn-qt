@@ -183,7 +183,7 @@
 
 ;; ---------------------------------------------------------------- mutants
 
-(defn- keeps-redo
+(defn keeps-redo
   "Mutant: a new commit doesn't discard redo."
   [h cmd]
   (let [h' (r/step h cmd)]
@@ -191,7 +191,7 @@
       (assoc h' :future (:future h))
       h')))
 
-(defn- commits-each-preview
+(defn commits-each-preview
   "Mutant: every slider move commits, as an end-free continuous mode
    without undo-on-cancel would."
   [h [op :as cmd]]
@@ -200,25 +200,25 @@
       (c/start-adjust (c/finish-adjust (r/step h cmd)) id))
     (r/step h cmd)))
 
-(defn- undo-forgets
+(defn undo-forgets
   "Mutant: undo doesn't keep the undone state for redo."
   [h [op :as cmd]]
   (if (= :undo op) (assoc (r/step h cmd) :future (:future h)) (r/step h cmd)))
 
-(defn- empty-entries
+(defn empty-entries
   "Mutant: a drag that ends where it started still adds an entry."
   [h [op :as cmd]]
   (if (and (= :release op) (:drag h) (= (c/circles h) (:present h)))
     (assoc (r/step h cmd) :past (conj (:past h) (:present h)) :future [])
     (r/step h cmd)))
 
-(defn- bounded-undo
+(defn bounded-undo
   "Mutant: undo goes back at most three steps in a row (a bounded undo
    stack), though Undo stays offered."
   [h [op :as cmd]]
   (if (and (= :undo op) (<= 3 (count (:future h)))) h (r/step h cmd)))
 
-(defn- escape-finishes-preview
+(defn escape-finishes-preview
   "Mutant: Escape with the diameter dialog open commits the previewed
    diameter (as closing the dialog does) instead of leaving history
    alone. No uninterrupted trace sends Escape mid-preview: the generator
@@ -226,7 +226,7 @@
   [h [op :as cmd]]
   (if (and (= :cancel op) (:preview h)) (c/finish-adjust h) (r/step h cmd)))
 
-(defn- leave-keeps-move
+(defn leave-keeps-move
   "Mutant: incomplete cancellation. Escape reverses a continuous drag,
    but leaving the canvas only drops it, so the circle stays where the
    pointer left it (the leave handler forgot the undo-on-cancel)."

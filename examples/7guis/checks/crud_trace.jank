@@ -120,14 +120,14 @@
   (n/with [v QAbstractItemView list]
     (cpp/.setCurrentIndex v (cpp/.index (cpp/.model v) (cpp/cast cpp/int row) (cpp/cast cpp/int 0)))))
 
-(defn- record-notifications! [mdl log]
+(defn record-notifications! [mdl log]
   (qt/on! mdl :data-changed ::trace (fn [from to] (swap! log conj [:change (:row from) (:row to)])))
   (qt/on! mdl :rows-removed ::trace (fn [_ a b] (swap! log conj [:remove a b])))
   (qt/on! mdl :rows-inserted ::trace (fn [_ a b] (swap! log conj [:insert a b])))
   (qt/on! mdl :rows-moved ::trace (fn [_ a b _ to] (swap! log conj [:move a b to])))
   (qt/on! mdl :model-reset ::trace (fn [] (swap! log conj [:reset]))))
 
-(defn- mounted-system [label open! opts]
+(defn mounted-system [label open! opts]
   (let [mount (open!)
         root (ui/root mount)
         log (atom [])
@@ -149,14 +149,14 @@
       (mounted-system "mounted" m/open! {:tester? true})
       (mounted-system "reactive" r/open! {:tester? true :no-reset? true})])))
 
-(defn- observe [{:keys [root]}]
+(defn observe [{:keys [root]}]
   (let [w #(u/find! root %)
         current (model/current-index (w "people"))]
     {:rows (items (w "people")) :row (if current (:row current) -1)
      :name (qt/get (w "name") :text) :surname (qt/get (w "surname") :text)
      :update (qt/get (w "update") :enabled) :delete (qt/get (w "delete") :enabled)}))
 
-(defn- drive!
+(defn drive!
   "Do cmd through the GUI as a user would. Returns :blocked when the GUI
    offers no way to do it: the record isn't listed (resolved against the
    oracle state s, which the previous step showed the GUI agrees with) or
@@ -280,12 +280,12 @@
   (println "  shortened trace (" (count trace) "commands ):" (pr-str trace))
   (println "  shortened failure:" (pr-str final)))
 
-(defn- missing-notifications
+(defn missing-notifications
   "Mutant: change the backing rows without telling Qt."
   [_ rows target]
   (reset! rows target))
 
-(defn- wrong-row
+(defn wrong-row
   "Mutant: when only displayed values change, notify row 0 instead of the
    changed rows."
   [mdl rows target]
@@ -293,7 +293,7 @@
     (do (reset! rows target) (model/changed! mdl 0 0))
     (r/update-rows! mdl rows target)))
 
-(defn- missing-move
+(defn missing-move
   "Mutant: when the same people are listed in another order, replace the
    rows announcing only changes, no move."
   [mdl rows target]
