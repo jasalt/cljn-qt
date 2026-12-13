@@ -2,7 +2,7 @@
 
 Compare ways to express the [same seven tasks](https://eugenkiss.github.io/7guis/tasks), not seven different widget sets. All seven tasks run in the `handles/` style. Counter, Temperature Converter, Flight Booker, Timer and CRUD also run in the `mounted/` style. Circle Drawer and Cells don't have mounted versions yet ([see why](#not-implemented-yet)). Five tasks also have a `reactive/` experiment (Flight has three: bindings, async booking and a fading invalid style), and Cells has a pull-based version in `pull/`. The reactive experiments are not a third style: each one changes a single propagation decision in a `handles/` or `mounted/` baseline. Counter and Temperature Converter [deliberately don't have one](#reactive-experiments).
 
-Examples that are not one of the seven tasks live in [`examples/experimental`](../experimental): the resize dialog, QuickPlan and Agenda ([`constraints`](../experimental/constraints/README.md), #5), Czaplicki's switchable counters ([`switch`](../experimental/switch/README.md), #10), search as you type ([`search`](../experimental/search/README.md)), cancellation isolation with real tasks ([`task-isolation`](../experimental/task-isolation/README.md)), the editable gesture workbench ([`workbench`](../experimental/workbench/README.md)), [`partial-state`](../experimental/partial-state/README.md) and [`grade-grid`](../experimental/grade-grid/README.md). Each has its own `run` and copies the little 7GUIs support it needs.
+Examples that are not one of the seven tasks live in [`examples/experimental`](../experimental): the resize dialog, QuickPlan and Agenda ([`constraints`](../experimental/constraints/README.md), #5), Czaplicki's switchable counters ([`switch`](../experimental/switch/README.md), #10), search as you type ([`search`](../experimental/search/README.md)), cancellation isolation with real tasks ([`task-isolation`](../experimental/task-isolation/README.md)), the read-only replay viewer ([`replay`](../experimental/replay/README.md)), the editable gesture workbench ([`workbench`](../experimental/workbench/README.md)), [`partial-state`](../experimental/partial-state/README.md) and [`grade-grid`](../experimental/grade-grid/README.md). Each has its own `run`; most copy the little 7GUIs support they need, and `replay` loads the 7GUIs tasks it replays.
 
 From the repository root, with the `../clojurenative` checkout:
 
@@ -27,7 +27,6 @@ The local runner uses JIT and adds this directory to the module path. It doesn't
 | [`mounted/`](mounted) | Reconciled: one atom per window, a view function of it, `ui/mount! … {:watch [state]}`. Handlers only update the atom. |
 | [`reactive/`](reactive) | One experiment per task, each a variation of a named baseline rather than a shared library. Timer and CRUD vary `mounted/`; Circle Drawer and Cells vary `handles/` and reuse its widgets; Flight sits between the two. See [Reactive experiments](#reactive-experiments). |
 | [`pull/`](pull) | [`pull.cells`](pull/cells.jank): Cells over a table model whose `data()` demands values, so only what Qt paints is evaluated (#2 step 3, #4). See [Pull Cells](#task-notes). |
-| [`replay/`](replay) | Read-only replay viewer (beads `cljn-qt-cpl.4`): a fault's trace replayed before and after its fix, the first changed observation and filters. See [Read-only replay pilot](#read-only-replay-pilot). |
 | [`live/`](live) | [`live.timer`](live/timer.jank): a live-revision host for the mounted Timer, with revisions in [`live/timer/`](live/timer) (#6). |
 | [`support/`](support) | Effects shared across styles, so no style imports another: the steady clock used by every Timer, the owned [effect runner](support/effects.jank) and the example-local [table model](support/table_model.jank). Also the seeded command generator and trace shrinking used by the trace checks. |
 | [`bench/`](bench) | Measurements run by hand, not checks: [`bench.cells`](bench/cells.jank) times and counts a full-sheet Cells edit. |
@@ -387,40 +386,9 @@ Limitations:
 - The agenda's selection is view state and isn't kept across day switches.
 - The agenda has no undo.
 
-### Read-only replay pilot
+### Read-only replay and the gesture workbench
 
-Beads `cljn-qt-cpl.4`; [suggested supplemental examples §4](../experimental/suggested-supplemental-examples-for-7guis.md). [`support.replay`](support/replay.jank) (63 lines) replays one trace through two systems, before and after a fix. Each run gives one observation per command, and the comparison reports the first changed observation. Filters by command and observation key are views over the compared rows: the recorders aren't changed, and filtering never replays. [`support.replay-faults`](support/replay_faults.jank) (165 lines) holds 10 faults the checks already catch:
-- the six Circle Drawer command mutants (bounded undo and Escape-commits-preview get their own short traces, since the prefix doesn't reach them);
-- two CRUD notification mutants, replayed through `mounted.crud` windows;
-- the `cells-pull` shallow-dirty control;
-- a Flight reply applied without its request number.
-
-[`replay.viewer`](replay/viewer.jank) (104 lines) shows the rows with changes marked, the first changed observation and both observations of the selected row. [`checks.replay`](checks/replay.jank) checks the comparison:
-- every fault diverges, first at its recorded observation;
-- fixed against fixed never diverges, and the Qt CRUD runs included replay identically twice;
-- filters keep trace indices and never replay.
-
-**Predicted first divergence against observed.** Each fault's first divergent observation was written down from the mutant's code before anything was replayed (`:predicted`). For 6 of 10 the prediction was exact. One had the right step but the wrong keys, and three were wrong:
-- every slider move commits: predicted at the second preview, but the first already commits;
-- undo forgets redo: predicted at the undo during a drag, which is refused;
-- shallow dirty: predicted at a direct user, but the stale cell was two levels down.
-
-The recorded value is the observed one.
-
-**Viewer against the existing reports (logs + REPL).** The 10 faults were presented in a seeded random order. For logs, "steps" counts running the check, plus, when the check's report isn't the first changed observation, replaying both systems and reading rows up to it.
-
-| | correct first divergence | steps (sum) | wrong reports |
-|---|---|---|---|
-| Existing check reports | 7 of 10 | 41 | bounded undo: the restoration law reports step 4, observation 8; undo forgets redo: the law reports step 0, observation 9; stale reply: the Flight check asserts on a scripted state, no step |
-| Viewer | 10 of 10 | 10 | — |
-
-The law checks report the first *state* where a violating command can be constructed, which precedes the first divergence a replay can show. Both answers are useful, but they are different answers.
-
-**Decision: keep `support.replay` and the check; leave the viewer as is, and keep the workbench parked.** The viewer's 10/10 comes from `support.replay/first-divergence`. Calling the same function from the REPL gives the same answer in one step. So what beats the logs is the before/after comparison, not the window. Timings are machine time (1–1,500 ms per fault, dominated by Qt CRUD windows) and say nothing about people. No person debugged with either method, so the planned human measurement of steps and time is still open. It needs participants who don't know the faults, and the predictions above show that knowing the code doesn't give the answer. Not attempted: source editing, patch reconciliation, live revisions, effect or constraint panels.
-
-### Editable gesture workbench
-
-Moved to [`examples/experimental/workbench`](../experimental/workbench/README.md): an example-local editor over Circle Drawer gestures, not a 7GUIs task.
+The read-only replay viewer (`cljn-qt-cpl.4`) moved to [`examples/experimental/replay`](../experimental/replay/README.md); its fault corpus still replays the 7GUIs tasks. The editable gesture workbench moved to [`examples/experimental/workbench`](../experimental/workbench/README.md). Neither is a 7GUIs task.
 
 ## Reactive experiments
 
@@ -454,7 +422,7 @@ See also [Choosing semantics for a reactive 7GUIs variant](reactive-reading.md) 
 Measured with the examples here. Line counts are non-blank, non-comment lines per file, namespace docstring included, `domain/` and `support/` excluded: Counter 13/17 (handles/mounted), Temperature 15/18, Flight 31/33, Timer 31/33, CRUD 65/80. On these small tasks, the mounted versions are not shorter. Their gain is that derived properties cannot be left stale, while user-owned state at the Qt boundary still needs explicit care.
 
 1. **Fixed: subclass properties shadowed by base declarations.** `(qt/set! dialog :modal true)` threw "read-only": `QWidget` declares a read-only `modal` and `QDialog` redeclares it writable, but reflection kept the first declaration. `core.jank` now keeps the last, as Qt does; `smoke_test` covers it.
-2. **Item population was the main gap.** Combo items, list items and table cells all needed `native/with` or a `cpp/raw` helper. **Added:** a `ui` `:items` prop and `qt/set-items!` for `QComboBox`/`QListWidget` texts (`cljn-qt-sas.2`). The flight variants, the agenda and workbench (now in `examples/experimental`), replay viewer and handles CRUD no longer touch `QComboBox`/`QListWidget` natively. Tables remain. CRUD's mounted list needs an example-specific watch, a model and a re-entrancy flag. A declarative `:items` prop for combos and lists, plus a table model (`cljn-qt.model` is list-only), would remove most native code here. The example-local [`support.table-model`](support/table_model.jank) (about 60 lines of C++) is enough for `pull.cells`. It takes a fixed size and two roles. A library version would need `cljn-qt.model`'s row operations for both axes before a second user justifies it.
+2. **Item population was the main gap.** Combo items, list items and table cells all needed `native/with` or a `cpp/raw` helper. **Added:** a `ui` `:items` prop and `qt/set-items!` for `QComboBox`/`QListWidget` texts (`cljn-qt-sas.2`). The flight variants, the agenda, workbench and replay viewer (now in `examples/experimental`) and handles CRUD no longer touch `QComboBox`/`QListWidget` natively. Tables remain. CRUD's mounted list needs an example-specific watch, a model and a re-entrancy flag. A declarative `:items` prop for combos and lists, plus a table model (`cljn-qt.model` is list-only), would remove most native code here. The example-local [`support.table-model`](support/table_model.jank) (about 60 lines of C++) is enough for `pull.cells`. It takes a fixed size and two roles. A library version would need `cljn-qt.model`'s row operations for both axes before a second user justifies it.
 3. **Non-QObject handles.** `QTableWidgetItem` is not a `QObject`, so it has no id; Cells needs about 20 lines of C++ to read and write cell text. A table model avoids items altogether, as `pull.cells` shows.
 4. **Quiet writes.** `qt/set-quiet!` covers properties, but repopulating a list (`clear`, `addItems`, `setCurrentRow`) needs a `blockSignals` around several native calls. **Added:** `(qt/quietly id f)` (`cljn-qt-sas.2`); handles CRUD's `fill-list!` is now `set-items!` and a `:current-row` write inside it.
 5. **Effects beside a mount.** Mounted Timer and CRUD attach a `QTimer` or model to `ui/root` themselves, outside the view. A mount option for owned effects with cleanup, or keyed non-widget children, would make the ownership explicit. The example-local [`support.effects`](support/effects.jank) (#3) does this for three consumers. It made their lifetimes checkable but did not shorten them, so it stays out of the library for now (see [Owned effects](#task-notes)).
