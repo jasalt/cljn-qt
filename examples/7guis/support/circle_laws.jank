@@ -4,7 +4,7 @@
    undo/redo (one step and whole sequences), do and cancel. checks.circles-commands documents and runs them over
    seeded traces; live.circles.r2 runs them on a migrated copy before an
    upgrade (#6)."
-  (:require [domain.circles :as c] [reactive.circles :as r]))
+  (:require [domain.circles :as c] [reactive.circles :as r] [support.trace :as tr]))
 
 (defn busy? [h] (boolean (or (:preview h) (:drag h))))
 
@@ -27,6 +27,11 @@
 (def ^:private committed c/committed)
 
 (def ^:private committing #{:press :release :finish})
+
+(def interrupts
+  "Desktop interrupts (ChimpCheck's *>>): Escape and the pointer leaving
+   the canvas. Either can arrive in any state."
+  [[:cancel] [:leave]])
 
 (defn restoration
   "Undo as far as offered, then redo as far as offered, from h: nil, or
@@ -56,7 +61,11 @@
         undo #(fold % [:undo])
         redo #(fold % [:redo])
         [_ h'] (step fold h cmd)
-        changed? (not= (:present (committed h')) (:present (committed h)))]
+        changed? (not= (:present (committed h')) (:present (committed h)))
+        ;; Interrupts preserve the recorded history in every state, not
+        ;; just mid-drag: they may end an interaction, never commit one.
+        interrupted (some (fn [i] (tr/preserves [:interrupt-preserves (first i)] committed #(fold % i) h))
+                          interrupts)]
     (cond
       (and (busy? h) (or (c/can-undo? h) (c/can-redo? h)))
       [:blocked-offered (select-keys h [:preview :drag])]
@@ -71,6 +80,7 @@
       (and (c/can-undo? h) (not= C (committed (redo (undo h))))) [:redo-after-undo]
       (and (c/can-redo? h) (not= C (committed (undo (redo h))))) [:undo-after-redo]
       (and (not (busy? h)) (restoration fold h)) (restoration fold h)
+      interrupted interrupted
       (#{:undo :redo} (first cmd)) nil
       ;; Cancel: Escape or leaving mid-drag shows exactly the recorded
       ;; circles again (pre-drag positions) and leaves history alone.

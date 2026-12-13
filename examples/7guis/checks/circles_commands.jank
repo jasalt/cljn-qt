@@ -210,6 +210,14 @@
   [h [op :as cmd]]
   (if (and (= :undo op) (<= 3 (count (:future h)))) h (r/step h cmd)))
 
+(defn- escape-finishes-preview
+  "Mutant: Escape with the diameter dialog open commits the previewed
+   diameter (as closing the dialog does) instead of leaving history
+   alone. No uninterrupted trace sends Escape mid-preview: the generator
+   never picks :cancel there."
+  [h [op :as cmd]]
+  (if (and (= :cancel op) (:preview h)) (c/finish-adjust h) (r/step h cmd)))
+
 (defn- leave-keeps-move
   "Mutant: incomplete cancellation. Escape reverses a continuous drag,
    but leaving the canvas only drops it, so the circle stays where the
@@ -225,9 +233,9 @@
   (let [fails? #(some? (check-laws fold initial %))
         r (check-laws fold initial prefix)]
     (assert r (str label " passed the laws"))
-    (assert (= law (first (:law r))) (str label ": " (pr-str r)))
+    (assert (if (set? law) (law (first (:law r))) (= law (first (:law r)))) (str label ": " (pr-str r)))
     (let [short (tr/shrink (subvec prefix 0 (inc (:step r))) fails?)]
-      (println "  " label "caught:" (pr-str (:law r)) "shrunk to" (pr-str short))))))
+      (println "  " label "caught:" (pr-str (first (:law r))) "shrunk to" (pr-str short))))))
 
 (defn compare-modes
   "Fold trace from both modes; nil or the first step where what the user
@@ -247,12 +255,19 @@
 (defn -main [& _]
   ;; The laws hold on the domain and catch each mutant.
   (let [traces (cons prefix (map #(into prefix (suffix % suffix-length)) seeds))
+        ;; *>>: the same traces with Escape or leave inserted after about
+        ;; one command in four, at seeded points.
+        interrupted (map-indexed (fn [i t] (tr/interrupt (nth (cons 0 seeds) i) t laws/interrupts 4)) traces)
         applied (atom 0)]
-    (doseq [[mode initial] modes t traces]
+    (doseq [[mode initial] modes t (concat traces interrupted)]
       (when-let [f (check-laws r/step initial t)]
         (println mode "law broken; shrunk:" (pr-str (tr/shrink t #(some? (check-laws r/step initial %)))))
         (throw (ex-info "Circle Drawer command law broken" (assoc f :mode mode)))))
-    (doseq [t traces]
+    (println "  " (count interrupted) "interrupted traces:" (- (reduce + (map count interrupted)) (reduce + (map count traces)))
+             "interrupts inserted," (count (filter (fn [[h cmd]] (and (:preview h) (= [:cancel] cmd)))
+                                                    (mapcat (fn [t] (map vector (reductions #(second (step %1 %2)) c/initial t) t)) interrupted)))
+             "Escapes mid-preview")
+    (doseq [t (concat traces interrupted)]
       (when-let [f (compare-modes t applied)]
         (throw (ex-info "drag modes differ" f))))
     (assert (pos? @applied) "continuous mode never applied a move")
@@ -266,6 +281,14 @@
   (assert-caught "each slider move commits" commits-each-preview :commit-by)
   (assert-caught "undo forgets redo" undo-forgets :redo-after-do)
   (assert-caught "empty history entry" empty-entries :history-without-change)
+  ;; Interrupts: the uninterrupted prefix never sends Escape mid-preview.
+  ;; The interrupt law tries Escape and leave at every state anyway (G
+  ;; preserves P, with G each interrupt), so it catches the mutant on the
+  ;; plain prefix; the GUI only sees interrupts inserted into the trace.
+  (let [r (check-laws escape-finishes-preview prefix)]
+    (assert (= [:interrupt-preserves :cancel] (first (:law r))) (pr-str r))
+    (println "   Escape commits the preview caught:" (pr-str (first (:law r))) "shrunk to"
+             (pr-str (tr/shrink (subvec prefix 0 (inc (:step r))) #(some? (check-laws escape-finishes-preview %))))))
   ;; Restoration after sequences: from a state with five commits, undo
   ;; all, then redo all. The one-step laws see a bounded undo stack only
   ;; at a state that already has three undone steps.
@@ -279,14 +302,20 @@
   ;; Incomplete cancellation only shows in the mode that applies moves:
   ;; end-only has nothing to reverse, so the same mutant passes there.
   (assert (nil? (check-laws leave-keeps-move prefix)) "end-only has no effect to reverse")
-  (assert-caught "continuous leave keeps the move" leave-keeps-move c/continuous :cancel-restores)
+  ;; The interrupt law tries leave at the first mid-drag state, before
+  ;; the trace's own leave reaches the cancel law.
+  (assert-caught "continuous leave keeps the move" leave-keeps-move c/continuous
+                 #{[:interrupt-preserves :leave] :cancel-restores})
   (let [d (compare-modes leave-keeps-move prefix (atom 0))]
     (assert (= [:leave] (:command d)) (pr-str d))
     (println "   the mode comparison tells them apart at step" (:step d) (pr-str (select-keys d [:end-only :continuous]))))
   (u/run-check! "Circle Drawer: command properties"
     (fn [done]
       (let [stats (atom {})]
-        (doseq [[seed t] (cons [:prefix prefix] (map (fn [s] [s (into prefix (suffix s suffix-length))]) seeds))]
+        (doseq [[seed t] (let [plain (cons [:prefix prefix] (map (fn [s] [s (into prefix (suffix s suffix-length))]) seeds))]
+                           ;; and each with interrupts inserted (*>>)
+                           (concat plain (map-indexed (fn [i [seed t]] [[:interrupted seed] (tr/interrupt (nth (cons 0 seeds) i) t laws/interrupts 4)])
+                                                      plain)))]
           (when-let [f (run-gui t stats)]
             (println "Circle Drawer trace failed: seed" seed (pr-str f))
             (throw (ex-info "Circle Drawer trace failed" f))))

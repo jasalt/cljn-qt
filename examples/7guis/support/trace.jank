@@ -1,5 +1,6 @@
 (ns support.trace
-  "Seeded command generation and shrinking for the trace checks.
+  "Seeded command generation, interrupt insertion, shrinking and a
+   preserves check for the trace checks.
    ClojureNative's rand is seeded once from std::random_device, so a
    failing trace couldn't be regenerated from its seed with it.")
 
@@ -39,3 +40,26 @@
       t
       (let [shorter (into (subvec t 0 i) (subvec t (inc i)))]
         (if (fails? shorter) (recur shorter i) (recur t (inc i)))))))
+
+(defn interrupt
+  "ChimpCheck's *>>: trace with interrupts inserted at seeded points.
+   After each command, one time in every (chosen by seed), one of
+   interrupts follows it. The commands themselves are kept in order, so
+   the result still reaches what trace reached, now interrupted; shrink
+   can drop the inserted interrupts like any other command."
+  [seed trace interrupts every]
+  (loop [x (next-seed seed) [c & more :as cs] (seq trace) out []]
+    (if-not cs
+      out
+      (let [[a b] (rng x)
+            out (conj out c)]
+        (recur (next-seed (next-seed (next-seed x))) more
+               (if (zero? (mod (quot a 65536) every)) (conj out (pick b interrupts)) out))))))
+
+(defn preserves
+  "ChimpCheck's G preserves P, at one state: nil when (p s) = (p (g s)),
+   else [label (p s) (p (g s))]. A failure value, so it composes with
+   other laws in a cond or some."
+  [label p g s]
+  (let [before (p s) after (p (g s))]
+    (when (not= before after) [label before after])))
