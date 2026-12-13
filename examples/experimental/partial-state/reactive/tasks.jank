@@ -1,0 +1,184 @@
+(ns reactive.tasks
+  "Two editable views of one task source (cljn-qt-cpl.3). Each panel,
+   Ongoing and Today, has a list, a name field and buttons that add the
+   panel's actions to its pending intention; nothing touches the source
+   until Apply batch submits both pending intentions against the same
+   source (domain.intentions/submit).
+
+   State (one atom): :source, :pending {view intention}, :selected {view
+   id}, :next-id, :log and :status. A panel shows its own preview: the
+   source with its own pending intention applied, so a user sees their
+   edits before the batch, but not the other panel's. On success the
+   source is swapped once, both pending intentions are cleared and each
+   list is updated to the projection of the new source. On conflict the
+   source and both pending intentions stay, so the user can correct them,
+   and the status names the conflicts. New ids come from one counter, so
+   two panels' inserts never collide by accident.
+
+   Lists are cljn-qt.model list models. Rows are sorted by id, so update-
+   rows! turns old rows into new ones with one merge walk: remove, insert
+   and change notifications, never a reset or a move."
+  (:require [domain.tasks :as t] [domain.intentions :as i]
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.model :as model]
+            [cljn-qt.native :as n]))
+
+(def initial
+  {:source t/initial
+   :pending {:ongoing i/empty-intention :today i/empty-intention}
+   :selected {:ongoing nil :today nil}
+   :next-id 6 :log [] :status ""})
+
+(defn preview [s v] (i/preview (:source s) (get-in s [:pending v]) v))
+
+(defn- selected-row [s v]
+  (let [id (get-in s [:selected v])] (first (filter #(= id (:id %)) (preview s v)))))
+
+(defn- deselect-hidden [s]
+  (reduce (fn [s v] (if (selected-row s v) s (assoc-in s [:selected v] nil))) s t/view-names))
+
+(defn act
+  "Add an action from panel v to its pending intention. Actions on the
+   selected row: :rename name, :toggle-done, :postpone (one day later),
+   :delete; :add name inserts a task due today."
+  [s v [op x]]
+  (let [{:keys [id done due-day]} (selected-row s v)
+        a (case op
+            :add (when (seq x) (i/insert {:id (:next-id s) :name x :done false :due-day t/today}))
+            :rename (when (and id (seq x)) (i/rename id x))
+            :toggle-done (when id (i/set-fields id {:done (not done)}))
+            :postpone (when id (i/postpone id (inc due-day)))
+            :delete (when id (i/delete id)))]
+    (if-not a
+      s
+      (cond-> (-> s (update-in [:pending v] i/then a) (assoc :status ""))
+        (= :add op) (-> (update :next-id inc) (assoc-in [:selected v] (:next-id s)))
+        true deselect-hidden))))
+
+(defn apply-batch
+  "Submit both pending intentions against the source."
+  [s]
+  (let [r (i/submit (:source s) (:pending s))
+        entry {:batch (inc (count (:log s))) :pending (:pending s)}]
+    (if-let [source' (:ok r)]
+      (-> s
+          (assoc :source source' :pending (:pending initial))
+          (update :log conj (assoc entry :merged (:merged r)))
+          (assoc :status (if (i/empty-intention? (:merged r)) "Nothing to apply." (str "Applied batch " (:batch entry) ".")))
+          deselect-hidden)
+      (-> s
+          (update :log conj (assoc entry :conflicts (:error r)))
+          (assoc :status (str "Rejected: "
+                              (apply str (interpose "; " (map (fn [{:keys [kind id field views]}]
+                                                                (str (name kind) " #" id (when field (str " " (name field)))
+                                                                     " " (pr-str views)))
+                                                              (:error r))))))))))
+
+(defn discard [s v]
+  (-> s (assoc-in [:pending v] i/empty-intention) (assoc :status "") deselect-hidden))
+
+;; --- Qt --------------------------------------------------------------------------
+
+(defn update-rows!
+  "Make the model's rows (an atom, sorted by id) equal to target, with
+   row notifications."
+  [m rows target]
+  (loop [i 0 target target]
+    (let [old (get @rows i) [new & more] target]
+      (cond
+        (and (nil? old) (nil? new)) nil
+        (or (nil? new) (and old (< (:id old) (:id new))))
+        (do (model/remove! m i i #(swap! rows (fn [v] (into (subvec v 0 i) (subvec v (inc i))))))
+            (recur i target))
+        (or (nil? old) (> (:id old) (:id new)))
+        (do (model/insert! m i i #(swap! rows (fn [v] (into (conj (subvec v 0 i) new) (subvec v i)))))
+            (recur (inc i) more))
+        :else
+        (do (when (not= old new)
+              (swap! rows assoc i new)
+              (model/changed! m i i [:display]))
+            (recur (inc i) more))))))
+
+(defn- panel [v title]
+  (let [k #(keyword (str (name v) "-" %))]
+    [:QWidget {:layout :vbox}
+     [:QLabel {:text title}]
+     [:QListView {:id (k "list") :object-name (str (name v) "-list")}]
+     [:QLineEdit {:id (k "name") :object-name (str (name v) "-name") :placeholder-text "Task name"}]
+     [:QWidget {:layout [:grid {:margins 0}]}
+      [:QPushButton {:id (k "add") :object-name (str (name v) "-add") :text "Add" :cell [0 0]}]
+      [:QPushButton {:id (k "rename") :object-name (str (name v) "-rename") :text "Rename" :cell [0 1]}]
+      [:QPushButton {:id (k "toggle-done") :object-name (str (name v) "-toggle-done") :text "Done/undone" :cell [0 2]}]
+      [:QPushButton {:id (k "postpone") :object-name (str (name v) "-postpone") :text "Postpone" :cell [1 0]}]
+      [:QPushButton {:id (k "delete") :object-name (str (name v) "-delete") :text "Delete" :cell [1 1]}]
+      [:QPushButton {:id (k "discard") :object-name (str (name v) "-discard") :text "Discard" :cell [1 2]}]]
+     [:QLabel {:id (k "pending") :object-name (str (name v) "-pending")}]]))
+
+(defn- pending-text [w]
+  (let [{:keys [inserts updates deletes]} w]
+    (if (i/empty-intention? w)
+      "No pending changes."
+      (str "Pending: " (count inserts) " insert(s), " (count updates) " update(s), " (count deletes) " delete(s)"))))
+
+(defn open!
+  "opts: :apply replaces apply-batch (for negative controls)."
+  ([] (open! (atom initial) {}))
+  ([state {apply-fn :apply}]
+   (let [apply-batch (or apply-fn apply-batch)
+         {:keys [root ids]} (ui/build
+           [:QWidget {:layout :vbox :window-title "Tasks: two views, one batch"}
+            [:QWidget {:layout [:hbox {:margins 0}]}
+             (panel :ongoing "Ongoing (not done)")
+             (panel :today (str "Today (due day " t/today ")"))]
+            [:QWidget {:layout [:hbox {:margins 0}]}
+             [:QPushButton {:id :apply :object-name "apply" :text "Apply batch"}]
+             [:QLabel {:id :status :object-name "status" :word-wrap true :stretch 1}]]])
+         id-of #(ids (keyword (str (name %1) "-" %2)))
+         syncing (atom false)
+         lists (into {} (for [v t/view-names]
+                          (let [rows (atom (preview @state v))
+                                m (model/make {:row-count (fn [_] (count @rows))
+                                               :data (fn [_ {:keys [row]} role]
+                                                       (when (= role :display) (some-> (get @rows row) t/display)))}
+                                              root)]
+                            (qt/set! m :object-name (str (name v) "-model"))
+                            (model/attach! (id-of v "list") m)
+                            [v {:rows rows :model m}])))
+         row-of (fn [v id] (or (first (keep-indexed #(when (= id (:id %2)) %1) @(get-in lists [v :rows]))) -1))
+         render! (fn [s]
+                   (reset! syncing true)
+                   (try
+                     (doseq [v t/view-names
+                             :let [{:keys [rows model]} (lists v)
+                                   target (preview s v)
+                                   sel? (some? (get-in s [:selected v]))]]
+                       (when (not= @rows target) (update-rows! model rows target))
+                       (model/set-current! (id-of v "list") (row-of v (get-in s [:selected v])))
+                       (doseq [b ["rename" "toggle-done" "postpone" "delete"]]
+                         (qt/set! (id-of v b) :enabled sel?))
+                       (qt/set! (id-of v "discard") :enabled (not (i/empty-intention? (get-in s [:pending v]))))
+                       (qt/set! (id-of v "pending") :text (pending-text (get-in s [:pending v]))))
+                     (qt/set! (:status ids) :text (:status s))
+                     (finally (reset! syncing false))))
+         send! (fn [f] (swap! state f))]
+     (doseq [v t/view-names]
+       (let [field #(qt/get (id-of v "name") :text)]
+         (qt/on! (id-of v "add") :clicked #(send! (fn [s] (act s v [:add (field)]))))
+         (qt/on! (id-of v "rename") :clicked #(send! (fn [s] (act s v [:rename (field)]))))
+         (doseq [op [:toggle-done :postpone :delete]]
+           (qt/on! (id-of v (name op)) :clicked #(send! (fn [s] (act s v [op])))))
+         (qt/on! (id-of v "discard") :clicked #(send! (fn [s] (discard s v)))))
+       (let [selection (n/with [lv QListView (id-of v "list")] (cpp/.selectionModel lv))]
+         (qt/on! selection :current-changed
+                 (fn [current _]
+                   (when-not @syncing
+                     (let [id (:id (get @(get-in lists [v :rows]) (:row current)))]
+                       (send! #(assoc-in % [:selected v] id))))))))
+     (qt/on! (:apply ids) :clicked #(send! apply-batch))
+     (add-watch state ::ui (fn [_ _ old new] (when (not= old new) (render! new))))
+     (qt/assoc-state! root :state state)
+     (qt/assoc-state! root :models (update-vals lists :model))
+     (render! @state)
+     (qt/show! root)
+     root)))
+
+(defn -main [& _] (qt/run! open!))
