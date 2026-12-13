@@ -263,3 +263,15 @@ Pass a native local by reference with `cpp/&`:
 local converts to a number when returned; `cpp/box` is only for pointers.
 A `QVariant` result has no implicit conversion back, so wrap it in
 `cpp/jqt.to_jank`.
+
+## Native pointers stay inside one fn body
+
+A pointer bound by `native/with` can't be an argument to a `defn`: fn
+parameters are `object_ref`, so `(cpp/.model v)` inside the callee fails
+with `invalid-cpp-member-call`. Factor repeated pointer code into a macro
+(as `checks.cells-view/index` does) or pass the id and open a new
+`native/with`. `(= cpp/nullptr p)` and returning `p` both convert the
+pointer to an object, which works for QObject pointers (they become ids)
+but not for others: `QTableWidgetItem*` has no conversion, so read
+through the model (`cpp/.data`) instead. `cpp/&&` doesn't exist; use
+`and`.
