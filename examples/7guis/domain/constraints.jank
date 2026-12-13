@@ -48,7 +48,7 @@
   "Every valid plan, {constraint method-index}, for the enabled constraints,
    in a fixed enumeration order."
   [{:keys [constraints]} enabled]
-  (let [cs (sort (filter enabled (keys constraints)))]
+  (let [cs (sort-by str (filter enabled (keys constraints)))]
     (->> (reduce (fn [partial c]
                    (for [p partial i (range (count (get-in constraints [c :methods])))]
                      (assoc p c i)))
@@ -69,6 +69,45 @@
   (let [score (fn [p] (let [outs (outputs system p)] (mapv #(if (outs %) 0 1) priority)))]
     (reduce (fn [a b] (if (or (nil? a) (pos? (compare (score b) (score a)))) b a))
             nil (plans system enabled))))
+
+(defn- matchable?
+  "Can vars be given distinct constraints, each var an output of a method
+   of its constraint? Kuhn's augmenting paths."
+  [writers vars]
+  (let [owner (atom {})                   ; constraint -> var
+        assign (fn assign [v seen]
+                 (some (fn [c]
+                         (when-not (@seen c)
+                           (swap! seen conj c)
+                           (when (or (nil? (@owner c)) (assign (@owner c) seen))
+                             (swap! owner assoc c v)
+                             true)))
+                       (writers v)))]
+    (when (every? #(assign % (atom #{})) vars) @owner)))
+
+(defn best-greedy
+  "Like best, without enumerating plans. The sets of variables that can be
+   outputs of distinct constraints form a (transversal) matroid; a plan's
+   outputs are a basis, and keeping the strongest stays lexicographically
+   means taking the basis greedily from the weakest variable up. That is
+   the same output set as best whenever the plan it yields is acyclic
+   (always, for a constraint graph without cycles, like the agenda); on a
+   cycle it falls back to best. nil when over-constrained."
+  [{:keys [constraints] :as system} enabled priority]
+  (let [cs (filter enabled (keys constraints))
+        writers (reduce (fn [m c] (reduce #(update %1 (:out %2) (fnil conj []) c) m (get-in constraints [c :methods])))
+                        {} cs)
+        outs (reduce (fn [chosen v]
+                       (if (and (< (count chosen) (count cs)) (writers v) (matchable? writers (conj chosen v)))
+                         (conj chosen v) chosen))
+                     [] (reverse priority))
+        owner (matchable? writers outs)]
+    (when (= (count outs) (count cs))
+      (let [plan (into {} (for [[c v] owner]
+                            [c (first (keep-indexed (fn [i m] (when (= v (:out m)) i)) (get-in constraints [c :methods])))]))]
+        (if (acyclic? (map (fn [[c i]] (let [m (get-in constraints [c :methods i])] [(:out m) (:in m)])) plan))
+          plan
+          (best system enabled priority))))))
 
 (defn steps
   "The plan's methods in execution order: inputs before outputs."

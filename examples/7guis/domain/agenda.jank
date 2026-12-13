@@ -1,0 +1,95 @@
+(ns domain.agenda
+  "The agenda of Haveraaen & Järvi (issue #5, stage 2) over
+   domain.constraints. Items have a start, duration and end; the agenda
+   has a start S and end E:
+     [:item id]   e = s + d
+     [:adj id id']  e of an item = s of the next
+     :start       s of the first item = S
+     :end         e of the last item = E
+   Items can be added, removed and moved. Each structural edit rebuilds
+   the constraint system from the item order: constraints of an old
+   adjacency are gone, not disabled. Variables are [:s id] [:d id] [:e id]
+   :S :E. The constraint graph is a tree, so domain.constraints/best-greedy
+   plans it without enumerating (2n+1 constraints)."
+  (:require [domain.constraints :as k]))
+
+(defn- eq [a b] {:vars #{a b} :methods [{:out b :in [a] :f identity} {:out a :in [b] :f identity}]})
+
+(defn- sum [s d e]
+  {:vars #{s d e}
+   :methods [{:out e :in [s d] :f +} {:out d :in [s e] :f (fn [s e] (- e s))} {:out s :in [d e] :f (fn [d e] (- e d))}]})
+
+(defn system
+  "The constraint system for items (a vector of ids, in order)."
+  [items]
+  {:vars (into [:S :E] (mapcat (fn [id] [[:s id] [:d id] [:e id]]) items))
+   :constraints
+   (merge (into {} (map (fn [id] [[:item id] (sum [:s id] [:d id] [:e id])]) items))
+          (into {} (map (fn [a b] [[:adj a b] (eq [:e a] [:s b])]) items (rest items)))
+          (when (seq items)
+            {:start (eq :S [:s (first items)]) :end (eq [:e (last items)] :E)}))})
+
+(def predicates
+  {:item (fn [vals [_ id]] (= (vals [:e id]) (+ (vals [:s id]) (vals [:d id]))))
+   :adj (fn [vals [_ a b]] (= (vals [:e a]) (vals [:s b])))
+   :start (fn [vals items] (= (vals :S) (vals [:s (first items)])))
+   :end (fn [vals items] (= (vals :E) (vals [:e (last items)])))})
+
+(defn holds?
+  "Every constraint of the current items holds."
+  [{:keys [items values]}]
+  (every? (fn [c]
+            (cond (= c :start) ((predicates :start) values items)
+                  (= c :end) ((predicates :end) values items)
+                  :else ((predicates (first c)) values c)))
+          (keys (:constraints (system items)))))
+
+(defn- solve [{:keys [items values priority] :as ag}]
+  (let [sys (system items)
+        enabled (set (keys (:constraints sys)))
+        plan (k/best-greedy sys enabled priority)]
+    (when-not plan (throw (ex-info "agenda: over-constrained" {:items items})))
+    (assoc ag :plan plan
+              :ran (set (keys plan))
+              :values (k/solve sys plan values))))
+
+(defn init
+  "Items with these durations, starting at S. Durations are touched last,
+   then S, so E follows."
+  [S durations]
+  (let [items (vec (range (count durations)))]
+    (solve {:items items :next-id (count durations)
+            :values (into {:S S :E 0} (mapcat (fn [id d] [[[:s id] 0] [[:d id] d] [[:e id] 0]]) items durations))
+            :priority (into [:S] (concat (map (fn [id] [:d id]) items)
+                                         (mapcat (fn [id] [[:s id] [:e id]]) items) [:E]))})))
+
+(defn edit
+  "The user sets variable v (e.g. [:d 2] or :E) to x."
+  [ag v x]
+  (solve (-> ag (assoc-in [:values v] x) (update :priority k/touch v))))
+
+(defn- drop-vars [ag id]
+  (let [gone #{[:s id] [:d id] [:e id]}]
+    (-> ag
+        (update :values #(apply dissoc % gone))
+        (update :priority #(vec (remove gone %))))))
+
+(defn add-item
+  "Insert a new item with duration d at index i. Its duration is touched
+   (the user just typed it); its start and end are the weakest."
+  [{:keys [next-id] :as ag} i d]
+  (let [id next-id]
+    (solve (-> ag
+               (update :items #(vec (concat (take i %) [id] (drop i %))))
+               (assoc :next-id (inc id))
+               (update :values assoc [:s id] 0 [:d id] d [:e id] 0)
+               (update :priority #(into [[:d id]] (conj % [:s id] [:e id])))))))
+
+(defn remove-item [ag id]
+  (solve (-> ag (update :items #(vec (remove #{id} %))) (drop-vars id))))
+
+(defn move-item
+  "Move item id to index i."
+  [ag id i]
+  (solve (update ag :items (fn [items] (let [rest (vec (remove #{id} items))]
+                                          (vec (concat (take i rest) [id] (drop i rest))))))))

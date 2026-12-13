@@ -1,0 +1,114 @@
+(ns checks.agenda
+  "Issue #5 stage 2: the agenda (domain.agenda). best-greedy agrees with
+   the enumerating planner on its output sets over random constraint
+   systems; per-method soundness; then seeded traces of edits and
+   structural changes (add, remove, move), checking after every step that
+   every constraint holds, the edited variable keeps its value, and no
+   constraint of an obsolete adjacency is in the system or ran in the plan
+   (Stokke et al.: removal, not just establishment)."
+  (:require [domain.agenda :as a] [domain.constraints :as k] [support.trace :as tr]))
+
+(defn- eq [x y] {:vars #{x y} :methods [{:out y :in [x] :f identity} {:out x :in [y] :f identity}]})
+(defn- tri [x y z] {:vars #{x y z} :methods [{:out z :in [x y] :f +} {:out x :in [y z] :f -} {:out y :in [x z] :f -}]})
+
+(defn- check-greedy []
+  (let [vs [:v1 :v2 :v3 :v4 :v5 :v6] agree (atom 0)]
+    (doseq [seed (range 1 400)
+            :let [xs (vec (take 200 (iterate tr/next-seed seed)))
+                  pick (fn [i coll] (tr/pick (xs i) coll))
+                  c (fn [i] (let [p (pick (+ i 1) vs) q (pick (+ i 2) (vec (remove #{p} vs)))
+                                  r (pick (+ i 3) (vec (remove #{p q} vs)))]
+                              (if (= :eq (pick i [:eq :tri])) (eq p q) (tri p q r))))
+                  sys {:vars vs :constraints (into {} (for [j (range (inc (mod (xs 199) 4)))] [j (c (* 10 j))]))}
+                  en (set (keys (:constraints sys)))
+                  prio (vec (sort-by #(hash [seed %]) vs))
+                  p1 (k/best sys en prio) p2 (k/best-greedy sys en prio)]]
+      (assert (= (some->> p1 (k/outputs sys)) (some->> p2 (k/outputs sys))) (pr-str {:seed seed}))
+      (when p1 (swap! agree inc)))
+    (assert (< 300 @agree))
+    ;; And on the agenda itself, small enough to enumerate (11 constraints).
+    (let [ag (a/init 0 [1 2 3 4 5])
+          sys (a/system (:items ag)) en (set (keys (:constraints sys)))]
+      (doseq [prio [(:priority ag) (vec (reverse (:priority ag))) (k/touch (:priority ag) :E)]]
+        (assert (= (k/outputs sys (k/best sys en prio)) (k/outputs sys (k/best-greedy sys en prio))))))))
+
+(defn- check-sound []
+  (let [sys (a/system [0 1])]
+    (doseq [seed (range 1 201)
+            [c {:keys [methods]}] (:constraints sys)
+            {:keys [out in f]} methods
+            :let [xs (iterate tr/next-seed seed)
+                  vals (into {} (map-indexed (fn [i v] [v (- (mod (nth xs (inc i)) 2000) 1000)]) (:vars sys)))
+                  after (assoc vals out (apply f (map vals in)))]]
+      (assert (cond (= c :start) ((a/predicates :start) after [0 1])
+                    (= c :end) ((a/predicates :end) after [0 1])
+                    :else ((a/predicates (first c)) after c))
+              (pr-str {:seed seed :c c :out out})))))
+
+(defn- adjacencies [items] (set (map vector items (rest items))))
+
+(defn- check-step [before after op]
+  (assert (a/holds? after) (pr-str {:op op :after (select-keys after [:items :values])}))
+  (let [current (adjacencies (:items after))
+        obsolete (remove current (adjacencies (:items before)))
+        cs (set (keys (:constraints (a/system (:items after)))))]
+    (doseq [[x y] obsolete]
+      (assert (not (cs [:adj x y])) (pr-str {:op op :stale [x y]}))
+      (assert (not ((:ran after) [:adj x y])) (pr-str {:op op :stale-ran [x y]}))))
+  (when (= :edit (first op))
+    (let [[_ v x] op] (assert (= x (get-in after [:values v])) (pr-str {:op op})))))
+
+(defn- check-traces []
+  (let [counts (atom {})]
+    (doseq [seed (range 1 41)]
+      (reduce
+        (fn [ag i]
+          (let [x (nth (iterate tr/next-seed (+ (* 1000 seed) i)) 1)
+                items (:items ag)
+                kind (if (< (count items) 2) :add (tr/pick x [:edit :edit :edit :add :remove :move]))
+                op (case kind
+                     :edit (let [v (tr/pick (quot x 7) (into [:S :E] (mapcat (fn [id] [[:s id] [:d id] [:e id]]) items)))]
+                             [:edit v (mod (quot x 11) 500)])
+                     :add [:add (mod (quot x 13) (inc (count items))) (inc (mod (quot x 17) 50))]
+                     :remove [:remove (tr/pick (quot x 19) items)]
+                     :move [:move (tr/pick (quot x 23) items) (mod (quot x 29) (count items))])
+                after (case kind
+                        :edit (a/edit ag (nth op 1) (nth op 2))
+                        :add (a/add-item ag (nth op 1) (nth op 2))
+                        :remove (a/remove-item ag (nth op 1))
+                        :move (a/move-item ag (nth op 1) (nth op 2)))]
+            (swap! counts update kind (fnil inc 0))
+            (check-step ag after op)
+            after))
+        (a/init 0 [10 20 30]) (range 40)))
+    (println "   steps by kind:" (pr-str @counts))))
+
+(defn- check-scenarios []
+  (let [ag (a/init 100 [10 20 30])]
+    (assert (= 160 (get-in ag [:values :E])))
+    ;; Moving the end: S and the durations outrank E's neighbours, so the
+    ;; change is absorbed by the weakest stays (ends), and S stays.
+    (let [ag (a/edit ag :E 170)]
+      (assert (a/holds? ag))
+      (assert (= 170 (get-in ag [:values :E])))
+      (assert (= 100 (get-in ag [:values :S])) "start was touched, it stays"))
+    ;; Swapping items 0 and 2: the old adjacencies [0 1] [1 2] are gone.
+    (let [ag (a/move-item ag 2 0)]
+      (assert (= [2 0 1] (:items ag)))
+      (assert (a/holds? ag))
+      (assert (= 100 (get-in ag [:values [:s 2]])))
+      ;; Editing item 1's end no longer moves item 2's start.
+      (let [s2 (get-in ag [:values [:s 2]]) ag (a/edit ag [:e 1] 999)]
+        (assert (= s2 (get-in ag [:values [:s 2]])))))
+    ;; Removing the middle item closes the gap.
+    (let [ag (a/remove-item ag 1)]
+      (assert (= [0 2] (:items ag)))
+      (assert (a/holds? ag))
+      (assert (= (get-in ag [:values [:e 0]]) (get-in ag [:values [:s 2]]))))))
+
+(defn -main [& _]
+  (check-greedy)
+  (check-sound)
+  (check-scenarios)
+  (check-traces)
+  (println "Agenda: invariants across structural edits passed"))
