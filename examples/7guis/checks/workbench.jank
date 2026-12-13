@@ -1,0 +1,37 @@
+(ns checks.workbench (:require [workbench.gesture :as g] [workbench.editor :as editor]
+                               [domain.circles :as c] [checks.user :as u] [cljn-qt.core :as qt]))
+
+(defn- oracle! [s]
+  (doseq [[policy cache] [[:saved :before] [:draft :after]]]
+    (assert (= (vec (reductions #(g/step (policy s) %1 %2) g/origin (:trace s))) (cache s))
+            (str "patched timeline differs from fresh replay at spacing " (policy s)))))
+
+(defn -main [& _]
+  (let [trace [[:press 80 80] [:move 93 86] [:release] [:press 93 86] [:move 100 100] [:cancel]]]
+    (doseq [n (range (inc (count trace))) spacing [1 2 8 16 64]]
+      (let [s (g/patch (reduce g/record g/initial (take n trace)) spacing)
+            s (reduce g/record s (drop n trace))]
+        (oracle! s) (oracle! (g/patch s 3)) (oracle! (g/patch (g/accept s) 1)))))
+  (u/run-check! "Gesture workbench: live patch, scrub and accept"
+    (fn [done]
+      (let [{:keys [state root ids draft]} (editor/open!)]
+        (u/press! draft 80 80 :left)
+        (u/mouse! draft :move 93 86 :none)
+        (let [journal (:trace @state)]
+          (qt/set! (:spacing ids) :value 16)
+          (assert (= journal (:trace @state)))
+          (doseq [[k xy] [[:before [93 86]] [:after [96 80]]]]
+            (let [h (peek (k @state))]
+              (assert (:drag h))
+              (assert (= (mapv double xy) (mapv double ((juxt :x :y) (first (c/circles h))))))))
+          (u/click! (:prev ids))
+          (u/press! draft 140 140 :left)
+          (assert (= journal (:trace @state)) "scrubbed input is read-only")
+          (u/click! (:end ids))
+          (u/press! draft 93 86 :left)
+          (assert (nil? (:drag (peek (:after @state)))))
+          (u/click! (:accept ids))
+          (assert (= 16 (:saved @state)))
+          (assert (= (:after @state) (:before @state)))
+          (oracle! @state))
+        (qt/destroy! root) (done)))))

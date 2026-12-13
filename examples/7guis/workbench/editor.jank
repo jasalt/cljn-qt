@@ -1,0 +1,52 @@
+(ns workbench.editor
+  (:require [workbench.gesture :as g] [domain.circles :as c]
+            [cljn-qt.core :as qt] [cljn-qt.paint :as paint] [cljn-qt.ui :as ui]))
+
+(defn open! []
+  (let [state (atom g/initial)
+        {:keys [root ids]} (ui/build
+          [:QWidget {:layout :vbox :window-title "Gesture rule workbench"}
+           [:QLabel {:text "In Draft: click the circle to grab, move, click to drop. Change snap while grabbed. Escape cancels."}]
+           [:QWidget {:layout :hbox}
+            [:QLabel {:id :saved}] [:QLabel {:text "Draft snap (px):"}]
+            [:QSpinBox {:id :spacing :minimum 1 :maximum 64 :value 1}]
+            [:QPushButton {:id :accept :text "Accept draft"}]]
+           [:QWidget {:layout :hbox}
+            [:QWidget {:id :before :layout :vbox} [:QLabel {:text "Saved"}]]
+            [:QWidget {:id :after :layout :vbox} [:QLabel {:text "Draft (input)"}]]]
+           [:QLabel {:id :status}]
+           [:QWidget {:layout :hbox}
+            [:QPushButton {:id :prev :text "Previous"}] [:QPushButton {:id :next :text "Next"}]
+            [:QPushButton {:id :end :text "Live"}]]])
+        canvas (fn [k] (let [panel (ids k)
+                             w (paint/make (fn [_ _ _] (let [s @state] (c/draw-commands (get-in s [k (:cursor s)]))))
+                                           {:mouse-tracking true :focus-policy :click-focus
+                                            :minimum-size {:width 260 :height 200}} panel)]
+                         (qt/add! panel w {:stretch 1}) w))
+        old (canvas :before) draft (canvas :after)
+        active? #(some? (:drag (peek (:after @state))))
+        render! (fn [s]
+                  (qt/set! (:saved ids) :text (str "Saved snap: " (:saved s) " px"))
+                  (qt/set! (:status ids) :text (str "Event " (:cursor s) " / " (count (:trace s)) "   "
+                                                    (pr-str (get (:trace s) (dec (:cursor s))))))
+                  (qt/set! (:prev ids) :enabled (pos? (:cursor s)))
+                  (doseq [k [:next :end]] (qt/set! (ids k) :enabled (< (:cursor s) (count (:trace s)))))
+                  (qt/set! (:accept ids) :enabled (not= (:saved s) (:draft s)))
+                  (paint/update! old) (paint/update! draft))]
+    (qt/on-event! draft :mouse-button-press
+                  (fn [{:keys [x y button]}]
+                    (when (= button :left)
+                      (if (active?) (swap! state #(-> % (g/record [:move x y]) (g/record [:release])))
+                          (swap! state g/record [:press x y]))) true))
+    (qt/on-event! draft :mouse-move (fn [{:keys [x y]}] (when (active?) (swap! state g/record [:move x y])) nil))
+    (qt/on-event! draft :key-press (fn [{:keys [key]}] (when (= :escape key) (swap! state g/record [:cancel])) nil))
+    (qt/on! (:spacing ids) :value-changed #(swap! state g/patch %))
+    (qt/on! (:accept ids) :clicked #(swap! state g/accept))
+    (doseq [[k delta] [[:prev -1] [:next 1]]]
+      (qt/on! (ids k) :clicked #(swap! state (fn [s] (g/scrub s (+ (:cursor s) delta))))))
+    (qt/on! (:end ids) :clicked #(swap! state (fn [s] (g/scrub s (count (:trace s))))))
+    (add-watch state ::render (fn [_ _ a b] (when-not (identical? a b) (render! b))))
+    (render! @state) (qt/show! root)
+    {:state state :root root :ids ids :draft draft}))
+
+(defn -main [& _] (qt/run! open!))

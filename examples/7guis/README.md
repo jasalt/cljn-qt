@@ -534,6 +534,14 @@ The law checks report the first *state* where a violating command can be constru
 
 **Decision: keep `support.replay` and the check; leave the viewer as is, and keep the workbench parked.** The viewer's 10/10 comes from `support.replay/first-divergence`. Calling the same function from the REPL gives the same answer in one step. So what beats the logs is the before/after comparison, not the window. Timings are machine time (1–1,500 ms per fault, dominated by Qt CRUD windows) and say nothing about people. No person debugged with either method, so the planned human measurement of steps and time is still open. It needs participants who don't know the faults, and the predictions above show that knowing the code doesn't give the answer. Not attempted: source editing, patch reconciliation, live revisions, effect or constraint panels.
 
+### Editable gesture workbench
+
+The replay-only pilot above remains read-only. For `cljn-qt-d5r`, the replay-win gate was explicitly waived for a separate, example-local editor; this is not evidence that the viewer beats the REPL.
+
+Run `devenv shell -- examples/7guis/run workbench.editor`. Click the circle in **Draft** to grab it, move it off its starting point, then change **Draft snap (px)** to 32 before dropping it. Grab stays active when the pointer leaves the canvas, so the spin box is usable mid-gesture. **Saved** and **Draft** show the same input at the same event, interpreted with different snap distances relative to the original press. Click in Draft again to drop, or press Escape with the canvas focused to cancel. **Previous/Next** scrub both timelines without recording. **Live** returns to the end; **Accept draft** makes that rule the saved baseline for this session. Nothing writes to disk.
+
+`workbench.gesture` reuses states up to the first move whose result can depend on snapping and replays the suffix. `checks.workbench` compares every cached state to a fresh fold, including after a second patch and acceptance. Its Qt check changes the spin box during a grab and checks both circle positions. Run it with `QT_QPA_PLATFORM=offscreen examples/7guis/run checks.workbench` inside devenv. This prototype edits one rule of its own input canvas, not arbitrary source or other applications. No public cljn-qt API changes.
+
 ## Reactive experiments
 
 Each `reactive.*` namespace reuses the domain and, where possible, the baseline's widgets, so the diff is the propagation strategy. Each check targets the interaction that distinguishes it.

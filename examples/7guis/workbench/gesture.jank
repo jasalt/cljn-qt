@@ -1,0 +1,42 @@
+(ns workbench.gesture
+  "A versioned gesture spec, raw input journal and two replay histories.
+   Entry i in each history is the state after i raw commands."
+  (:require [domain.circles :as c]))
+
+(def origin (c/press c/initial 80 80))
+(def initial {:saved 1 :draft 1 :trace [] :before [origin] :after [origin] :cursor 0})
+
+(defn- snap [anchor x spacing]
+  (+ anchor (* spacing (long (cpp/std.round (/ (double (- x anchor)) spacing))))))
+
+(defn step [spacing h [op x y]]
+  (case op
+    :press (c/press h x y)
+    :move (if-let [[sx sy] (get-in h [:drag :from])]
+            (c/hover h (snap sx x spacing) (snap sy y spacing))
+            (c/hover h x y))
+    :release (c/release h)
+    :cancel (c/cancel-drag h)))
+
+(defn record [s cmd]
+  (if (not= (:cursor s) (count (:trace s))) s ; scrubbing is read-only
+    (-> s (update :trace conj cmd) (update :cursor inc)
+        (update :before #(conj % (step (:saved s) (peek %) cmd)))
+        (update :after #(conj % (step (:draft s) (peek %) cmd))))))
+
+(defn patch [s spacing]
+  (assert (and (integer? spacing) (<= 1 spacing 64)))
+  (cond (= spacing (:draft s)) s
+        (= spacing (:saved s)) (assoc s :draft spacing :after (:before s))
+        :else
+        ;; States before the first active move cannot depend on spacing.
+        ;; After that point, even later presses might hit a different circle.
+        (let [{:keys [trace before]} s
+              i (or (first (keep-indexed (fn [i [op]] (when (and (= op :move) (:drag (before i))) i)) trace))
+                    (count trace))]
+          (assoc s :draft spacing :after
+                 (reduce #(conj %1 (step spacing (peek %1) %2))
+                         (subvec before 0 (inc i)) (subvec trace i))))))
+
+(defn accept [s] (assoc s :saved (:draft s) :before (:after s)))
+(defn scrub [s i] (assoc s :cursor (max 0 (min i (count (:trace s))))))
