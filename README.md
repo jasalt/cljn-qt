@@ -97,6 +97,7 @@ Background:
 - [ClojureNative gotchas](docs/clojurenative-gotchas.md) and [ClojureNative issues](docs/clojurenative-issues.md): read before writing ClojureNative code against this library
 - [PySide parity](docs/pyside-parity.md) and [beyond PySide](docs/pyside-improvement.md) (design plan, benchmarks)
 - [Design decisions](docs/adr) and [Qt signals vs reactive signals](docs/concepts/qt-signals-vs-datastar.md)
+- [Research background](docs/research/README.md) for the example experiments, and the archived [GitHub issues](docs/github-issues/README.md)
 
 ## Limits
 

@@ -60,7 +60,7 @@ Each note records the question, the check that answers it, the measurements and 
 | [Models and incremental Cells](notes/incremental.md) | Sorted CRUD with moves, the Cells oracle, pull Cells, four memo entries or one value. |
 | [Live revisions](notes/live.md) | The revision host, properties before the swap, reload mid-interaction, a ClojureNative reload hazard. |
 
-Background is in [`research/`](research/README.md): the literature record, the reactive reading and the two reviewed proposals. "#N" refers to the archived GitHub issues in [`docs/github-issues/`](../../docs/github-issues/README.md); open work is tracked in beads (`bd ready`).
+Background is in [`docs/research/`](../../docs/research/README.md): the literature record, the reactive reading and the two reviewed proposals. "#N" refers to the archived GitHub issues in [`docs/github-issues/`](../../docs/github-issues/README.md); open work is tracked in beads (`bd ready`).
 
 ## Findings for cljn-qt
 

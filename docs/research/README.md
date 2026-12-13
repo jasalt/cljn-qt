@@ -1,6 +1,6 @@
 # Research background
 
-Reading and review records behind the [7GUIs](../README.md) and [experimental](../../experimental/README.md) examples. Results live in the example notes, and open work in beads (`bd ready`). These files explain *why*; they aren't a backlog.
+Reading and review records behind the [7GUIs](../../examples/7guis/README.md) and [experimental](../../examples/experimental/README.md) examples, archived next to the [GitHub issues](../github-issues/README.md) they fed. Results live in the example notes, and open work in beads (`bd ready`). These files explain *why*; they aren't a backlog.
 
 | File | Contents |
 |---|---|

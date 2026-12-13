@@ -1,6 +1,6 @@
 # Research proposal and review
 
-Results are in the [notes](../README.md#notes) and open work in beads (`bd ready`); the [reviewed order](#suggested-order) is historical. The original proposal below is retained alongside its review notes.
+Results are in the [notes](../../examples/7guis/README.md#notes) and open work in beads (`bd ready`); the [reviewed order](#suggested-order) is historical. The original proposal below is retained alongside its review notes.
 
 Generated with kimi-3.1-pro
 
@@ -8,7 +8,7 @@ Generated with kimi-3.1-pro
 
 Full transcript https://gist.github.com/jasalt/7079a23736c45c387b896ca02fa988f8 (551Kib)
 
-> **Review status (2026-12-12).** Each claim below was checked against the code, Qt 6.11.2 headers and small probes; notes marked **Review** record the result. The prioritized path is tracked in [#8](../../../docs/github-issues/8.md). Variants G and H and the addenda come from topics in the working notes behind this proposal that the first version left out.
+> **Review status (2026-12-12).** Each claim below was checked against the code, Qt 6.11.2 headers and small probes; notes marked **Review** record the result. The prioritized path is tracked in [#8](../github-issues/8.md). Variants G and H and the addenda come from topics in the working notes behind this proposal that the first version left out.
 
 ## Overall direction
 
@@ -45,7 +45,7 @@ Only instantiate combinations that answer a specific question. The current examp
 
 For the core handles/mounted comparison, use the **same presentation backend**. Add model-reset, row-diff, and native-renderer variants separately.
 
-> **Review:** the README's reactive table already states each variant's baseline, the one factor changed and its distinguishing check, so a manifest would mostly restate it. The CRUD widget difference deserves a one-line README caveat, not a framework. Parked in [#7](../../../docs/github-issues/7.md).
+> **Review:** the README's reactive table already states each variant's baseline, the one factor changed and its distinguishing check, so a manifest would mostly restate it. The CRUD widget difference deserves a one-line README caveat, not a framework. Parked in [#7](../github-issues/7.md).
 
 ## 2. Introduce a shared transition result, not a shared reactive framework
 
@@ -87,7 +87,7 @@ This would be a practical local interpretation of the actor–reactor research: 
 
 **Replay must not repeat external effects.** Once a step function can be redefined and the history replayed (§5, time-travel debugging), or a booking becomes a real external call, re-running transitions must not re-send effects. Classify each effect as *replayable* (timer, dialog: re-derive freely) or *external* (a booking request). External effects carry an id derived from the command that caused them, and the runner journals them and skips ids it has already run. Claim "at most once per application journal", not distributed exactly-once.
 
-> **Review:** `:changes` adds little now. Cells already returns `{:sheet :changed :evaluated}`, and `QAbstractItemModelTester` accepts every transition of the diffing CRUD model. The only gap is reorders, and that is blocked on a model move API ([#4](../../../docs/github-issues/4.md)), not on intent. `:effects` addresses README finding 5 and is tracked with replay safety in [#3](../../../docs/github-issues/3.md).
+> **Review:** `:changes` adds little now. Cells already returns `{:sheet :changed :evaluated}`, and `QAbstractItemModelTester` accepts every transition of the diffing CRUD model. The only gap is reorders, and that is blocked on a model move API ([#4](../github-issues/4.md)), not on intent. `:effects` addresses README finding 5 and is tracked with replay safety in [#3](../github-issues/3.md).
 
 ## 3. Strengthen the harness with native traces and multiple schedules
 
@@ -125,7 +125,7 @@ Also run scenarios under different schedules:
 
 Define equivalence explicitly: final state, settled-turn state, notification sequence, or complete occurrence history may legitimately differ. Counter clicks must not be coalesced away; display frames may be.
 
-> **Review:** a probe attached a fatal `QAbstractItemModelTester` (in `Qt6Test`, already in the devenv) to a `cljn-qt.model` list model. It drove `reactive.crud/update-rows!` through insert, remove, mixed, reorder-reset and empty transitions, and **passed**. This is the cheapest high-value step: [#1](../../../docs/github-issues/1.md), together with seeded random CRUD traces. A `QSignalSpy` adds little where checks already record model signals with `qt/on!`. ClojureNative has no `test.check` and seeds `rand` from `std::random_device`, so traces need a small seeded generator.
+> **Review:** a probe attached a fatal `QAbstractItemModelTester` (in `Qt6Test`, already in the devenv) to a `cljn-qt.model` list model. It drove `reactive.crud/update-rows!` through insert, remove, mixed, reorder-reset and empty transitions, and **passed**. This is the cheapest high-value step: [#1](../github-issues/1.md), together with seeded random CRUD traces. A `QSignalSpy` adds little where checks already record model signals with `qt/on!`. ClojureNative has no `test.check` and seeds `rand` from `std::random_device`, so traces need a small seeded generator.
 
 ## 4. Highest-value new variants
 
@@ -164,7 +164,7 @@ Compiling each formula to C++ through the JIT is not worth trying, since formula
 > - breadth-first `edit` takes ~190 ms;
 > - ordered `edit-ordered` takes ~260–285 ms.
 >
-> `recompute` re-parses on every evaluation, so about **half of an edit is parsing**, and a push/pull timing would measure parse caching. At 7GUIs size the difference needs an explicit larger benchmark. `cljn-qt.model` is list-only (`defwidget` bases are `:QWidget` and `:QAbstractListModel`), so a table model is a library decision. Prerequisites are tracked in [#2](../../../docs/github-issues/2.md) (parse caching and a full-recompute oracle) and [#4](../../../docs/github-issues/4.md) (table model).
+> `recompute` re-parses on every evaluation, so about **half of an edit is parsing**, and a push/pull timing would measure parse caching. At 7GUIs size the difference needs an explicit larger benchmark. `cljn-qt.model` is list-only (`defwidget` bases are `:QWidget` and `:QAbstractListModel`), so a table model is a library decision. Prerequisites are tracked in [#2](../github-issues/2.md) (parse caching and a full-recompute oracle) and [#4](../github-issues/4.md) (table model).
 
 ### B. Provenance-aware shared properties, using a three-way converter
 
@@ -197,7 +197,7 @@ That would turn *Crossing State Lines* and *Escaping the DAG Dogma* into a concr
 
 Describing ownership as data (`:app`/`:toolkit`/`:shared`, the user-edit signal, which view state to preserve) is a possible *outcome*: record what each widget needed and decide only if the needs repeat.
 
-> **Review:** on `QLineEdit` a Kelvin field adds no provenance problem. `textEdited` is already user-only, and `setText` still emits `textChanged` for other observers, so the three mechanisms would behave identically. `QProperty` doesn't apply: Qt 6.11's QtWidgets headers declare **0** `BINDABLE` properties. The question is real on `QSpinBox`/`QDoubleSpinBox` and sliders, which have no user-only value signal. Retargeted in [#5](../../../docs/github-issues/5.md).
+> **Review:** on `QLineEdit` a Kelvin field adds no provenance problem. `textEdited` is already user-only, and `setText` still emits `textChanged` for other observers, so the three mechanisms would behave identically. `QProperty` doesn't apply: Qt 6.11's QtWidgets headers declare **0** `BINDABLE` properties. The question is real on `QSpinBox`/`QDoubleSpinBox` and sliders, which have no user-only value signal. Retargeted in [#5](../github-issues/5.md).
 
 ### C. Functional scene descriptions with multiple native backends
 
@@ -220,7 +220,7 @@ Add workloads involving:
 
 This separates domain updates, native scene updates, paint cost, and Clojure/C++ conversion cost. Qt Quick should remain a later experiment because render-thread execution and scene-graph ownership introduce constraints beyond the current paint widget; ClojureNative code should not simply be moved onto that thread.
 
-> **Review:** this needs workloads beyond the 7GUIs spec. The actionable part is README finding 6 (no ellipse or fill in `cljn-qt.paint`). Bench B5 already compares a ClojureNative display list with C++ (490 vs 430 ms for 10k polylines). Parked in [#7](../../../docs/github-issues/7.md); pursue it as a `bench/` case.
+> **Review:** this needs workloads beyond the 7GUIs spec. The actionable part is README finding 6 (no ellipse or fill in `cljn-qt.paint`). Bench B5 already compares a ClojureNative display list with C++ (490 vs 430 ms for 10k polylines). Parked in [#7](../github-issues/7.md); pursue it as a `bench/` case.
 
 ### D. Staged or fused native UI lowering
 
@@ -240,7 +240,7 @@ The research question is:
 
 Use the seven tasks for semantic equivalence, but add a generated large-form or gallery workload for performance; Counter is too small to say anything useful. Measure compile time, startup, property application, allocation, crossings, and render latency—not just runtime speed.
 
-> **Review:** bench B1 shows a reflective `qt/set!` at ~20 µs against ~0.15 µs typed; B7 shows a 1k-node render at 5–9 ms. A 7GUIs window has a few dozen widgets, so no task can show a gain. This is a library and compiler track with B1/B7 as the workload. Parked in [#7](../../../docs/github-issues/7.md).
+> **Review:** bench B1 shows a reflective `qt/set!` at ~20 µs against ~0.15 µs typed; B7 shows a 1k-node render at 5–9 ms. A 7GUIs window has a few dozen widgets, so no task can show a gain. This is a library and compiler track with B1/B7 as the workload. Parked in [#7](../github-issues/7.md).
 
 ### E. Identity-preserving CRUD with sorting and moves
 
@@ -254,7 +254,7 @@ Extend the incremental CRUD experiment where it currently falls back to reset:
 
 A further topology variant could give visible rows their own editor/controller subscriptions. Removing or filtering a row should dispose those resources exactly once. That is a manageable local analogue of Stella’s deployment/topology distinction, without inventing an actor per widget.
 
-> **Review:** `cljn-qt.model` has no move, and `beginMoveRows` is protected in `QAbstractItemModel`. Adding `model/move!` is a small library change ([#4](../../../docs/github-issues/4.md)).
+> **Review:** `cljn-qt.model` has no move, and `beginMoveRows` is protected in `QAbstractItemModel`. Adding `model/move!` is a small library change ([#4](../github-issues/4.md)).
 
 ### F. Asynchronous native effects and backpressure
 
@@ -275,7 +275,7 @@ ClojureNative code on `QThreadPool` should remain out of scope until the documen
 
 Animation could be an optional consumer of the same effect runner. Kiss lists timeline animations among the topics his study left out, and `QAbstractAnimation::currentTime` is writable, so a check can drive an animation with a fake clock.
 
-> **Review:** `cljn-qt.task` already cancels a task when its `:owner` object is destroyed. An async booking fits as the third consumer in [#3](../../../docs/github-issues/3.md).
+> **Review:** `cljn-qt.task` already cancels a task when its `:owner` object is destroyed. An async booking fits as the third consumer in [#3](../github-issues/3.md).
 
 ### G. Circle drag as one undoable gesture
 
@@ -293,7 +293,7 @@ Checks:
 
 Record the lines changed per variant: that is the thesis's viscosity measure, more telling than total line counts. Qt drag-and-drop (`QDrag::exec`, a nested event loop) is a separate question.
 
-> **Review:** feasible with no library change. `qt/on-event!` reports press, move and release with coordinates; `checks.user/mouse!` sends all three; `domain.circles` already has the preview-then-commit pattern. Tracked in [#9](../../../docs/github-issues/9.md), P1–P2.
+> **Review:** feasible with no library change. `qt/on-event!` reports press, move and release with coordinates; `checks.user/mouse!` sends all three; `domain.circles` already has the preview-then-commit pattern. Tracked in [#9](../github-issues/9.md), P1–P2.
 
 ### H. Switchable counters: fresh, paused or full history
 
@@ -304,7 +304,7 @@ Czaplicki's switching example, set out in `reactive-reading.md`: count five clic
 
 The check runs the script against all three, and verifies that the hidden counter's widget is destroyed in each.
 
-> **Review:** mounted views already add and remove children through `(when show? …)` and `:key`. Small. Tracked in [#10](../../../docs/github-issues/10.md), P2.
+> **Review:** mounted views already add and remove children through `(when show? …)` and `:key`. Small. Tracked in [#10](../github-issues/10.md), P2.
 
 ## 5. Add live-evolution scenarios, not only finished implementations
 
@@ -332,7 +332,7 @@ This connects Czaplicki’s hot-swapping and switching questions, trampoline-sty
 
 Replaying recorded history through a revised step function (Elm-style hot swap) depends on the replay-safe external effects in §2.
 
-> **Review:** state can't survive a reload today. Every mounted and reactive example binds its atom inside `open!` with `let`, and handlers passed as fn values keep old code. A pilot on `mounted.timer` with a `defonce` state should come first. Tracked in [#6](../../../docs/github-issues/6.md), P3.
+> **Review:** state can't survive a reload today. Every mounted and reactive example binds its atom inside `open!` with `let`, and handlers passed as fn values keep old code. A pilot on `mounted.timer` with a `defonce` state should come first. Tracked in [#6](../github-issues/6.md), P3.
 
 ## 6. Literature scan: gaps and directions
 
@@ -345,7 +345,7 @@ Done on 2026-12-12 with 18 [consensus.app](https://consensus.app) searches, star
 - HotDrink and property models: [Foust et al. 2015](https://doi.org/10.1145/2814204.2814207), [Haveraaen & Järvi 2020](https://doi.org/10.1016/j.jlamp.2020.100634);
 - [Liland 2024](https://consensus.app/papers/least-surprising-dataflows-in-constraint-based-graphical-liland/w:3edc7015-24ae-4fdf-9d4c-01483da059a8/) on picking the "least surprising" dataflow.
 
-A planner picks *which* variable to overwrite, usually the one the user edited least recently. Temperature is the trivial case; the case that needs a planner is an under-determined one, such as `price × quantity = total`, where editing `total` must change one of the other two. Add this to [#5](../../../docs/github-issues/5.md) as a pure domain planner over edit recency, compared with provenance tags on the same spin boxes. It stays example-local; HotDrink is a reference, not a dependency.
+A planner picks *which* variable to overwrite, usually the one the user edited least recently. Temperature is the trivial case; the case that needs a planner is an under-determined one, such as `price × quantity = total`, where editing `total` must change one of the other two. Add this to [#5](../github-issues/5.md) as a pure domain planner over edit recency, compared with provenance tags on the same spin boxes. It stays example-local; HotDrink is a reference, not a dependency.
 
 > **Review:** the planner is QuickPlan (Vander Zanden 1996) over *stay constraints* ranked by touch recency; Haveraaen & Järvi give semantics and module reuse, not the planner. `price × quantity = total` can't show the surprising case: a single constraint behaves the same either way. The surprise needs two constraints sharing a variable, with one dataflow forced against priority order (Liland, Fig. 3.1). Use the image-resize dialog from Haveraaen & Järvi (six width/height fields, a "keep aspect ratio" checkbox that toggles `w_r = h_r`). Compare recency planning with and without Liland's *priority fudging* (re-rank priorities topologically after each solve), check WF-1…4 at construction, and test each method's soundness on random inputs.
 
@@ -354,11 +354,11 @@ A planner picks *which* variable to overwrite, usually the one the user edited l
 - [ChimpCheck 2017](https://doi.org/10.1145/3133850.3133853) mixes scripted prefixes with random suffixes.
 - [Pérez & Nilsson 2017](https://doi.org/10.1145/3110246) / [2020](https://doi.org/10.1017/s0956796820000210) add temporal-logic assertions over recorded FRP runs. Examples: "Undo is disabled while a preview is open"; "every click occurrence is counted".
 
-Folded into [#1](../../../docs/github-issues/1.md): model = domain step, a seeded generator, minimal shrinking (drop commands), and invariants checked at every step rather than only at the end.
+Folded into [#1](../github-issues/1.md): model = domain step, a seeded generator, minimal shrinking (drop commands), and invariants checked at every step rather than only at the end.
 
 > **Review:** Pérez & Nilsson monitor only *causal* (past-time) properties at run time, record inputs with time deltas, and name command-level traces and shrinking as open problems, so command-dropping shrinking is our own addition. ChimpCheck adds a *blocked* outcome (event not enabled) distinct from failure, interrupt insertion, and `G preserves P`. For Timer traces, bound `dt`: unbounded deltas gave QuickCheck unrealistic counterexamples.
 
-**Interactions as first-class state machines.** [SwingStates 2007](https://doi.org/10.1002/spe.867), [HsmTk 2006](https://doi.org/10.1145/1133265.1133275) and [Interacto 2021](https://doi.org/10.1109/tse.2021.3083321) model each interaction as an explicit state machine that emits commands with undo support. Interacto reports a controlled experiment with 44 students. [Motara 2026](https://doi.org/10.2139/ssrn.7592570) gives an MVU pattern for interactions that can be interrupted and resumed, such as a drag interrupted by the diameter dialog. This supports [#9](../../../docs/github-issues/9.md): the gesture should be a reified value (start, update, commit or cancel) that produces one command. That makes the diameter dialog and the drag two instances of the same pattern, which counts as the second use the README asks for before promoting anything. An async/await alternative ([Grolaux et al. 2026](https://doi.org/10.1145/3807968.3810928)) would need continuations ClojureNative lacks, so it is skipped.
+**Interactions as first-class state machines.** [SwingStates 2007](https://doi.org/10.1002/spe.867), [HsmTk 2006](https://doi.org/10.1145/1133265.1133275) and [Interacto 2021](https://doi.org/10.1109/tse.2021.3083321) model each interaction as an explicit state machine that emits commands with undo support. Interacto reports a controlled experiment with 44 students. [Motara 2026](https://doi.org/10.2139/ssrn.7592570) gives an MVU pattern for interactions that can be interrupted and resumed, such as a drag interrupted by the diameter dialog. This supports [#9](../github-issues/9.md): the gesture should be a reified value (start, update, commit or cancel) that produces one command. That makes the diameter dialog and the drag two instances of the same pattern, which counts as the second use the README asks for before promoting anything. An async/await alternative ([Grolaux et al. 2026](https://doi.org/10.1145/3807968.3810928)) would need continuations ClojureNative lacks, so it is skipped.
 
 > **Review:** Interacto's experiment is mixed: undo/redo correctness and one task improved significantly; two of three tasks didn't, and drag-and-drop was harder with Interacto. The useful part is its two execution modes: command run once at the end, or *continuous* (run on every update, undone on cancel). Circle Drawer's preview is the first mode; #9 should compare both on the cancel check. SwingStates supplies a change scenario: adding Shift-constrained drag is one new state.
 
@@ -368,7 +368,7 @@ Folded into [#1](../../../docs/github-issues/1.md): model = domain step, a seede
 - [Liu 2024](https://doi.org/10.1145/3635800.3637447) surveys incrementalization generally.
 - Asynchronous recalculation ([Bendre et al. 2019](https://doi.org/10.1145/3299869.3319876)) only pays off far beyond 26×100, so it is parked.
 
-Folded into [#2](../../../docs/github-issues/2.md).
+Folded into [#2](../github-issues/2.md).
 
 > **Review:** Bock et al.'s `minimalcost` sums over the transitive dependents of the edit; it says nothing about parsing, so the parse count is our own measure. Without `IF`, our `:evaluated` set is exact. Adapton's benefit at 7GUIs scale is the viewport: dependents scrolled out of view should cost nothing until shown.
 
@@ -377,11 +377,11 @@ Folded into [#2](../../../docs/github-issues/2.md).
 - [Willow 2026](https://doi.org/10.48550/arxiv.2607.27074) tracks event-handler lifecycles (registered, fired, cancelled, removed) and treats render cascades as cycles in a temporal dependency graph.
 - [Madsen et al. 2020](https://doi.org/10.4230/lipics.ecoop.2020.12) give a semantics for React reconciliation and lifecycle hooks.
 
-Together they give a checklist for [#3](../../../docs/github-issues/3.md): every effect has an owner, no event is delivered after its owner closes, and no re-render triggers a further render. That last rule turns the mounted "render must not write state" convention into a check.
+Together they give a checklist for [#3](../github-issues/3.md): every effect has an owner, no event is delivered after its owner closes, and no re-render triggers a further render. That last rule turns the mounted "render must not write state" convention into a check.
 
 > **Review:** Fowler formalizes commands only; subscriptions are left to the extended version. Willow's worked bugs include a request race; add a stale-response check (an older async result must not overwrite a newer one, e.g. Flight with a simulated lookup) and count handler work on high-frequency events (drag `:move`, Timer ticks).
 
-**Live programming.** [Burckhardt et al. 2013](https://doi.org/10.1145/2491956.2462170) separate rendering from non-rendering code so a code change refreshes the display without restarting. That is exactly what a mounted view plus `defonce` state allows, and it is the shape of the [#6](../../../docs/github-issues/6.md) pilot. For changes to state shape, the field has three answers:
+**Live programming.** [Burckhardt et al. 2013](https://doi.org/10.1145/2491956.2462170) separate rendering from non-rendering code so a code change refreshes the display without restarting. That is exactly what a mounted view plus `defonce` state allows, and it is the shape of the [#6](../github-issues/6.md) pilot. For changes to state shape, the field has three answers:
 - generic automatic migration: [Bärenz 2020](https://doi.org/10.1145/3427763.3428312);
 - transactional class changes with existing instances: [PTm 2018](https://consensus.app/papers/ptm-stateaware-transactional-live-programming-tesone-polito/w:a230e1f9-25bf-4b3f-bfc5-32dba8cc09ae/);
 - schema evolution as a versioned edit: [Edwards et al. 2024](https://doi.org/10.22152/programming-journal.org/2025/9/2).
@@ -390,7 +390,7 @@ Together they give a checklist for [#3](../../../docs/github-issues/3.md): every
 
 > **Review:** Burckhardt et al. ban function values from global state so no stale closures survive a code update; add the check "no fns in the app-state atom". Bärenz's automatic migration matches record fields by name and type, so seconds → milliseconds under the same key would survive *silently wrong*: use automatic migration for added fields (Kelvin) and an explicit conversion or a renamed key for unit changes. Edwards et al.'s table of primitive state changes (add, remove, modify) is the scenario list.
 
-**Switching semantics.** [Winograd-Cort & Hudak 2014](https://doi.org/10.1145/2628136.2628140) show that a first-order switch with *settable* signal functions covers the reset and resume cases, and [Krishnaswami 2013](https://doi.org/10.1145/2544174.2500588) bounds the space cost of history. For [#10](../../../docs/github-issues/10.md), "paused" is a settable state kept outside the view, and "full history" carries the memory cost Czaplicki warns about.
+**Switching semantics.** [Winograd-Cort & Hudak 2014](https://doi.org/10.1145/2628136.2628140) show that a first-order switch with *settable* signal functions covers the reset and resume cases, and [Krishnaswami 2013](https://doi.org/10.1145/2544174.2500588) bounds the space cost of history. For [#10](../github-issues/10.md), "paused" is a settable state kept outside the view, and "full history" carries the memory cost Czaplicki warns about.
 
 > **Review:** the paper's terms map exactly onto #10: fresh (0) = *reset*, paused (5) = *non-interfering choice* (the inactive branch has no effects), full history (10) = the switched-out branch keeps running.
 
@@ -405,32 +405,32 @@ These belong in `reactive-reading.md` as the comparison set for README findings.
 
 **Evaluation method.** The thesis uses Cognitive Dimensions ([Green & Petre 1996](https://doi.org/10.1006/jvlc.1996.0009)); [Technical Dimensions of Programming Systems 2023](https://doi.org/10.22152/programming-journal.org/2023/7/13) extends it to live, stateful systems. The gap is that the README measures finished code (line counts). Change scenarios, starting with drag (#9) and then the Kelvin and seconds → milliseconds revisions in §5, would measure viscosity directly: lines touched per variant for the same requirement.
 
-> **Review:** Technical Dimensions evaluates whole programming systems, not variants of one task, so it is not the method for comparing variants. Its self-sustainability and notational-structure dimensions instead frame the parked workbench direction ([#7](../../../docs/github-issues/7.md)). Keep viscosity measured by change scenarios: Shift-constrained drag, Kelvin, seconds → milliseconds. Add one scenario that measures coupling rather than editing effort: a feature added *without editing the task*, e.g. a change log or autosave for CRUD as a separate relation (Pérez & Nilsson 2015's choreographies). Count lines touched in the task's own files; the target is zero.
+> **Review:** Technical Dimensions evaluates whole programming systems, not variants of one task, so it is not the method for comparing variants. Its self-sustainability and notational-structure dimensions instead frame the parked workbench direction ([#7](../github-issues/7.md)). Keep viscosity measured by change scenarios: Shift-constrained drag, Kelvin, seconds → milliseconds. Add one scenario that measures coupling rather than editing effort: a feature added *without editing the task*, e.g. a change log or autosave for CRUD as a separate relation (Pérez & Nilsson 2015's choreographies). Count lines touched in the task's own files; the target is zero.
 
 ## Suggested order
 
-> **Review (follow-up papers):** Order unchanged. Start [#1](../../../docs/github-issues/1.md) by resolving stable record ids at replay time. After the parse-cache oracle, compare [#2](../../../docs/github-issues/2.md) pull against one current cached value, not mandatory historical reuse. Specify per-order observations for #3; test removed relations and amortized planning cost for #5; specify a migration policy as well as an invariant for #6. Only the replay-debugger pilot in #7 can start from #1 alone. See the [checks and paper evidence](literature.md#follow-up-checks-that-distinguish-the-variants).
+> **Review (follow-up papers):** Order unchanged. Start [#1](../github-issues/1.md) by resolving stable record ids at replay time. After the parse-cache oracle, compare [#2](../github-issues/2.md) pull against one current cached value, not mandatory historical reuse. Specify per-order observations for #3; test removed relations and amortized planning cost for #5; specify a migration policy as well as an invariant for #6. Only the replay-debugger pilot in #7 can start from #1 alone. See the [checks and paper evidence](literature.md#follow-up-checks-that-distinguish-the-variants).
 
 > **Review (eight later P1 readings):** Two checks change; priority and API scope do not. See the [paper comparisons and distinguishing traces](literature.md#eight-later-p1-readings-which-experiments-change).
 >
-> - [#1](../../../docs/github-issues/1.md) / [#4](../../../docs/github-issues/4.md): for each CRUD command compare the ordered visible `(id, displayed value)` pairs with the domain oracle and check that model notifications cover the change. Exercise a surname crossing the filter boundary and an edit outside the filter. Fail on missed updates or invalid Qt signals; count redundant but valid refreshes separately. Reserve Riffle-style query maintenance for a demonstrated costly projection.
-> - [#3](../../../docs/github-issues/3.md): start requests under two owners; cancel one while its worker ignores cancellation. Assert no result/error reaches that owner, its terminal cleanup runs once, and the other request completes normally. This tests delivery and cleanup, not forced worker termination.
-> - [#9](../../../docs/github-issues/9.md): keep one gesture as one linear undo step. Selective undo would require choosing between applying an inverse now and replaying history with a command omitted.
-> - [#5](../../../docs/github-issues/5.md): keep resize then agenda. Only if reuse across topologies becomes the question, add a grade grid and compare column averages after row insertion/removal with full recomputation.
-> - [#7](../../../docs/github-issues/7.md): keep the first replay pilot read-only. If useful, test adapting a trace projection without changing the recorder. Only a later panel that edits a spec needs to check incremental preview against fresh evaluation of the patched spec.
+> - [#1](../github-issues/1.md) / [#4](../github-issues/4.md): for each CRUD command compare the ordered visible `(id, displayed value)` pairs with the domain oracle and check that model notifications cover the change. Exercise a surname crossing the filter boundary and an edit outside the filter. Fail on missed updates or invalid Qt signals; count redundant but valid refreshes separately. Reserve Riffle-style query maintenance for a demonstrated costly projection.
+> - [#3](../github-issues/3.md): start requests under two owners; cancel one while its worker ignores cancellation. Assert no result/error reaches that owner, its terminal cleanup runs once, and the other request completes normally. This tests delivery and cleanup, not forced worker termination.
+> - [#9](../github-issues/9.md): keep one gesture as one linear undo step. Selective undo would require choosing between applying an inverse now and replaying history with a command omitted.
+> - [#5](../github-issues/5.md): keep resize then agenda. Only if reuse across topologies becomes the question, add a grade grid and compare column averages after row insertion/removal with full recomputation.
+> - [#7](../github-issues/7.md): keep the first replay pilot read-only. If useful, test adapting a trace projection without changing the recorder. Only a later panel that edits a spec needs to check incremental preview against fresh evaluation of the patched spec.
 
-The original order was manifests and traces, transition results, pull Cells, the three-way converter, scene backends and UI lowering, then async and collaborative variants. After review, it is reordered by cost and by what can be measured at 7GUIs scale ([#8](../../../docs/github-issues/8.md)):
+The original order was manifests and traces, transition results, pull Cells, the three-way converter, scene backends and UI lowering, then async and collaborative variants. After review, it is reordered by cost and by what can be measured at 7GUIs scale ([#8](../github-issues/8.md)):
 
 | P | Step | Issue |
 |---|---|---|
-| P1 | Model-contract tester and seeded CRUD traces | [#1](../../../docs/github-issues/1.md) |
-| P1 | Cells parse caching and full-recompute oracle (before pull Cells) | [#2](../../../docs/github-issues/2.md) |
-| P1–P2 | Circle drag gesture (G) | [#9](../../../docs/github-issues/9.md) |
-| P2 | Owned effects with replay safety: Timer, dialog, async booking | [#3](../../../docs/github-issues/3.md) |
-| P2 | `model/move!` and table model (library decision) | [#4](../../../docs/github-issues/4.md) |
-| P2 | Provenance vs a multi-way constraint planner (image-resize dialog, retargeted B, §6) | [#5](../../../docs/github-issues/5.md) |
-| P2 | Switchable counters (H) | [#10](../../../docs/github-issues/10.md) |
-| P3 | Live-revision pilot | [#6](../../../docs/github-issues/6.md) |
-| park | Manifests, scene backends, UI lowering, D-Bus collaboration, lazy million-row models, accessibility oracle | [#7](../../../docs/github-issues/7.md) |
+| P1 | Model-contract tester and seeded CRUD traces | [#1](../github-issues/1.md) |
+| P1 | Cells parse caching and full-recompute oracle (before pull Cells) | [#2](../github-issues/2.md) |
+| P1–P2 | Circle drag gesture (G) | [#9](../github-issues/9.md) |
+| P2 | Owned effects with replay safety: Timer, dialog, async booking | [#3](../github-issues/3.md) |
+| P2 | `model/move!` and table model (library decision) | [#4](../github-issues/4.md) |
+| P2 | Provenance vs a multi-way constraint planner (image-resize dialog, retargeted B, §6) | [#5](../github-issues/5.md) |
+| P2 | Switchable counters (H) | [#10](../github-issues/10.md) |
+| P3 | Live-revision pilot | [#6](../github-issues/6.md) |
+| park | Manifests, scene backends, UI lowering, D-Bus collaboration, lazy million-row models, accessibility oracle | [#7](../github-issues/7.md) |
 
 I would not prioritize mounted versions of every remaining task, another generic signal API, or more Counter/Flight binding variants. The strongest unique direction is an **inspectable functional-to-native boundary**: persistent values and pure transitions on one side, Qt’s pull models, native identity, scoped lifetimes, rendering backends, and generated hot paths on the other.
