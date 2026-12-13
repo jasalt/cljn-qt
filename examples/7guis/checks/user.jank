@@ -2,20 +2,10 @@
   "Offscreen check support. User input comes from cljn-qt.test (re-exported
    here under the names the checks use); this namespace adds Qt's item-model
    tester, which needs Qt6Test, and the run/step helpers."
-  (:require [cljn-qt.core :as qt] [cljn-qt.test :as t])
-  (:include "cljn_qt/kernel.hpp"))
+  (:require [cljn-qt.core :as qt] [cljn-qt.native :as n] [cljn-qt.test :as t]))
 
-(cpp/raw "#include <QAbstractItemModelTester>
-#ifndef SEVENGUIS_CHECKS_USER
-#define SEVENGUIS_CHECKS_USER
-namespace sevenguis_user {
-inline void attach_tester(long long id) {
-  auto *m{ qobject_cast<QAbstractItemModel *>(jqt::object(id)) };
-  if(!m) throw std::runtime_error{ \"check: not an item model\" };
-  new QAbstractItemModelTester(m, QAbstractItemModelTester::FailureReportingMode::Fatal, m); }
-}
-#endif
-")
+(n/defctor QAbstractItemModelTester
+  [QAbstractItemModel* QAbstractItemModelTester::FailureReportingMode QObject*])
 
 (def find! t/find!)
 (def type! t/type!)
@@ -38,7 +28,7 @@ inline void attach_tester(long long id) {
    internal model: it emits modelReset from its destructor and the tester
    crashes probing it."
   [id]
-  (qt/gui #(cpp/sevenguis_user.attach_tester (cpp/cast cpp/long id)))
+  (n/make QAbstractItemModelTester id cpp/QAbstractItemModelTester.FailureReportingMode.Fatal id)
   id)
 
 (defn steps!

@@ -2,20 +2,10 @@
   "Simulated input for the partial-state checks: the subset of
    examples/7guis/checks/user.jank this experiment needs, kept local so
    the experiment doesn't depend on 7GUIs code."
-  (:require [cljn-qt.core :as qt] [cljn-qt.native :as n])
-  (:include "cljn_qt/kernel.hpp"))
+  (:require [cljn-qt.core :as qt] [cljn-qt.native :as n]))
 
-(cpp/raw "#include <QAbstractItemModelTester>
-#ifndef PARTIAL_STATE_USER
-#define PARTIAL_STATE_USER
-namespace partial_state_user {
-inline void attach_tester(long long id) {
-  auto *m{ qobject_cast<QAbstractItemModel *>(jqt::object(id)) };
-  if(!m) throw std::runtime_error{ \"check: not an item model\" };
-  new QAbstractItemModelTester(m, QAbstractItemModelTester::FailureReportingMode::Fatal, m); }
-}
-#endif
-")
+(n/defctor QAbstractItemModelTester
+  [QAbstractItemModel* QAbstractItemModelTester::FailureReportingMode QObject*])
 
 (defn find! [root object-name]
   (or (qt/find root object-name)
@@ -32,7 +22,7 @@ inline void attach_tester(long long id) {
 (defn attach-tester!
   "QAbstractItemModelTester in fatal mode on item model id."
   [id]
-  (cpp/partial_state_user.attach_tester (cpp/cast cpp/long id))
+  (n/make QAbstractItemModelTester id cpp/QAbstractItemModelTester.FailureReportingMode.Fatal id)
   id)
 
 (defn run-check!
