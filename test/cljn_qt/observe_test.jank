@@ -1,17 +1,9 @@
 (ns cljn-qt.observe-test
   "qt/observe!: writes, signals, events and renders as occurrence maps."
   (:require [cljn-qt.core :as qt]
+            [cljn-qt.test :as t]
             [cljn-qt.ui :as ui])
-  (:include "cljn_qt/kernel.hpp" "cstdlib"))
-
-(cpp/raw "#include <QAbstractButton>
-#include <QCoreApplication>
-#include <QKeyEvent>
-namespace jqt_observe_test {
-inline void click(long long id) { qobject_cast<QAbstractButton *>(jqt::object(id))->click(); }
-inline void key(long long id) {
-  QKeyEvent e(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, \"a\");
-  QCoreApplication::sendEvent(jqt::object(id), &e); } }")
+  (:include "cstdlib"))
 
 (defonce failures (atom []))
 (defn- check [label ok] (when-not ok (swap! failures conj label)))
@@ -41,14 +33,15 @@ inline void key(long long id) {
 
     (reset! log [])
     (qt/on! button :clicked (fn [& _] nil))
-    (cpp/jqt_observe_test.click button)
+    (t/click! button)
     (check "signal occurrence"
            ;; on! picks the overload with the fewest parameters: clicked().
            (= [{:kind :signal :id button :signal :clicked :args [] :handlers 1}] (mapv strip @log)))
 
     (reset! log [])
     (qt/on-event! label :key-press (fn [_] true))
-    (cpp/jqt_observe_test.key label)
+    (t/key! label :a {:text "a"})
+    ;; key! also sends the release; the first event is the press.
     (let [e (first (filter #(= :event (:kind %)) @log))]
       (check "event occurrence" (and e (= label (:id e)) (= :key-press (get-in e [:event :type])) (true? (:consumed e)))))
 
