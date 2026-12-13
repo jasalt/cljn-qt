@@ -33,6 +33,7 @@ function. The design and its rules are in the
 | `:on` | `{signal handler}`, connected with `qt/on!`. A keyword picks the overload with the fewest arguments (`:clicked` gets none); a signature string picks one exactly (`"clicked(bool)"` gets the checked state) |
 | `:cell` | `[row col]` or `[row col rows cols]` in a parent grid |
 | `:stretch` | stretch factor in a parent box layout |
+| `:items` | item texts of a `QComboBox` or `QListWidget`, through `qt/set-items!`: applied before the other props (so `:current-index` can pick one), with signals blocked |
 
 Props may be omitted (`[:QLabel]`). Children can be seqs (`(for …)`) and
 `nil`s, which are skipped, so `(when show? [:QLabel …])` works.
@@ -92,6 +93,10 @@ for that build is destroyed first.
   A mount inside a parent layout is re-added at the end of that layout.
 - `:cell` applies only to children of a `:grid` layout; elsewhere it is
   ignored.
+- `:items` is written only when the described list changes, with the
+  widget's signals blocked. The current item stays current while its text is
+  still listed (otherwise the index is kept, clamped), so repopulating is not
+  reported as a user choice.
 - For widget-owned background work, pass `{:owner id}` to `task/start!`. The
   task is cancelled when a render removes the widget.
 
@@ -103,8 +108,8 @@ Redefining `view` at the REPL takes effect on the next render. Pass the var
 - A node's layout kind can't change in place; give it a new `:key` to replace
   it.
 - Moving a widget to another parent recreates it.
-- Item views (`QListView`, `QComboBox` items) are populated through
-  [models](model.md) or their own APIs, not children.
+- Items are not children. Simple text lists use `:items`; anything richer
+  (icons, data roles, `QListView`/`QTableView`) uses a [model](model.md).
 - In a closure that is the value of a `let` in a view, write
   `(fn [] …)` instead of `(fn [& _] …)`. A ClojureNative bug rejects variadic closures
   there ([ClojureNative issues](../clojurenative-issues.md)).

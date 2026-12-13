@@ -80,6 +80,43 @@ inline int top_levels() {
     (reset! n 7) (ui/render! box)
     (check "stretch changed in place" (and (= b (:l (ui/ids box))) (= 7 (cpp/jqt_ui_test.stretch (ui/root box)))))
     (ui/unmount! grid) (ui/unmount! box))
+  ;; :items: set before other props, only on change, with signals blocked.
+  (let [opts (atom ["one" "two" "three"]) index (atom 1) fired (atom [])
+        on {:current-index-changed #(swap! fired conj %)}
+        m (ui/mount! nil (fn [] [:QWidget {:layout :vbox}
+                                  [:QComboBox {:id :c :items @opts :current-index @index :on on}]
+                                  [:QListWidget {:id :l :items @opts :on {:current-row-changed #(swap! fired conj [:row %])}}]]))
+        {:keys [c l]} (ui/ids m)]
+    (check "build :items" (= [["one" "two" "three"] ["one" "two" "three"]] [(qt/items c) (qt/items l)]))
+    (check "build :items before :current-index" (= "two" (qt/get c :current-text)))
+    (reset! fired [])
+    (qt/set! c :current-index 2)
+    (check "user choice survives an unchanged render"
+           (do (ui/render! m) (= [2 "three"] [(qt/get c :current-index) (qt/get c :current-text)])))
+    (reset! opts ["zero" "one" "two" "three"])
+    (ui/render! m)
+    (check "changed :items keep the current text" (= ["zero" "one" "two" "three"] (qt/items c)))
+    (check "current text followed" (= [3 "three"] [(qt/get c :current-index) (qt/get c :current-text)]))
+    (reset! opts ["a" "b"])
+    (ui/render! m)
+    (check "vanished text clamps the index" (= [1 "b"] [(qt/get c :current-index) (qt/get c :current-text)]))
+    (check "repopulation is silent" (= [[2]] [@fired]))
+    (reset! opts [])
+    (ui/render! m)
+    (check "empty :items" (= [[] -1 []] [(qt/items c) (qt/get c :current-index) (qt/items l)]))
+    (check ":items needs an item widget" (rejects? #(ui/build [:QLabel {:items ["x"]}])))
+    (check ":items must be strings" (rejects? #(ui/build [:QComboBox {:items "abc"}])))
+    (check "set-items! reports change" (= [true false] [(qt/set-items! c ["x"]) (qt/set-items! c ["x"])]))
+    (check "quietly blocks and restores"
+           (let [before (count @fired)]
+             (qt/quietly c #(qt/set! c :current-index -1))
+             (qt/set! c :current-index 0)
+             (= (inc before) (count @fired))))
+    (check "quietly returns and rethrows"
+           (and (= 5 (qt/quietly c (constantly 5)))
+                (rejects? #(qt/quietly c (fn [] (throw (ex-info "inside" {})))))
+                (do (qt/set! c :current-index -1) (= 0 (do (qt/set! c :current-index 0) (last @fired))))))
+    (ui/unmount! m))
   ;; :cell outside a grid is ignored: no reorder, no error, no rebuild.
   (let [cell (atom nil)
         box (ui/mount! nil (fn [] [:QWidget {:layout :vbox} [:QLabel {:id :a :cell @cell}] [:QLabel {:id :b}]]))

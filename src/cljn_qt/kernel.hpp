@@ -590,6 +590,59 @@ namespace jqt
     return make_box<persistent_vector>(native_persistent_vector{ make_box(m.name().constData()), make_box(m.methodSignature().constData()), make_box<persistent_vector>(params) });
   }
 
+  // Item lists of QComboBox and QListWidget (qt/items, qt/set-items!).
+  inline object_ref items(long long id)
+  {
+    auto *o{ object(id) };
+    QStringList out;
+    if(auto *c{ qobject_cast<QComboBox *>(o) })
+      for(int i{}; i < c->count(); ++i) out.push_back(c->itemText(i));
+    else if(auto *l{ qobject_cast<QListWidget *>(o) })
+      for(int i{}; i < l->count(); ++i) out.push_back(l->item(i)->text());
+    else throw convert_error{ std::string{ "cljn-qt: items needs a QComboBox or QListWidget, not " } + o->metaObject()->className() };
+    return conv::strings(out);
+  }
+  // Replace the items with signals blocked. The current item stays when its
+  // text is still present, else the current index is kept, clamped to the new
+  // count. Returns false (touching nothing) when the items are unchanged.
+  inline bool set_items(long long id, object_ref value)
+  {
+    auto *o{ object(id) };
+    auto const next{ conv::to_qstringlist(value) };
+    auto const place{ [&](int old_index, QString const &old_text) {
+      auto const by_text{ old_index < 0 ? -1 : static_cast<int>(next.indexOf(old_text)) };
+      return by_text >= 0 ? by_text : std::min(old_index, static_cast<int>(next.size()) - 1);
+    } };
+    if(auto *c{ qobject_cast<QComboBox *>(o) })
+    {
+      QStringList now;
+      for(int i{}; i < c->count(); ++i) now.push_back(c->itemText(i));
+      if(now == next) return false;
+      QSignalBlocker const blocker{ c };
+      auto const i{ place(c->currentIndex(), c->currentText()) };
+      c->clear();
+      c->addItems(next);
+      c->setCurrentIndex(c->count() ? std::max(i, 0) : -1);
+      return true;
+    }
+    if(auto *l{ qobject_cast<QListWidget *>(o) })
+    {
+      QStringList now;
+      for(int i{}; i < l->count(); ++i) now.push_back(l->item(i)->text());
+      if(now == next) return false;
+      QSignalBlocker const blocker{ l };
+      QSignalBlocker const selection{ l->selectionModel() };
+      auto const row{ l->currentRow() };
+      auto const i{ place(row, row < 0 ? QString{} : l->item(row)->text()) };
+      l->clear();
+      l->addItems(next);
+      l->setCurrentRow(i);
+      return true;
+    }
+    throw convert_error{ std::string{ "cljn-qt: :items needs a QComboBox or QListWidget, not " } + o->metaObject()->className() };
+  }
+  inline bool block_signals(long long id, bool block) { return object(id)->blockSignals(block); }
+
   // Public slots and Q_INVOKABLE methods, for qt/invoke!: [name signature [param types]], or nil.
   inline object_ref method_info(long long id, int i)
   {

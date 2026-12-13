@@ -405,6 +405,33 @@
   ([id props] (write! id props true))
   ([id k v] (write! id {k v} true)))
 
+(defn quietly
+  "Run zero-arg f on the GUI thread with id's signals blocked (Qt's
+   blockSignals), restoring the previous state afterwards; returns f's result.
+   For repopulating or resetting a widget without its handlers seeing the
+   change as user input. Only id's own signals are blocked: other objects f
+   touches still emit."
+  [id f]
+  (gui #(let [was (cpp/jqt.block_signals id true)]
+          (try (f) (finally (cpp/jqt.block_signals id was))))))
+
+(defn items
+  "The item texts of a QComboBox or QListWidget, as a vector."
+  [id]
+  (gui #(try (cpp/jqt.items id)
+             (catch cpp/jqt.convert_error e
+               (throw (ex-info (cpp/.what e) {:id id :phase :convert}))))))
+
+(defn set-items!
+  "Replace the item texts of a QComboBox or QListWidget, with its signals
+   blocked. Unchanged items leave the widget alone. The current item stays
+   current when its text is still listed; otherwise the current index is
+   kept, clamped to the new count. Returns true when the items changed."
+  [id texts]
+  (gui #(try (cpp/jqt.set_items id texts)
+             (catch cpp/jqt.convert_error e
+               (throw (ex-info (cpp/.what e) {:id id :items texts :phase :convert}))))))
+
 (defn add!
   ([parent child] (add! parent child {}))
   ([parent child opts]

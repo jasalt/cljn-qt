@@ -17,12 +17,14 @@
              string such as \"clicked(bool)\"
    :cell     [row column] or [row column row-span column-span] in a grid
    :stretch  stretch factor in a parent box layout
+   :items    item texts of a QComboBox or QListWidget (qt/set-items!): set
+             before the other props, with signals blocked, only on change
    build is not reactive. mount! keeps a tree in sync with a view function,
    following docs/adr/2026-12-09-declarative-ui-reconciliation.md."
   (:require [cljn-qt.core :as qt])
   (:include "cljn_qt/kernel.hpp"))
 
-(def ^:private reserved #{:id :key :layout :on :cell :stretch})
+(def ^:private reserved #{:id :key :layout :on :cell :stretch :items})
 
 (defn- fail! [message data] (throw (ex-info (str "cljn-qt.ui: " message) data)))
 
@@ -100,6 +102,8 @@
       (when (pos? parent)
         (cpp/jqt.reparent id parent)
         (when (cpp/jqt.has_layout parent) (attach! parent id props)))
+      ;; Items first, so :current-index in the same props has rows to pick.
+      (when (contains? props :items) (qt/set-items! id (:items props)))
       (qt/set! id (qt-props props))
       ;; Under one key, so mount! re-renders replace these handlers.
       (doseq [[signal f] (:on props)] (qt/on! id signal ::on f))
@@ -154,6 +158,10 @@
 (defn- update-props-changed! [id old new]
   (let [old-qt (qt-props old) new-qt (qt-props new)
         changed (into {} (remove (fn [[k v]] (and (contains? old-qt k) (= v (get old-qt k))))) new-qt)]
+    ;; Like other props: compared with the previous description, and left
+    ;; alone when omitted. set-items! also skips texts Qt already shows.
+    (when (and (contains? new :items) (not= (:items old) (:items new)))
+      (qt/set-items! id (:items new)))
     ;; Omitted props are left as they are; nil resets (qt/set! semantics).
     (when (seq changed) (qt/set! id changed))
     (when (not= (:layout old) (:layout new))
