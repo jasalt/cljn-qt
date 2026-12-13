@@ -1,0 +1,239 @@
+(ns checks.handler-cost
+  "Handler cost on high-frequency input (#3). Counts domain and handler
+   work per Circle Drawer :move event and per Timer tick, separately from
+   renders, paint requests and paints, and times event dispatch apart
+   from the event-loop turn that paints. Measurement, not a policy: no
+   throttling or coalescing is added. The asserts pin the counts that
+   show where work is per event and where Qt or the mount already
+   coalesces, so a change in either shows up here.
+
+   Counting wraps domain vars with alter-var-root. Each var is called once
+   first: wrapping a never-called function and then calling the original
+   would revert the var (docs/clojurenative-issues.md, issue 6)."
+  (:require [domain.circles :as c] [domain.timer :as timer] [handles.circles :as hc]
+            [reactive.circles :as rc] [handles.timer :as ht] [mounted.timer :as mt]
+            [reactive.timer :as rt] [support.clock :refer [now-seconds]] [support.effects :as fx]
+            [checks.user :as u] [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.paint :as paint]))
+
+(def counts (atom {}))
+
+(defn- settle!
+  "One event-loop turn: queued paints and posted events run."
+  []
+  (qt/gui #(cpp/sevenguis_user.settle)))
+
+(defn- count! [k] (swap! counts update k (fnil inc 0)))
+
+(defn- wrap! [v k]
+  (let [orig @v]
+    (alter-var-root v (fn [_] (fn [& args] (count! k) (apply orig args))))
+    #(alter-var-root v (fn [_] orig))))
+
+(defn- with-counting
+  "Wrap vars {var key}, run (f), restore. Returns f's result."
+  [vars f]
+  (let [restores (mapv (fn [[v k]] (wrap! v k)) vars)]
+    (try (f) (finally (doseq [r restores] (r))))))
+
+(defn- warm! []
+  (let [h (c/add-circle c/initial 50 50)]
+    (c/hover h 50 50) (c/nearest h 50 50) (c/draw-commands h)
+    (rc/step h [:hover 50 50])
+    (timer/tick timer/initial 0.1) (timer/label timer/initial)
+    (rt/step (rt/initial 0) [0 :tick nil])
+    (let [root (hc/open!)] (paint/update! (u/find! root "canvas")) (qt/destroy! root))))
+
+(defn- ms [t0] (long (+ 0.5 (* 1000 (- (now-seconds) t0)))))
+
+(def moves 1000)
+
+(defn- burst!
+  "Send `moves` mouse moves along a path with button held (:left) or not
+   (:none), synchronously, then let one event-loop turn run. Returns the
+   counts and the time for dispatch and for the following turn."
+  [canvas button]
+  (reset! counts {})
+  (let [t0 (now-seconds)]
+    (dotimes [i moves] (u/mouse! canvas :move (+ 51 (mod i 300)) (+ 100 (mod i 7)) button))
+    (let [dispatch (ms t0) t1 (now-seconds)]
+      (settle!)
+      (assoc @counts :dispatch-ms dispatch :turn-ms (ms t1)))))
+
+(defn- drag-cost
+  "Three circles; drag one through `moves` mouse moves sent as one burst
+   between two event-loop turns, then release. Then hover the same path
+   without a button. Returns {:drag counts :hover counts}."
+  [open!]
+  (let [root (open!)
+        canvas (u/find! root "canvas")
+        history (qt/state root :history)
+        changes (atom 0)]
+    (try
+      (doseq [x [50 150 250]] (u/press! canvas x 100 :left))
+      (settle!)
+      (add-watch history ::cost (fn [_ _ o n] (when (not= o n) (swap! changes inc))))
+      (with-counting {#'c/hover :hover #'c/nearest :nearest #'c/draw-commands :paint
+                      #'rc/step :step #'paint/update! :update-requests}
+        (fn []
+          (u/mouse! canvas :move 50 100 :none)
+          (u/mouse! canvas :press 50 100 :left)
+          (settle!)
+          (reset! changes 0)
+          (let [drag (assoc (burst! canvas :left) :state-changes @changes)]
+            (u/mouse! canvas :release 60 100 :left)
+            (settle!)
+            (reset! changes 0)
+            {:drag drag :hover (assoc (burst! canvas :none) :state-changes @changes)})))
+      (finally (remove-watch history ::cost) (qt/destroy! root) (cpp/jqt.drain_deletes)))))
+
+(defn- domain-cost
+  "The same drag and hover paths through domain.circles alone: the domain
+   share of the per-event cost."
+  []
+  (let [h0 (reduce (fn [h x] (c/add-circle h x 100)) c/initial [50 150 250])
+        path (map (fn [i] [(+ 51 (mod i 300)) (+ 100 (mod i 7))]) (range moves))
+        dragging (c/press (c/hover h0 50 100) 50 100)
+        hovering (c/release dragging)
+        t0 (now-seconds)
+        _ (reduce (fn [h [x y]] (c/hover h x y)) dragging path)
+        drag-ms (ms t0)
+        t1 (now-seconds)
+        _ (reduce (fn [h [x y]] (c/hover h x y)) hovering path)]
+    {:drag-ms drag-ms :hover-ms (ms t1)}))
+
+(defn- dispatch-baseline
+  "ms for `moves` mouse moves: to a paint widget with no handler, with a
+   no-op qt/on-event! handler, and to handles.circles without counting
+   wrappers. Separates Qt delivery, the cljn-qt event bridge and the
+   example's handler."
+  []
+  (let [time-moves (fn [canvas]
+                     (let [t0 (now-seconds)]
+                       (dotimes [i moves] (u/mouse! canvas :move (+ 51 (mod i 300)) (+ 100 (mod i 7)) :none))
+                       (ms t0)))
+        bare (paint/make (fn [_ _ _] []) {:mouse-tracking true} 0)
+        bare-ms (time-moves bare)
+        _ (qt/on-event! bare :mouse-move (fn [_] nil))
+        noop-ms (time-moves bare)
+        root (hc/open!)
+        canvas (u/find! root "canvas")
+        _ (doseq [x [50 150 250]] (u/press! canvas x 100 :left))
+        app-ms (time-moves canvas)]
+    (qt/destroy! bare) (qt/destroy! root) (cpp/jqt.drain_deletes)
+    {:no-handler-ms bare-ms :noop-handler-ms noop-ms :handles-hover-ms app-ms}))
+
+(def wakes 1000)
+
+(defn- reactive-timer-burst
+  "reactive.timer on a fake clock: `wakes` wakeups 1 ms apart in one burst,
+   then one event-loop turn. Renders are coalesced by mount!."
+  []
+  (let [clock (atom 0.0)
+        {:keys [mount wake!]} (rt/open! #(deref clock))
+        renders (:renders (ui/stats mount))]
+    (try
+      (settle!)
+      (let [renders (:renders (ui/stats mount))]
+        (reset! counts {})
+        (with-counting {#'rt/step :step #'timer/tick :tick #'timer/label :label}
+          (fn []
+            (let [t0 (now-seconds)]
+              (dotimes [_ wakes] (swap! clock + 0.001) (wake!))
+              (let [dispatch (ms t0)]
+                (settle!)
+                (assoc @counts :renders (- (:renders (ui/stats mount)) renders) :dispatch-ms dispatch))))))
+      (finally (ui/unmount! mount) (cpp/jqt.drain_deletes)))))
+
+(defn- ticker [root]
+  (first (filter #(= "QTimer" (:class (qt/describe %))) (qt/children root))))
+
+(def timer-windows
+  "label -> (fn [] [root mount-or-nil])."
+  [["handles" (fn [] [(ht/open!) nil])]
+   ["mounted" (fn [] (let [m (mt/open!)] [(ui/root m) m]))]
+   ["reactive" (fn [] (let [{m :mount} (rt/open!)] [(ui/root m) m]))]])
+
+(defn- fast-timer-steps
+  "For each Timer variant alone: its QTimer at 1 ms for window-ms of real
+   time. Each timeout is its own event-loop turn, so nothing can merge
+   them. Calls (k {label counts}) when done."
+  [window-ms k]
+  (let [results (atom {})
+        app (atom nil)]
+    (concat
+      (mapcat
+        (fn [[label open!]]
+          (concat
+            [#(let [[root m] (open!)]
+                (qt/set! (u/find! root "duration") :value 300)  ; 30 s: never full
+                (qt/set! (ticker root) :interval 1)
+                (settle!)
+                (reset! counts {})
+                (reset! app {:root root :mount m :renders (when m (:renders (ui/stats m)))
+                             :restore [(wrap! #'timer/tick :tick) (wrap! #'timer/label :label)
+                                       (wrap! #'rt/step :step)]}))]
+            (repeat (quot window-ms 100) (fn []))
+            [#(let [{:keys [root mount renders restore]} @app]
+                (doseq [r restore] (r))
+                (swap! results assoc label
+                       (cond-> @counts mount (assoc :renders (- (:renders (ui/stats mount)) renders))))
+                (if mount (ui/unmount! mount) (qt/destroy! root))
+                (cpp/jqt.drain_deletes))]))
+        timer-windows)
+      [#(k @results)])))
+
+(defn -main [& _]
+  (u/run-check! "Handler cost: Circle drag moves and Timer ticks"
+    (fn [done]
+      ;; Closing the last shown window would quit the loop between phases.
+      (let [keeper (qt/make :QWidget {:object-name "keeper"})
+            _ (qt/show! keeper)
+            _ (warm!)
+            h (drag-cost hc/open!)
+            ;; reactive.circles captures step and draw as values when it
+            ;; opens; pass fns that resolve the vars per call, so the
+            ;; counting wrappers see them.
+            r (drag-cost #(rc/open! (fx/runner rc/kinds)
+                                    {:step (fn [h cmd] (rc/step h cmd)) :draw (fn [h] (c/draw-commands h))}))
+            tb (reactive-timer-burst)]
+        (println "   circles, handles:" (pr-str h))
+        (println "   circles, reactive:" (pr-str r))
+        (println "   timer burst, reactive (fake clock):" (pr-str tb))
+        (println "   domain only, the same 1000 moves:" (pr-str (domain-cost)))
+        (println "   dispatch, 1000 hover moves:" (pr-str (dispatch-baseline)))
+        ;; Negative control: drawing in the handler (per event) instead of
+        ;; requesting a paint breaks the coalescing assert below.
+        (let [m (drag-cost #(rc/open! (fx/runner rc/kinds)
+                                      {:step (fn [h cmd] (c/draw-commands h) (rc/step h cmd))
+                                       :draw (fn [h] (c/draw-commands h))}))]
+          (assert (< 2 (get-in m [:drag :paint] 0)) "control: per-event drawing must be visible")
+          (println "   control, drawing in the handler:" (get-in m [:drag :paint]) "draws for" moves "moves"))
+        ;; Domain work is per event: one hover per move, no hit test while
+        ;; dragging (the dragged circle stays selected).
+        (doseq [[label m] [["handles" h] ["reactive" r]]]
+          (assert (= moves (get-in m [:drag :hover])) label)
+          (assert (nil? (get-in m [:drag :nearest])) (str label ": no hit test during a drag"))
+          (assert (= moves (get-in m [:hover :hover])) label)
+          (assert (= moves (get-in m [:hover :nearest])) (str label ": one hit test per hover move"))
+          ;; Paint requests are per event; Qt merges them into one paint.
+          (assert (= moves (get-in m [:drag :update-requests])) label)
+          (assert (<= (get-in m [:drag :paint] 0) 2) (str label ": paints are coalesced by Qt")))
+        (assert (= moves (get-in r [:drag :step])) "reactive: one step per move")
+        (assert (= wakes (:step tb) (:tick tb)) "timer: one step and one tick per wakeup")
+        (assert (<= (:renders tb) 1) "timer: mount! coalesces a burst into one render")
+        (assert (<= (:label tb 0) 1) "timer: the label is computed per render, not per tick")
+        (u/steps! 100
+          (fast-timer-steps 1000
+            (fn [t]
+              (doseq [[label m] t] (println "   timer, real QTimer at 1 ms for 1 s," label ":" (pr-str m)))
+              ;; Every timeout runs the domain once and, being its own
+              ;; turn, renders once: the mount's per-turn coalescing
+              ;; doesn't apply. handles computes the label per tick too.
+              (doseq [[variant {:keys [tick label renders] :as m}] t]
+                (assert (< 100 tick) (str variant ": the 1 ms timer ran"))
+                (assert (<= (- tick 2) (or label 0)) (str variant ": one label per tick " (pr-str m)))
+                (when renders (assert (<= (- tick 2) renders (+ tick 2)) (str variant ": one render per tick"))))
+              (assert (= (get-in t ["reactive" :tick]) (get-in t ["reactive" :step])))
+              (qt/destroy! keeper)
+              (done)))
+          (fn []))))))
