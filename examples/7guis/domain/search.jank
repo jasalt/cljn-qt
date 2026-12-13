@@ -1,0 +1,158 @@
+(ns domain.search
+  "Search as you type, without Qt: a fold over commands that decides which
+   lookups to request and which replies to show. Several requests can be
+   outstanding at once (async Flight refuses a second one).
+
+     [:edit text]          restart the debounce: a new generation g
+     [:fire g]             the debounce for generation g ran out
+     [:progress n x]       request n reports progress x (0..1)
+     [:reply n result]     request n answered {:count c :matches [...]}
+     [:failed n message]   request n failed
+
+   Two delivery policies, fixed at construction:
+
+   :latest  a reply is shown only while its query is current. An edit
+            abandons every outstanding request for another query, so at
+            most one request is outstanding.
+   :every   every request is answered and logged in request order (a
+            results history). Early replies wait in a buffer, so a race
+            can't be hidden by cancelling. At most :max-outstanding run at
+            once; a query fired while full waits as :pending and is issued
+            when a reply frees a slot.
+
+   A completion for a request that isn't outstanding (abandoned, unknown or
+   answered already) changes nothing except a :dropped counter. Wirings
+   start whatever newly appears in :outstanding; effects derives the same
+   from state for support.effects."
+  (:require [clojure.string :as str]))
+
+(def defaults {:policy :latest :debounce-ms 150 :max-outstanding 4})
+
+(defn initial
+  ([] (initial {}))
+  ([opts]
+   (merge defaults (select-keys opts (keys defaults))
+          {:text "" :gen 0 :debouncing? false
+           :requests 0 :last-query nil :outstanding (sorted-map) :pending nil
+           :shown nil :log [] :buffer {} :next-log 1
+           :abandoned 0 :stale-fires 0 :dropped {:reply 0 :failed 0 :progress 0}})))
+
+(defn query-of
+  "The query a text asks for: trimmed, lower case."
+  [text]
+  (str/lower-case (str/trim text)))
+
+(defn- issue [s q]
+  (let [n (inc (:requests s))]
+    (-> s
+        (assoc :requests n :last-query q)
+        (assoc-in [:outstanding n] {:query q :progress 0.0}))))
+
+(defn- abandon
+  "Drop outstanding requests for which (keep? query) is false."
+  [s keep?]
+  (let [gone (keep (fn [[n r]] (when-not (keep? (:query r)) n)) (:outstanding s))]
+    (-> s
+        (update :outstanding #(reduce dissoc % gone))
+        (update :abandoned + (count gone)))))
+
+(defn- issue-pending [s]
+  (if (and (:pending s) (< (count (:outstanding s)) (:max-outstanding s)))
+    (issue (assoc s :pending nil) (:pending s))
+    s))
+
+(defn- fire [s]
+  (let [q (query-of (:text s))]
+    (case (:policy s)
+      :latest (cond (str/blank? q) (assoc s :shown nil)
+                    (= q (:query (:shown s))) s
+                    (some #(= q (:query %)) (vals (:outstanding s))) s
+                    :else (issue s q))
+      :every (cond (or (str/blank? q) (= q (:last-query s))) (assoc s :pending nil)
+                   (>= (count (:outstanding s)) (:max-outstanding s)) (assoc s :pending q)
+                   :else (issue (assoc s :pending nil) q)))))
+
+(defn- flush-log
+  "Move buffered replies to the log while the next request number is there."
+  [s]
+  (if-let [e (get-in s [:buffer (:next-log s)])]
+    (recur (-> s
+               (update :buffer dissoc (:next-log s))
+               (update :log conj e)
+               (assoc :shown e)
+               (update :next-log inc)))
+    s))
+
+(defn- settle [s n op v]
+  (let [e (if (= op :reply)
+            (merge {:n n :query (get-in s [:outstanding n :query])} v)
+            {:n n :query (get-in s [:outstanding n :query]) :error v})
+        s (update s :outstanding dissoc n)]
+    (case (:policy s)
+      :latest (if (< (or (:n (:shown s)) 0) n)
+                (assoc s :shown e)
+                (update-in s [:dropped op] inc))
+      :every (-> s (assoc-in [:buffer n] e) flush-log issue-pending))))
+
+(defn step [s [op a b]]
+  (case op
+    :edit (let [s (assoc s :text a :gen (inc (:gen s)) :debouncing? true)]
+            (if (= :latest (:policy s))
+              (let [q (query-of a)] (abandon s #(= q %)))
+              s))
+    :fire (if (and (:debouncing? s) (= a (:gen s)))
+            (fire (assoc s :debouncing? false))
+            (update s :stale-fires inc))
+    :progress (if (contains? (:outstanding s) a)
+                (assoc-in s [:outstanding a :progress] b)
+                (update-in s [:dropped :progress] inc))
+    (:reply :failed) (if (contains? (:outstanding s) a)
+                       (settle s a op b)
+                       (update-in s [:dropped op] inc))))
+
+(defn effects
+  "{key spec}: the debounce while one is pending, and one search per
+   outstanding request. Progress isn't part of a spec, so it restarts
+   nothing."
+  [s]
+  (into (if (:debouncing? s)
+          {:debounce {:kind :debounce :gen (:gen s) :ms (:debounce-ms s)}}
+          {})
+        (map (fn [[n r]] [[:search n] {:kind :search :n n :query (:query r)}]))
+        (:outstanding s)))
+
+(defn busy? [s] (or (:debouncing? s) (seq (:outstanding s)) (some? (:pending s))))
+
+(defn progress
+  "Progress of the newest outstanding request, 0..1, or 0."
+  [s]
+  (or (:progress (val (or (last (:outstanding s)) [nil nil]))) 0.0))
+
+(defn status-text [s]
+  (let [{:keys [query error count]} (:shown s)]
+    (str (cond (nil? (:shown s)) ""
+               error (str "Error for \"" query "\": " error)
+               :else (str count (if (= 1 count) " match" " matches") " for \"" query "\""))
+         (when (busy? s) (if (:shown s) " (searching…)" "Searching…")))))
+
+(defn log-text [s]
+  (str/join "\n" (for [{:keys [n query error count]} (:log s)]
+                   (str n " " query ": " (or error count)))))
+
+(defn problems
+  "Invariants of one state, plus the step from prev (nil at the start).
+   Empty when they hold."
+  [prev s]
+  (let [shown-n #(or (:n (:shown %)) 0)
+        outstanding (:outstanding s)]
+    (cond-> []
+      (and prev (< (shown-n s) (shown-n prev)) (some? (:shown s)))
+      (conj [:shown-went-back (shown-n prev) (shown-n s)])
+      (and (= :latest (:policy s)) (< 1 (count outstanding)))
+      (conj [:more-than-one-outstanding (keys outstanding)])
+      (and (= :latest (:policy s)) (some #(not= (query-of (:text s)) (:query %)) (vals outstanding)))
+      (conj [:outstanding-for-old-query (vals outstanding)])
+      (and (= :every (:policy s)) (< (:max-outstanding s) (count outstanding)))
+      (conj [:too-many-outstanding (count outstanding)])
+      (and (= :every (:policy s)) (not= (map :n (:log s)) (range 1 (inc (count (:log s))))))
+      (conj [:log-not-in-request-order (map :n (:log s))]))))

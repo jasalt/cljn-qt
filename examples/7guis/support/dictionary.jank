@@ -1,0 +1,180 @@
+(ns support.dictionary
+  "A simulated native dictionary service for the search example
+   (domain.search). The dictionary is 50,000 generated words in C++; a
+   lookup scans all of them for a substring, so its cost is proportional
+   to the dictionary size (times :passes, the cost knob).
+
+   A service is per window. Its options:
+
+   :latency-ms    wait before searching (default 40)
+   :gated?        wait for release! instead, so a check orders replies
+   :fail?         (fn [query]) true when the lookup should fail
+   :cooperative?  false: one C++ call that ignores cancellation, like
+                  support.native-work. true: a ClojureNative loop over
+                  :chunks slices that checks cancelled? between them,
+                  reports progress, and stops early when cancelled.
+   :passes        times the scan is repeated (default 1)
+
+   (job svc n query) returns the work function for task/start!; it
+   creates the request's gate right away, on the calling thread, so a
+   check can release it before the worker has started. Counters for
+   native work started, finished, stopped early and the most in flight
+   are process-wide."
+  (:require [clojure.string :as str])
+  (:include "unistd.h"))
+
+(cpp/raw "#include <atomic>
+#include <chrono>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+#ifndef SEVENGUIS_DICTIONARY
+#define SEVENGUIS_DICTIONARY
+namespace sevenguis_dictionary {
+inline std::vector<std::string> const &words() {
+  static std::vector<std::string> const w{ [] {
+    char const *syl[]{ \"ka\", \"lo\", \"mi\", \"ra\", \"ten\", \"su\", \"vi\", \"no\",
+                       \"pe\", \"dor\", \"an\", \"el\", \"ix\", \"or\", \"ul\", \"be\" };
+    std::vector<std::string> out;
+    unsigned long long x{ 42 };
+    auto next{ [&] { x = (x * 1103515245ULL + 12345ULL) % 2147483648ULL; return x / 65536; } };
+    for(int i{}; i < 50000; ++i) {
+      std::string s;
+      for(auto n{ 2 + next() % 3 }; n > 0; --n) s += syl[next() % 16];
+      out.push_back(s);
+    }
+    return out;
+  }() };
+  return w;
+}
+inline int size() { return int(words().size()); }
+
+inline std::atomic<bool> gates[1024];
+inline std::atomic<int> next_gate{ 0 };
+inline int new_gate() { int g{ next_gate++ % 1024 }; gates[g] = false; return g; }
+inline void open_gate(int g) { gates[g] = true; }
+inline bool gate_open(int g) { return gates[g].load(); }
+
+inline std::atomic<int> started{ 0 }, finished{ 0 }, stopped{ 0 }, in_flight{ 0 }, max_in_flight{ 0 };
+inline void begin() {
+  ++started;
+  int now{ ++in_flight }, seen{ max_in_flight.load() };
+  while(now > seen && !max_in_flight.compare_exchange_weak(seen, now)) {}
+}
+inline void end(bool early) { --in_flight; if(early) ++stopped; else ++finished; }
+inline void reset_max() { max_in_flight = in_flight.load(); }
+inline int counter(int k) {
+  switch(k) { case 0: return started; case 1: return finished; case 2: return stopped;
+              case 3: return in_flight; default: return max_in_flight; } }
+
+// \"count\\nmatch\\n...\" for words in [from, to) containing q, at most 10 listed.
+inline std::string search_range(std::string const &q, int from, int to, int passes) {
+  auto const &w{ words() };
+  int count{};
+  std::string out;
+  int listed{};
+  for(int p{}; p < passes; ++p) {
+    count = 0;
+    for(int i{ from }; i < to && i < int(w.size()); ++i)
+      if(w[i].find(q) != std::string::npos) {
+        ++count;
+        if(p == 0 && listed < 10) { out += '\\n'; out += w[i]; ++listed; }
+      }
+  }
+  return std::to_string(count) + out;
+}
+
+// The whole lookup as one call that never looks at cancellation. Gives up
+// waiting for its gate after 10 s so a broken check can't hang.
+inline std::string search(std::string const &q, int gate, int delay_ms, bool fail, int passes) {
+  using namespace std::chrono;
+  begin();
+  auto const deadline{ steady_clock::now() + seconds{ 10 } };
+  if(gate >= 0)
+    while(!gates[gate] && steady_clock::now() < deadline) std::this_thread::sleep_for(milliseconds{ 1 });
+  else
+    std::this_thread::sleep_for(milliseconds{ delay_ms });
+  auto r{ search_range(q, 0, size(), passes) };
+  end(false);
+  if(fail) throw std::runtime_error{ \"dictionary unavailable\" };
+  return r;
+}
+}
+#endif
+")
+
+(def defaults {:latency-ms 40 :gated? false :fail? (constantly false)
+               :cooperative? false :chunks 8 :passes 1})
+
+(defn service
+  ([] (service {}))
+  ([opts] {:opts (merge defaults opts) :gates (atom {})}))
+
+(defn size [] (cpp/sevenguis_dictionary.size))
+
+(defn counters
+  "Process-wide native work counts."
+  []
+  (zipmap [:started :finished :stopped :in-flight :max-in-flight]
+          (map #(cpp/sevenguis_dictionary.counter (cpp/cast cpp/int %)) (range 5))))
+
+(defn reset-max! [] (cpp/sevenguis_dictionary.reset_max) nil)
+
+(defn- parse [s]
+  (let [[c & matches] (str/split-lines s)]
+    {:count (parse-long c) :matches (vec matches)}))
+
+(defn search
+  "The lookup without a service, on the calling thread: the oracle."
+  [query]
+  (parse (cpp/sevenguis_dictionary.search_range (str query) 0 (size) 1)))
+
+(defn release!
+  "Open the gates of svc's requests for query (all of them when query is
+   :all)."
+  [svc query]
+  (doseq [[_ {q :query g :gate}] @(:gates svc)
+          :when (or (= :all query) (= q query))]
+    (cpp/sevenguis_dictionary.open_gate (cpp/cast cpp/int g)))
+  nil)
+
+(defn- wait! [gate latency-ms cancelled?]
+  ;; Cooperative wait: polls cancelled? as well as the gate or the clock.
+  (loop [i 0]
+    (when-not (or (cancelled?)
+                  (if gate (cpp/sevenguis_dictionary.gate_open (cpp/cast cpp/int gate)) (>= i latency-ms))
+                  (< 10000 i))
+      (cpp/usleep 1000)
+      (recur (inc i)))))
+
+(defn- cooperative [{:keys [chunks passes fail? latency-ms]} gate query {:keys [cancelled? progress!]}]
+  (cpp/sevenguis_dictionary.begin)
+  (wait! gate latency-ms cancelled?)
+  (let [n (size)
+        per (quot (+ n (dec chunks)) chunks)]
+    (loop [i 0 total 0 matches []]
+      (cond
+        (cancelled?) (do (cpp/sevenguis_dictionary.end true) nil)
+        (= i chunks) (do (cpp/sevenguis_dictionary.end false)
+                         (when (fail? query) (throw (ex-info "dictionary unavailable" {:query query})))
+                         {:count total :matches (vec (take 10 matches))})
+        :else (let [{c :count m :matches}
+                    (parse (cpp/sevenguis_dictionary.search_range (str query) (cpp/cast cpp/int (* i per))
+                                                                  (cpp/cast cpp/int (min n (* (inc i) per)))
+                                                                  (cpp/cast cpp/int passes)))]
+                (when progress! (progress! (/ (double (inc i)) chunks)))
+                (recur (inc i) (+ total c) (into matches m)))))))
+
+(defn job
+  "Work function for request n of query, for task/start!."
+  [svc n query]
+  (let [{:keys [gated? cooperative? latency-ms fail? passes] :as opts} (:opts svc)
+        gate (when gated? (cpp/sevenguis_dictionary.new_gate))]
+    (when gate (swap! (:gates svc) assoc n {:query query :gate gate}))
+    (if cooperative?
+      (fn [ctx] (cooperative opts gate query ctx))
+      (fn [_]
+        (parse (cpp/sevenguis_dictionary.search (str query) (cpp/cast cpp/int (or gate -1))
+                                                (cpp/cast cpp/int latency-ms) (boolean (fail? query))
+                                                (cpp/cast cpp/int passes)))))))
