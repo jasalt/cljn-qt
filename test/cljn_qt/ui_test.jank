@@ -1,25 +1,38 @@
 (ns cljn-qt.ui-test
   "cljn-qt.ui: build and mount! (reconciliation contract in the ADR)."
   (:require [cljn-qt.core :as qt]
+            [cljn-qt.native :as n]
+            [cljn-qt.test :as t]
             [cljn-qt.ui :as ui])
-  (:include "cljn_qt/kernel.hpp" "cstdlib"))
+  (:include "cljn_qt/kernel.hpp" "cstdlib" "QApplication" "QBoxLayout" "QGridLayout"))
 
-(cpp/raw "#include <QAbstractButton>
-#include <QApplication>
-#include <QLineEdit>
-namespace jqt_ui_test {
-inline void type_at(long long id, int pos, char const *s) {
-  auto *e=qobject_cast<QLineEdit*>(jqt::object(id)); e->setCursorPosition(pos); e->insert(QString::fromUtf8(s)); }
-inline void click(long long id) { qobject_cast<QAbstractButton *>(jqt::object(id))->click(); }
-inline bool placed(long long p,long long c,int row,int col,int rs,int cs) {
-  auto *g=qobject_cast<QGridLayout*>(jqt::widget(p)->layout()); int r,x,h,w;
-  g->getItemPosition(g->indexOf(jqt::widget(c)),&r,&x,&h,&w);
-  return r==row && x==col && h==rs && w==cs; }
-inline int index_of(long long p, long long c) { return jqt::widget(p)->layout()->indexOf(jqt::widget(c)); }
-inline int stretch(long long p) { return qobject_cast<QBoxLayout*>(jqt::widget(p)->layout())->stretch(0); }
-inline int top_levels() {
-  jqt::drain_deletes();
-  return static_cast<int>(QApplication::topLevelWidgets().size()); } }")
+(n/defnative QBoxLayout)
+(n/defnative QGridLayout)
+
+(defn- type-at!
+  "Insert s at cursor position pos, as typing there does (textEdited)."
+  [id pos s]
+  (n/with [e QLineEdit id] (cpp/.setCursorPosition e pos) (cpp/.insert e (str s)))
+  nil)
+
+(defn- layout-of [parent] (n/with [w QWidget parent] (cpp/jqt.id_of (cpp/.layout w))))
+
+(defn- grid-position
+  "[row column row-span column-span] of child in parent's grid layout."
+  [parent child]
+  (let [grid (layout-of parent)]
+    (n/with [g QGridLayout grid w QWidget child]
+      (let [r (cpp/int 0) c (cpp/int 0) rs (cpp/int 0) cs (cpp/int 0)]
+        (cpp/.getItemPosition g (cpp/.indexOf g w) (cpp/& r) (cpp/& c) (cpp/& rs) (cpp/& cs))
+        [r c rs cs]))))
+
+(defn- stretch [parent]
+  (let [box (layout-of parent)] (n/with [b QBoxLayout box] (cpp/.stretch b 0))))
+
+(defn- top-levels
+  "Top-level widgets once pending deleteLater calls have run."
+  []
+  (qt/gui #(do (cpp/jqt.drain_deletes) (cpp/.size (cpp/QApplication.topLevelWidgets)))))
 
 (defonce failures (atom []))
 (defn- check [label ok] (when-not ok (swap! failures conj label)))
@@ -40,7 +53,7 @@ inline int top_levels() {
     (check "build ids" (= #{:root :label :b0 :b1 :b2 :grid :cell} (set (keys ids))))
     (check "build props" (= "Name" (qt/get (:label ids) :text)))
     (check "build parent" (= 5 (count (filter #(not= "QVBoxLayout" (:class (qt/info %))) (qt/children root)))))
-    (cpp/jqt_ui_test.click (:b1 ids))
+    (t/click! (:b1 ids))
     (check "build :on" (= 1 @clicks))
     (check "build layout order" (= [0 1 2 3 4] (mapv #(cpp/jqt.layout_index root %)
                                                   (concat [(:label ids)] (map ids [:b0 :b1 :b2])
@@ -48,7 +61,7 @@ inline int top_levels() {
     (check "build grid cell" (<= 0 (cpp/jqt.layout_index (:grid ids) (:cell ids))))
     (qt/destroy! root))
   ;; Errors: nothing created stays alive.
-  (let [before (cpp/jqt_ui_test.top_levels)]
+  (let [before (top-levels)]
     (check "failed initial mount" (rejects? #(ui/mount! nil (fn [] [:QWidget [:NoSuchClass]]))))
     (check "duplicate mount id" (rejects? #(ui/mount! nil (fn [] [:QWidget [:QLabel {:id :a}] [:QLabel {:id :a}]]))))
     (check "duplicate mount key" (rejects? #(ui/mount! nil (fn [] [:QWidget [:QLabel {:key :a}] [:QLabel {:key :a}]]))))
@@ -59,7 +72,7 @@ inline int top_levels() {
     (check "duplicate id rejected" (rejects? #(ui/build [:QWidget {:layout :vbox} [:QLabel {:id :a}] [:QLabel {:id :a}]])))
     (qt/later! 0 (fn []
                         (check "failed builds leave nothing behind"
-                               (= before (cpp/jqt_ui_test.top_levels)))
+                               (= before (top-levels)))
                         (next)))))
 
 (defn- todo-view [state]
@@ -76,9 +89,9 @@ inline int top_levels() {
         n (atom 1) box (ui/mount! nil (fn [] [:QWidget {:layout :hbox} [:QLabel {:id :l :stretch @n}]]))
         g (:l (ui/ids grid)) b (:l (ui/ids box))]
     (reset! cell [2 3 4 5]) (ui/render! grid)
-    (check "cell and spans moved in place" (and (= g (:l (ui/ids grid))) (cpp/jqt_ui_test.placed (ui/root grid) g 2 3 4 5)))
+    (check "cell and spans moved in place" (and (= g (:l (ui/ids grid))) (= [2 3 4 5] (grid-position (ui/root grid) g))))
     (reset! n 7) (ui/render! box)
-    (check "stretch changed in place" (and (= b (:l (ui/ids box))) (= 7 (cpp/jqt_ui_test.stretch (ui/root box)))))
+    (check "stretch changed in place" (and (= b (:l (ui/ids box))) (= 7 (stretch (ui/root box)))))
     (ui/unmount! grid) (ui/unmount! box))
   ;; :items: set before other props, only on change, with signals blocked.
   (let [opts (atom ["one" "two" "three"]) index (atom 1) fired (atom [])
@@ -124,8 +137,8 @@ inline int top_levels() {
         {:keys [a b]} (ui/ids box) bare-root (ui/root bare)]
     (reset! cell [1 0])
     (ui/render! box)
-    (check "box :cell keeps order" (= [0 1] [(cpp/jqt_ui_test.index_of (ui/root box) a)
-                                             (cpp/jqt_ui_test.index_of (ui/root box) b)]))
+    (check "box :cell keeps order" (= [0 1] [(cpp/jqt.layout_index (ui/root box) a)
+                                             (cpp/jqt.layout_index (ui/root box) b)]))
     (check "layoutless :cell render" (not (rejects? #(ui/render! bare))))
     (check "layoutless :cell keeps root" (= bare-root (ui/root bare)))
     (ui/unmount! box) (ui/unmount! bare))
@@ -179,12 +192,12 @@ inline int top_levels() {
         m (ui/mount! nil (fn [] [:QPushButton {:text "x" :on {:clicked (let [k @n] (fn [] (swap! seen conj k)))}}]))
         btn (ui/root m)]
     (dotimes [_ 3] (swap! n inc) (ui/render! m))
-    (cpp/jqt_ui_test.click btn)
+    (t/click! btn)
     (check "handler swapped, not stacked" (= [3] @seen))
     (ui/unmount! m)
     (let [checked (atom [])
           c (ui/mount! nil (fn [] [:QCheckBox {:on {"clicked(bool)" #(swap! checked conj %)}}]))]
-      (cpp/jqt_ui_test.click (ui/root c))
+      (t/click! (ui/root c))
       (check "signature handler gets its argument" (= [true] @checked))
       (ui/unmount! c))
     (qt/later! 0 (fn [] (check "unmount destroys" (not (qt/alive? btn))) (next)))))
@@ -195,7 +208,7 @@ inline int top_levels() {
   (let [s (atom "abc")
         m (ui/mount! nil (fn [] [:QLineEdit {:text @s :on {:text-edited #(reset! s %)}}]) {:watch [s]})
         e (ui/root m)]
-    (cpp/jqt_ui_test.type_at e (cpp/cast cpp/int 1) "X")
+    (type-at! e 1 "X")
     (qt/later! 20
       (fn []
         (check "controlled text" (= "aXbc" @s (qt/get e :text)))
