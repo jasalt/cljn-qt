@@ -17,7 +17,7 @@
    negative controls run through it: delivery without an owner check
    (stale delivery), no cleanup, and cleanup in both the result callback
    and :on-finished (duplicate)."
-  (:require [support.native-work :as nw] [checks.user :as u]
+  (:require [support.native-work :as nw] [support.user :as u]
             [cljn-qt.core :as qt] [cljn-qt.task :as task])
   (:include "unistd.h"))
 
