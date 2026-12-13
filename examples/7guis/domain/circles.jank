@@ -13,7 +13,18 @@
      back at the :origin the drag recorded. Release commits from the
      reverted state.
    Either way the history records the drag once, on release; committed
-   gives past/present/future as recorded, in both modes.")
+   gives past/present/future as recorded, in both modes.
+
+   Two more history keys select variant behaviour (cljn-qt-cpl.2, the Loa
+   fragment experiment); without them nothing changes:
+   - :pick names a method of hit, the picking rule used by press, the
+     menu target and the selection. The default is nearest.
+   - :z-order :raise-on-drag raises a dragged circle to the top at press
+     (Loa's Hand interactor). The vector order of :present is the z-order,
+     last on top, so the raise is part of the drag: it commits with the
+     move on release as one undo step, and cancel restores both. A press
+     and release on a covered circle therefore adds an entry (it raised
+     the circle); on the topmost circle it adds none.")
 
 (def default-diameter 30)
 (def min-diameter 4)
@@ -51,12 +62,28 @@
 (defn- place [circles id [x y]]
   (mapv #(if (= (:id %) id) (assoc % :x x :y y) %) circles))
 
+(defn raise
+  "circles with id's circle moved to the end (the top), else unchanged."
+  [circles id]
+  (if-let [c (first (filter #(= id (:id %)) circles))]
+    (conj (vec (remove #(= id (:id %)) circles)) c)
+    circles))
+
+(defn- lower-to
+  "circles with id's circle moved back to index i."
+  [circles id i]
+  (let [c (first (filter #(= id (:id %)) circles))
+        others (vec (remove #(= id (:id %)) circles))]
+    (if c (vec (concat (subvec others 0 i) [c] (subvec others i))) circles)))
+
 (defn- revert
   "Reverse an applied drag's effect on :present: the circle goes back to
    the drag's :origin. Anything else is unchanged."
   [h]
   (if (applied? h)
-    (update h :present place (get-in h [:drag :id]) (get-in h [:drag :origin]))
+    (let [{:keys [id origin raise below]} (:drag h)]
+      (cond-> (update h :present place id origin)
+        raise (update :present lower-to id below)))
     h))
 
 (defn committed
@@ -74,7 +101,8 @@
     (= :continuous (:drag-mode h)) present
     drag (let [{:keys [id from to]} drag
                [dx dy] (map - to from)]
-           (mapv #(if (= (:id %) id) (-> % (update :x + dx) (update :y + dy)) %) present))
+           (cond-> (mapv #(if (= (:id %) id) (-> % (update :x + dx) (update :y + dy)) %) present)
+             (:raise drag) (raise id)))
     :else present))
 
 (defn- dist2 [{:keys [x y]} px py]
@@ -87,6 +115,13 @@
   (let [hits (filter #(< (dist2 % px py) (let [r (/ (:d %) 2.0)] (* r r))) (circles h))]
     (when (seq hits) (:id (apply min-key #(dist2 % px py) hits)))))
 
+(defmulti hit
+  "Id of the circle a pointer at (px, py) picks, or nil. Dispatches on
+   the history's :pick; the default is nearest (the 7GUIs rule)."
+  (fn [h _ _] (:pick h)))
+
+(defmethod hit :default [h px py] (nearest h px py))
+
 (defn- reselect
   "Derive :selected from the pointer, so it can't outlive the circles under
    it (undo, redo) or the pointer leaving. While a diameter is previewed,
@@ -95,7 +130,7 @@
   (cond
     (:preview h) h
     (:drag h) (assoc h :selected (:id (:drag h)))
-    :else (assoc h :selected (when-let [[px py] (:pointer h)] (nearest h px py)))))
+    :else (assoc h :selected (when-let [[px py] (:pointer h)] (hit h px py)))))
 
 (defn hover
   "The pointer moved to (px, py). During a drag, the circle follows it."
@@ -130,12 +165,18 @@
   [h px py]
   (cond
     (busy? h) h
-    (nearest h px py)
-    (let [id (nearest h px py)
-          {:keys [x y]} (find-circle h id)]
-      (reselect (assoc h :pointer [px py]
-                       :drag (cond-> {:id id :from [px py] :to [px py]}
-                               (= :continuous (:drag-mode h)) (assoc :origin [x y])))))
+    (hit h px py)
+    (let [id (hit h px py)
+          {:keys [x y]} (find-circle h id)
+          raise? (= :raise-on-drag (:z-order h))
+          continuous? (= :continuous (:drag-mode h))]
+      (reselect (cond-> (assoc h :pointer [px py]
+                               :drag (cond-> {:id id :from [px py] :to [px py]}
+                                       raise? (assoc :raise true)
+                                       continuous? (assoc :origin [x y])
+                                       (and raise? continuous?)
+                                       (assoc :below (count (take-while #(not= id (:id %)) (:present h))))))
+                  (and raise? continuous?) (update :present raise id))))
     :else (add-circle h px py)))
 
 (defn release
@@ -150,7 +191,7 @@
   "The circle a right-click at (px, py) opens the menu for, or nil. None
    while a drag or a diameter preview is in progress."
   [h px py]
-  (when-not (busy? h) (nearest h px py)))
+  (when-not (busy? h) (hit h px py)))
 
 (defn start-adjust [h id]
   (if-let [c (and (not (busy? h)) (find-circle h id))] (assoc h :preview {:id id :d (:d c)}) h))
