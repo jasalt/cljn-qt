@@ -172,6 +172,27 @@ such values. **Workaround:** register `#'f` (a var) rather than `f`, or
 resolve the var at call time. Don't keep fn values that haven't been called
 yet across a reload.
 
+## 7. Nested loops that bind the same name don't compile
+
+**Status:** not verified.
+
+```clojure
+(ns i)
+(defn f []
+  (loop [i 0]
+    (when (< i 2)
+      (loop [i 0] (when (< i 3) (recur (inc i))))
+      (recur (inc i)))))
+(defn -main [& _] (f) (println "ok"))
+```
+
+Actual, in JIT and AOT: clang `error: use of undeclared identifier 's19'`
+(the number varies). Expected: `ok`; the inner `i` shadows the outer one.
+Renaming either binding compiles. The common form is nested
+`(dotimes [_ n] ...)`: `dotimes` expands to `loop`, so
+`(dotimes [_ 2] (dotimes [_ 3] (str "g")))` fails the same way, at
+`core.jank:2709`.
+
 ## Already reported
 
 - Integer arithmetic wraps silently: `(+ 2147483647 1)` is `-2147483648`.

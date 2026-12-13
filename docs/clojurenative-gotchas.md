@@ -275,3 +275,11 @@ pointer to an object, which works for QObject pointers (they become ids)
 but not for others: `QTableWidgetItem*` has no conversion, so read
 through the model (`cpp/.data`) instead. `cpp/&&` doesn't exist; use
 `and`.
+
+## Nested loops need distinct binding names
+
+`(dotimes [_ 2] (dotimes [_ 3] ...))` fails in clang with `use of
+undeclared identifier 's24'`, pointing at `dotimes` in `core.jank`
+([issue 7](clojurenative-issues.md#7-nested-loops-that-bind-the-same-name-dont-compile)).
+Any nested `loop` that rebinds the same name does. Give each loop its
+own name (`(dotimes [i 2] (dotimes [j 3] ...))`).
