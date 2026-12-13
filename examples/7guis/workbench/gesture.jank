@@ -4,7 +4,7 @@
   (:require [domain.circles :as c]))
 
 (def origin (c/press c/initial 80 80))
-(def initial {:saved 1 :draft 1 :trace [] :before [origin] :after [origin] :cursor 0
+(def initial {:saved {:sx 1 :sy 1} :draft {:sx 1 :sy 1} :trace [] :before [origin] :after [origin] :cursor 0
               :branch 0 :lineage [nil] :parked {}})
 
 (def timeline-keys [:saved :draft :trace :before :after :cursor])
@@ -25,11 +25,20 @@
 (defn- snap [anchor x spacing]
   (+ anchor (* spacing (long (cpp/std.round (/ (double (- x anchor)) spacing))))))
 
-(defn step [spacing h [op x y]]
+(defn rule
+  "A snap rule {:sx px :sy px}; an integer n means n on both axes."
+  [r]
+  (let [r (if (integer? r) {:sx r :sy r} r)]
+    (assert (and (map? r) (= #{:sx :sy} (set (keys r)))
+                 (every? #(and (integer? %) (<= 1 % 64)) (vals r)))
+            (str "snap rule needs integer :sx and :sy in 1..64: " (pr-str r)))
+    r))
+
+(defn step [r h [op x y]]
   (case op
     :press (c/press h x y)
-    :move (if-let [[sx sy] (get-in h [:drag :from])]
-            (c/hover h (snap sx x spacing) (snap sy y spacing))
+    :move (if-let [[ax ay] (get-in h [:drag :from])]
+            (c/hover h (snap ax x (:sx r)) (snap ay y (:sy r)))
             (c/hover h x y))
     :release (c/release h)
     :cancel (c/cancel-drag h)))
@@ -39,19 +48,19 @@
         (update :before #(conj % (step (:saved s) (peek %) cmd)))
         (update :after #(conj % (step (:draft s) (peek %) cmd)))))
 
-(defn patch [s spacing]
-  (assert (and (integer? spacing) (<= 1 spacing 64)))
-  (if (= spacing (:draft s)) s
+(defn patch [s r]
+  (let [r (rule r)]
+   (if (= r (:draft s)) s
     (let [s (fork-if-past s)]
-      (if (= spacing (:saved s)) (assoc s :draft spacing :after (:before s))
+      (if (= r (:saved s)) (assoc s :draft r :after (:before s))
         ;; States before the first active move cannot depend on spacing.
         ;; After that point, even later presses might hit a different circle.
         (let [{:keys [trace before]} s
               i (or (first (keep-indexed (fn [i [op]] (when (and (= op :move) (:drag (before i))) i)) trace))
                     (count trace))]
-          (assoc s :draft spacing :after
-                 (reduce #(conj %1 (step spacing (peek %1) %2))
-                         (subvec before 0 (inc i)) (subvec trace i))))))))
+          (assoc s :draft r :after
+                 (reduce #(conj %1 (step r (peek %1) %2))
+                         (subvec before 0 (inc i)) (subvec trace i)))))))))
 
 (defn accept [s]
   (if (= (:saved s) (:draft s)) s

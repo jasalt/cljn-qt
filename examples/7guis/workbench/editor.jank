@@ -42,8 +42,10 @@
           [:QWidget {:layout :vbox :window-title "Gesture rule workbench"}
            [:QLabel {:text "In Draft: click the circle to grab, move, click to drop. Change snap while grabbed. Escape cancels."}]
            [:QWidget {:layout :hbox}
-            [:QLabel {:id :saved}] [:QLabel {:text "Draft snap (px):"}]
-            [:QSpinBox {:id :spacing :minimum 1 :maximum 64 :value 1}]
+            [:QLabel {:id :saved}] [:QLabel {:text "Draft snap x:"}]
+            [:QSpinBox {:id :sx :minimum 1 :maximum 64 :value 1 :suffix " px" :accessible-name "Draft snap x"}]
+            [:QLabel {:text "y:"}]
+            [:QSpinBox {:id :sy :minimum 1 :maximum 64 :value 1 :suffix " px" :accessible-name "Draft snap y"}]
             [:QPushButton {:id :accept :text "Accept draft"}]
             [:QCheckBox {:id :overlay :text "Overlay" :tool-tip "One canvas: Draft solid, changed Saved circles as dashed grey ghosts"}]]
            [:QWidget {:layout :hbox}
@@ -85,8 +87,8 @@
                       (let [[parent event] (get (:lineage s) i)]
                         (cpp/.addItems box [(if parent (str "Branch " i " (from " parent ", event " event ")") "0: Main")])))
                     (qt/set-quiet! (:branch ids) :current-index (:branch s)))
-                  (qt/set-quiet! (:spacing ids) :value (:draft s))
-                  (qt/set! (:saved ids) :text (str "Saved snap: " (:saved s) " px"))
+                  (doseq [k [:sx :sy]] (qt/set-quiet! (ids k) :value (get-in s [:draft k])))
+                  (qt/set! (:saved ids) :text (str "Saved snap: x " (get-in s [:saved :sx]) ", y " (get-in s [:saved :sy]) " px"))
                   (let [{:keys [rows cursors]} (index! s) c (:cursor s)
                         changed (when (pos? c) (:changed (get rows (dec c))))]
                     (qt/set! (:status ids) :text (str "Event " c " / " (count (:trace s)) "   "
@@ -112,7 +114,8 @@
     (qt/on-event! draft :mouse-move (fn [{:keys [x y]}] (when (and (= (:cursor @state) (count (:trace @state))) (active?)) (swap! state g/record [:move x y])) nil))
     (qt/on-event! draft :key-press (fn [{:keys [key]}] (when (and (= :escape key) (active?)) (swap! state g/record [:cancel])) nil))
     (qt/on! (:branch ids) :current-index-changed #(swap! state g/switch-branch %))
-    (qt/on! (:spacing ids) :value-changed #(swap! state g/patch %))
+    (doseq [k [:sx :sy]]
+      (qt/on! (ids k) :value-changed #(swap! state (fn [s] (g/patch s (assoc (:draft s) k %))))))
     (qt/on! (:position ids) :value-changed
             #(when (not= % (:cursor @state)) (swap! state g/scrub %)))
     (qt/on! (:overlay ids) :toggled
