@@ -256,9 +256,11 @@
   (qt/gui
     #(let [old @(:tree m)
            new (parse ((:view m)))
-           ids (atom {})]
+           ids (atom {})
+           before @(:stats m)
+           replaced? (not (and (not @(:dirty m)) old (= (node-key [old]) (node-key [new]))))]
        (when-not old (fail! "mount was unmounted" {}))
-       (if (and (not @(:dirty m)) (= (node-key [old]) (node-key [new])))
+       (if (not replaced?)
          (do (reset! (:dirty m) true)
              (reset! (:tree m) (reconcile! old new ids (:stats m))))
          (let [tree (create-tree! new (:parent m) ids)]
@@ -272,6 +274,9 @@
        (reset! (:dirty m) false)
        (reset! (:ids m) @ids)
        (swap! (:stats m) update :renders inc)
+       (when (qt/observing)
+         (qt/emit! {:kind :render :root (:id @(:tree m)) :replaced replaced?
+                    :stats (merge-with - @(:stats m) before)}))
        nil)))
 
 (defn root "The root object id of m." [m] (:id @(:tree m)))

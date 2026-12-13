@@ -1,0 +1,107 @@
+(ns cljn-qt.observe-test
+  "qt/observe!: writes, signals, events and renders as occurrence maps."
+  (:require [cljn-qt.core :as qt]
+            [cljn-qt.ui :as ui])
+  (:include "cljn_qt/kernel.hpp" "cstdlib"))
+
+(cpp/raw "#include <QAbstractButton>
+#include <QCoreApplication>
+#include <QKeyEvent>
+namespace jqt_observe_test {
+inline void click(long long id) { qobject_cast<QAbstractButton *>(jqt::object(id))->click(); }
+inline void key(long long id) {
+  QKeyEvent e(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, \"a\");
+  QCoreApplication::sendEvent(jqt::object(id), &e); } }")
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)))
+(defn- rejects? [f] (try (f) false (catch cpp/jank.runtime.object_ref _ true)))
+(defn- strip [m] (dissoc m :seq :t-ns))
+
+(defn- tests []
+  (let [log (atom [])
+        record #(swap! log conj %)
+        label (qt/make :QLabel {:text "a"})
+        button (qt/make :QPushButton {:text "b"})]
+    (check "nothing registered" (not (qt/observing)))
+    (qt/set! label :text "unseen")
+
+    (qt/observe! ::log record)
+    (check "registered" (qt/observing))
+    (qt/set! label :text "b")
+    (check "write occurrence"
+           (= [{:kind :write :id label :prop :text :value "b" :old "unseen" :new "b" :quiet false}]
+              (mapv strip @log)))
+    (check "seq and time" (and (pos? (:seq (first @log))) (number? (:t-ns (first @log)))))
+    (reset! log [])
+    (qt/set-quiet! label {:word-wrap true :text "c"})
+    (check "map write: one occurrence per prop in key order, quiet flagged"
+           (= [[:text true] [:word-wrap true]] (mapv (juxt :prop :quiet) @log)))
+    (check "seq increases" (apply < (map :seq @log)))
+
+    (reset! log [])
+    (qt/on! button :clicked (fn [& _] nil))
+    (cpp/jqt_observe_test.click button)
+    (check "signal occurrence"
+           ;; on! picks the overload with the fewest parameters: clicked().
+           (= [{:kind :signal :id button :signal :clicked :args [] :handlers 1}] (mapv strip @log)))
+
+    (reset! log [])
+    (qt/on-event! label :key-press (fn [_] true))
+    (cpp/jqt_observe_test.key label)
+    (let [e (first (filter #(= :event (:kind %)) @log))]
+      (check "event occurrence" (and e (= label (:id e)) (= :key-press (get-in e [:event :type])) (true? (:consumed e)))))
+
+    ;; Replacing a key keeps position; a second key gets the same stream.
+    (let [other (atom 0) bad (atom 0) errors (atom []) reporter @qt/on-error]
+      (qt/observe! ::other (fn [_] (swap! other inc)))
+      (qt/observe! ::bad (fn [_] (swap! bad inc) (throw (ex-info "observer boom" {}))))
+      (reset! qt/on-error (fn [e ctx] (swap! errors conj [(ex-message e) (:phase ctx)])))
+      (reset! log [])
+      (qt/set! label :text "d")
+      (check "throwing observer isolated" (and (= 1 (count @log)) (= 1 @other) (= 1 @bad)))
+      (check "observer error reported" (= [["observer boom" :observer]] @errors))
+      (check "write still happened" (= "d" (qt/get label :text)))
+      (reset! qt/on-error reporter)
+      (qt/unobserve! ::bad)
+      (qt/observe! ::other (fn [_] (swap! other + 10)))
+      (qt/set! label :text "e")
+      (check "replaced observer" (= 11 @other))
+      (qt/unobserve! ::other))
+
+    ;; An observer's own writes are not observed (no feedback loop).
+    (let [echo (qt/make :QLabel {})]
+      (qt/observe! ::echo (fn [m] (when (= label (:id m)) (qt/set! echo :text "echo"))))
+      (reset! log [])
+      (qt/set! label :text "f")
+      (check "no re-entrant observation" (= [label] (mapv :id @log)))
+      (check "observer write applied" (= "echo" (qt/get echo :text)))
+      (qt/unobserve! ::echo)
+      (qt/destroy! echo))
+
+    (check "bad keys rejected" (and (rejects? #(qt/observe! nil record)) (rejects? #(qt/observe! ::x 3))))
+
+    ;; Renders: stats are this render's additions.
+    (let [state (atom 1)
+          m (ui/mount! nil #(vec (concat [:QWidget {:layout :vbox}] (for [i (range @state)] [:QLabel {:key i :text (str i)}]))))]
+      (reset! log [])
+      (reset! state 3)
+      (ui/render! m)
+      (let [r (first (filter #(= :render (:kind %)) @log))]
+        (check "render occurrence" (and r (= (ui/root m) (:root r)) (false? (:replaced r))
+                                        (= 1 (get-in r [:stats :renders])) (= 2 (get-in r [:stats :created])))))
+      (ui/unmount! m))
+
+    (qt/unobserve!)
+    (check "all removed" (not (qt/observing)))
+    (reset! log [])
+    (qt/set! label :text "g")
+    (check "no delivery after unobserve" (empty? @log))
+    (qt/destroy! label) (qt/destroy! button)
+    (qt/later! 0 qt/stop!)))
+
+(defn -main [& _]
+  (qt/run! tests {:on-error :print})
+  (if (seq @failures)
+    (do (println "observe test failed:" (pr-str @failures)) (cpp/exit 1))
+    (println "observation hook passed")))

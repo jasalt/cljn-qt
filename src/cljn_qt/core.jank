@@ -80,18 +80,75 @@
    (post-job! delay-ms f)
    nil))
 
+;; ------------------------------------------------------------ observers
+;; [[key f] ...] in registration order. See docs/adr/2026-12-13-observation-hook.md.
+(defonce ^:private observers (atom []))
+(defonce ^:private observation-seq (atom 0))
+(defonce ^:private observing? (atom false))
+(declare callback-error!)
+
+(defn observing
+  "True when at least one observer is registered. Emitters test this before
+   building an occurrence map, so observation costs nothing when unused."
+  []
+  (and (seq @observers) (not @observing?)))
+
+(defn emit!
+  "Deliver occurrence map m (with at least :kind) to every observer, adding
+   :seq and :t-ns. Call only when (observing). Occurrences caused by an
+   observer itself are not observed. An observer that throws is reported
+   through on-error with :phase :observer; the others still run."
+  [m]
+  (let [m (assoc m :seq (swap! observation-seq inc) :t-ns (#'clojure.core/current-time))]
+    (reset! observing? true)
+    (try
+      (doseq [[k f] @observers]
+        (try (f m)
+             (catch cpp/jank.runtime.object_ref e
+               (when-not (callback-error! e "value" (or (ex-message e) (pr-str e)) (str "observer " k) 0 "observer")
+                 (throw e)))
+             (catch cpp/std.exception e
+               (let [e (ex-info (cpp/.what e) {:kind :exception})]
+                 (when-not (callback-error! e "value" (ex-message e) (str "observer " k) 0 "observer")
+                   (throw e))))))
+      (finally (reset! observing? false))))
+  nil)
+
+(defn observe!
+  "Call (f occurrence) on the GUI thread after each property write, signal
+   and event dispatched to cljn-qt handlers, and declarative render.
+   Occurrence maps have :kind (:write :signal :event :render), :seq, :t-ns
+   and kind data:
+     :write  :id :prop :value (requested) :old :new (read back) :quiet
+     :signal :id :signal :args :handlers
+     :event  :id :event (as handlers get it) :consumed
+     :render :root :replaced :stats (counts added by this render)
+   Re-registering key replaces its observer in place. Returns f."
+  [k f]
+  (when (nil? k) (throw (ex-info "cljn-qt: observer key must not be nil" {})))
+  (when-not (ifn? f) (throw (ex-info "cljn-qt: observer is not callable" {:key k})))
+  (swap! observers (fn [entries]
+                     (if (some #(= k (first %)) entries)
+                       (mapv (fn [[ek :as e]] (if (= k ek) [k f] e)) entries)
+                       (conj entries [k f]))))
+  f)
+
+(defn unobserve!
+  "Remove the observer under key; with no argument, remove all."
+  ([] (reset! observers []) nil)
+  ([k] (swap! observers (fn [entries] (filterv #(not= k (first %)) entries))) nil))
+
 ;; live-handlers: {id {method-index [[key f] ...]}} in connection order.
 ;; A throwing handler is reported through the error policy; the remaining
 ;; handlers for that emission still run. Under {:on-error :quit} the first
 ;; error stops the emission and is rethrown by run!.
-(declare callback-error!)
-
 (defn- report-handler-error! [e kind message signal id]
   (when-not (callback-error! e kind message signal id "handler")
     (throw e)))
 
 (defn dispatch! [id method-index args signal]
-  (doseq [[_ f] (get-in @live-handlers [id method-index])]
+  (let [hs (get-in @live-handlers [id method-index])]
+  (doseq [[_ f] hs]
     (try (apply f args)
          (catch cpp/jank.runtime.object_ref e
            (report-handler-error! e "value" (or (ex-message e) (pr-str e)) signal id))
@@ -102,6 +159,8 @@
          (catch cpp/jank.error_ref _
            (report-handler-error! (ex-info "cljn-qt: ClojureNative runtime error in handler" {:kind :error})
                                   "error" "jank runtime error" signal id))))
+  (when (observing)
+    (emit! {:kind :signal :id id :signal (keyword (c/kebab signal)) :args (vec args) :handlers (count hs)})))
   nil)
 
 (defn event-map
@@ -120,7 +179,10 @@
 
 (defn dispatch-event! [id type-int flat]
   (if-let [f (get-in @event-handlers [id type-int])]
-    (true? (f (event-map type-int flat)))
+    (let [e (event-map type-int flat)
+          consumed (true? (f e))]
+      (when (observing) (emit! {:kind :event :id id :event e :consumed consumed}))
+      consumed)
     false))
 
 ;; {key (fn [id])}: other namespaces' per-object cleanup on destruction.
@@ -297,8 +359,17 @@
         (bad-value! class k v)))
     nil))
 
+(defn- read-now [id k]
+  (let [[_ kind] (property! id k)]
+    (c/from-value (name kind) (cpp/jqt.read id (c/qt-name k)))))
+
 (defn- write! [id props quiet]
-  (gui #(doseq [[k v] (sort-by (comp str key) props)] (write-one! id k v quiet)))
+  (gui #(doseq [[k v] (sort-by (comp str key) props)]
+          (if (observing)
+            (let [old (read-now id k)]
+              (write-one! id k v quiet)
+              (emit! {:kind :write :id id :prop k :value v :old old :new (read-now id k) :quiet (boolean quiet)}))
+            (write-one! id k v quiet))))
   nil)
 
 (defn set!
