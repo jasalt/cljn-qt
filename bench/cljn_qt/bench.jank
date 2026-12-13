@@ -10,20 +10,14 @@
             [cljn-qt.ui :as ui])
   (:include "cljn_qt/native.hpp" "cljn_qt/widget.hpp" "QImage" "chrono"))
 
+; Native baselines: each case times these as written, so they stay C++.
 (cpp/raw "namespace jqt_bench {
-inline double now_us() {
-  return std::chrono::duration<double, std::micro>(
-    std::chrono::steady_clock::now().time_since_epoch()).count(); }
 inline void emit_value(long long id, int v) { static_cast<QSlider *>(jqt::object(id))->setValue(v); }
 inline long long read_rows(long long id, int rows) {
   auto *m = jqt_widget::list(id);
   long long n{};
   for(int i{}; i < rows; ++i) n += m->data(m->index(i, 0), Qt::DisplayRole).toString().size();
   return n; }
-inline void render(long long id) {
-  auto *w = jqt::widget(id);
-  QImage image(w->size(), QImage::Format_ARGB32);
-  w->render(&image); }
 inline void render_native(int n) {
   QImage image(320, 200, QImage::Format_ARGB32);
   QPainter p(&image);
@@ -40,7 +34,15 @@ inline QStringList echo_list(QStringList const &l) { return l; } }")
 (n/defsignal QSlider valueChanged)
 (n/defsignal QAbstractSlider valueChanged)
 
-(defn- now [] (cpp/jqt_bench.now_us))
+(defn- now []
+  (cpp/.count (cpp/cast (std.chrono.duration double std.micro)
+                        (cpp/.time_since_epoch (cpp/std.chrono.steady_clock.now)))))
+
+(defn- render! [id]
+  (n/with [w QWidget id]
+    (let [image (cpp/QImage (cpp/.size w) cpp/QImage.Format_ARGB32)]
+      (cpp/.render w (cpp/& image))
+      nil)))
 
 (defn- pad [s width]
   (let [s (str s)] (str s (apply str (repeat (max 0 (- width (count s))) " ")))))
@@ -113,7 +115,7 @@ inline QStringList echo_list(QStringList const &l) { return l; } }")
                               (range 10000))))
   (let [c (paint/make #'draw {:minimum-size {:width 320 :height 200}} w)]
     (qt/set! c {:size {:width 320 :height 200}})
-    (bench "B5 paint 10k polylines (render)" 2 #(cpp/jqt_bench.render c))
+    (bench "B5 paint 10k polylines (render)" 2 #(render! c))
     (bench "B5 validate 10k commands only" 2 #(paint/validate @commands))
     (bench "B5 same 10k lines drawn in C++" 2 #(cpp/jqt_bench.render_native (cpp/cast cpp/int 10000)))
     (qt/destroy! c)))
