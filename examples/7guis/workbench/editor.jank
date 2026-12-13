@@ -45,8 +45,19 @@ inline void warn(long long parent, char const *text) {
         (conj [:polyline "#1565c0" 1.5 [[(- (x cursor) 5) 1] [(+ (x cursor) 5) 1] [(+ (x cursor) 5) (dec h)]
                                          [(- (x cursor) 5) (dec h)] [(- (x cursor) 5) 1]]]))))
 
+(defn- short-cmd
+  "Command with coordinates rounded, e.g. [:move 84 87]."
+  [[op & xs]]
+  (pr-str (into [op] (map #(long (cpp/std.round (double %)))) xs)))
+
+(defn shrink-commands
+  "Grey shading on the strip behind events the shrink preview removes."
+  [w h n gone]
+  (map (fn [i] [:polyline "#bdbdbd" 4.0 [[(strip-x w n (inc i)) 2] [(strip-x w n (inc i)) (- h 2)]]]) gone))
+
 (defn open! []
   (let [state (atom g/initial)
+        shrink-gone (atom nil)
         cache (atom nil)
         index! (fn [s] (let [k [(:trace s) (:before s) (:after s)]]
                          (if (= k (first @cache)) (second @cache)
@@ -54,66 +65,80 @@ inline void warn(long long parent, char const *text) {
                                                        :marks (d/landmarks (:trace s))}]
                              (reset! cache [k v]) v))))
         {:keys [root ids]} (ui/build
-          [:QWidget {:layout :vbox :window-title "Gesture rule workbench"}
-           [:QLabel {:text "In Draft: click the circle to grab, move, click to drop. Change snap while grabbed. Escape cancels."}]
-           [:QWidget {:layout :hbox}
-            [:QLabel {:id :saved}] [:QLabel {:text "Draft snap x:"}]
-            [:QSpinBox {:id :sx :minimum 1 :maximum 64 :value 1 :suffix " px" :accessible-name "Draft snap x"}]
-            [:QLabel {:text "y:"}]
-            [:QSpinBox {:id :sy :minimum 1 :maximum 64 :value 1 :suffix " px" :accessible-name "Draft snap y"}]
-            [:QPushButton {:id :accept :text "Accept draft"}]
-            [:QCheckBox {:id :overlay :text "Overlay" :tool-tip "One canvas: Draft solid, changed Saved circles as dashed grey ghosts"}]]
-           [:QWidget {:layout :hbox}
-            [:QCheckBox {:id :goal-mode :text "Goal mode"
-                         :tool-tip "Click Draft to say where the nearest circle should be at this event. Records no input."}]
-            [:QCheckBox {:id :lock-x :text "Lock x"}] [:QCheckBox {:id :lock-y :text "Lock y"}]
-            [:QComboBox {:id :candidates :accessible-name "Candidate rules" :minimum-size {:width 280 :height 0}}]
-            [:QPushButton {:id :use :text "Use candidate" :enabled false}]
-            [:QPushButton {:id :clear-goal :text "Clear goal" :enabled false}]]
-           [:QLabel {:id :goal-status}]
-           [:QWidget {:layout :hbox}
-            [:QWidget {:id :before :layout :vbox} [:QLabel {:text "Saved"}]]
-            [:QWidget {:id :after :layout :vbox} [:QLabel {:text "Draft (input)"}]]]
-           [:QWidget {:layout :hbox} [:QLabel {:text "History branch:"}]
-            [:QComboBox {:id :branch :accessible-name "History branch"}]
-            [:QCheckBox {:id :show-landscape :text "Rule landscape"}]
-            [:QPushButton {:id :pin :text "Pin Draft rule" :checkable true :visible false}]]
-           [:QWidget {:id :landscape-box :layout :hbox :visible false}
-            [:QLabel {:id :landscape-labels :alignment #{:align-right :align-top}}]]
-           [:QLabel {:id :status}]
-           [:QLabel {:id :delta :accessible-name "Difference at this event"}]
-           [:QWidget {:layout :hbox}
-            [:QLabel {:text "Shrink keeping:"}]
-            [:QComboBox {:id :shrink-kind :accessible-name "Shrink predicate"}]
-            [:QPushButton {:id :shrink :text "Shrink"}]
-            [:QPushButton {:id :shrink-save :text "Save as branch" :enabled false}]]
-           [:QLabel {:id :shrink-preview :word-wrap true :text-format :rich-text :visible false}]
-           [:QCheckBox {:id :show-lanes :text "Native lanes"
-                        :tool-tip "Record Qt events, signals, property writes and renders per input event (qt/observe!) while checked"}]
-           [:QWidget {:id :lanes-box :layout :hbox :visible false}
-            [:QLabel {:text "Input\nTransition\nQt events\nSignals\nWrites\nRenders" :alignment #{:align-right :align-top}}]]
-           [:QLabel {:id :lanes-text :visible false :word-wrap true :text-format :rich-text}]
-           [:QWidget {:layout :hbox}
+          [:QWidget {:layout :hbox :window-title "Gesture rule workbench"}
+           ;; Left: canvases and every per-event view, sharing one x axis.
+           [:QWidget {:layout [:vbox {:margins 0}] :stretch 3}
+            [:QWidget {:layout [:hbox {:margins 0}]}
+             [:QWidget {:id :before :layout [:vbox {:margins 0}]} [:QLabel {:text "Saved"}]]
+             [:QWidget {:id :after :layout [:vbox {:margins 0}]} [:QLabel {:text "Draft (input)"}]]]
+            [:QWidget {:id :landscape-box :layout [:hbox {:margins 0}] :visible false}
+             [:QLabel {:id :landscape-labels :alignment #{:align-right :align-top} :minimum-width 84 :maximum-width 84}]]
+            [:QWidget {:id :lanes-box :layout [:hbox {:margins 0}] :visible false}
+             [:QLabel {:text "Input\nTransition\nQt events\nSignals\nWrites\nRenders" :alignment #{:align-right :align-top} :minimum-width 84 :maximum-width 84}]]
+            [:QWidget {:id :machine-box :layout [:hbox {:margins 0}] :visible false
+                       :tool-tip "Idle → Over a circle → Dragging. Grey: Saved, blue: Draft, arrow: last Draft transition"}
+             [:QLabel {:text "State" :alignment #{:align-right :align-v-center} :minimum-width 84 :maximum-width 84}]]
+            [:QWidget {:layout [:hbox {:margins 0}]}
+             [:QLabel {:text "Events" :alignment #{:align-right :align-top} :minimum-width 84 :maximum-width 84}]
+             [:QWidget {:layout [:vbox {:margins 0}] :stretch 1}
+              [:QWidget {:id :strip-box :layout [:vbox {:margins 0}]}]
+              [:QSlider {:id :position :orientation :horizontal :minimum 0 :maximum 0
+                         :accessible-name "Event position"}]]]
+            [:QWidget {:layout [:hbox {:margins 0}]}
+             [:QPushButton {:id :prev :text "Previous"}] [:QPushButton {:id :next :text "Next"}]
+             [:QPushButton {:id :end :text "Live"}]
+             [:QPushButton {:id :prev-div :text "Previous divergence"}]
+             [:QPushButton {:id :next-div :text "Next divergence"}]
+             [:QPushButton {:id :save :text "Save…" :tool-tip "Save all branches and rules as an EDN replay capsule"}]
+             [:QPushButton {:id :load :text "Load…"}]]]
+           ;; Right: rule controls and details for the current event.
+           [:QWidget {:layout [:vbox {:margins 0}] :stretch 2 :minimum-size {:width 380 :height 0} :maximum-size {:width 560 :height 16777215}}
+            [:QLabel {:word-wrap true :text "In Draft: click the circle to grab, move, click to drop. Change snap while grabbed. Escape cancels."}]
+            [:QLabel {:id :saved}]
+            [:QWidget {:layout [:hbox {:margins 0}]}
+             [:QLabel {:text "Draft snap x:"}]
+             [:QSpinBox {:id :sx :minimum 1 :maximum 64 :value 1 :suffix " px" :accessible-name "Draft snap x"}]
+             [:QLabel {:text "y:"}]
+             [:QSpinBox {:id :sy :minimum 1 :maximum 64 :value 1 :suffix " px" :accessible-name "Draft snap y"}]]
+            [:QWidget {:layout [:hbox {:margins 0}]}
+             [:QPushButton {:id :accept :text "Accept draft"}]
+             [:QCheckBox {:id :overlay :text "Overlay" :tool-tip "One canvas: Draft solid, changed Saved circles as dashed grey ghosts"}]]
+            [:QWidget {:layout [:hbox {:margins 0}]}
+             [:QCheckBox {:id :goal-mode :text "Goal mode"
+                          :tool-tip "Click Draft to say where the nearest circle should be at this event. Records no input."}]
+             [:QCheckBox {:id :lock-x :text "Lock x"}] [:QCheckBox {:id :lock-y :text "Lock y"}]]
+            [:QComboBox {:id :candidates :accessible-name "Candidate rules"}]
+            [:QWidget {:layout [:hbox {:margins 0}]}
+             [:QPushButton {:id :use :text "Use candidate" :enabled false}]
+             [:QPushButton {:id :clear-goal :text "Clear goal" :enabled false}]]
+            [:QLabel {:id :goal-status :word-wrap true}]
+            [:QWidget {:layout [:hbox {:margins 0}]} [:QLabel {:text "History branch:"}]
+             [:QComboBox {:id :branch :accessible-name "History branch" :stretch 1}]]
+            [:QWidget {:layout [:hbox {:margins 0}]}
+             [:QCheckBox {:id :show-landscape :text "Rule landscape"}]
+             [:QPushButton {:id :pin :text "Pin Draft rule" :checkable true :visible false}]]
+            [:QLabel {:id :status :word-wrap true}]
+            [:QLabel {:id :delta :word-wrap true :accessible-name "Difference at this event"}]
+            [:QWidget {:layout [:hbox {:margins 0}]}
+             [:QLabel {:text "Shrink keeping:"}]
+             [:QComboBox {:id :shrink-kind :accessible-name "Shrink predicate" :stretch 1}]]
+            [:QWidget {:layout [:hbox {:margins 0}]}
+             [:QPushButton {:id :shrink :text "Shrink"}]
+             [:QPushButton {:id :shrink-save :text "Save as branch" :enabled false}]]
+            [:QLabel {:id :shrink-preview :word-wrap true :text-format :rich-text :visible false}]
+            [:QCheckBox {:id :show-lanes :text "Native lanes"
+                         :tool-tip "Record Qt events, signals, property writes and renders per input event (qt/observe!) while checked"}]
+            [:QLabel {:id :lanes-text :visible false :word-wrap true :text-format :rich-text}]
             [:QCheckBox {:id :show-machine :text "Interaction state"}]
-            [:QPushButton {:id :insert-release :text "Insert release here" :visible false
-                           :tool-tip "New branch: a release after this event, then the rest of the trace"}]
-            [:QPushButton {:id :insert-cancel :text "Insert cancel here" :visible false}]]
-           [:QWidget {:id :machine-box :layout :vbox :visible false}
-            [:QLabel {:text "Idle → Over a circle → Dragging   (grey: Saved, blue: Draft, arrow: last transition)"}]]
-           [:QLabel {:id :machine-text :visible false}]
-           [:QCheckBox {:id :show-why :text "Why?" :tool-tip "Explain the selected (or first changed) circle at this event"}]
-           [:QLabel {:id :why :visible false :word-wrap true :accessible-name "Explanation"
-                     :text-interaction-flags #{:text-selectable-by-mouse}}]
-           [:QWidget {:id :strip-box :layout :vbox}]
-           [:QSlider {:id :position :orientation :horizontal :minimum 0 :maximum 0
-                      :accessible-name "Event position"}]
-           [:QWidget {:layout :hbox}
-            [:QPushButton {:id :prev :text "Previous"}] [:QPushButton {:id :next :text "Next"}]
-            [:QPushButton {:id :end :text "Live"}]
-            [:QPushButton {:id :prev-div :text "Previous divergence"}]
-            [:QPushButton {:id :next-div :text "Next divergence"}]
-            [:QPushButton {:id :save :text "Save…" :tool-tip "Save all branches and rules as an EDN replay capsule"}]
-            [:QPushButton {:id :load :text "Load…"}]]])
+            [:QWidget {:layout [:hbox {:margins 0}]}
+             [:QPushButton {:id :insert-release :text "Insert release here" :visible false
+                            :tool-tip "New branch: a release after this event, then the rest of the trace"}]
+             [:QPushButton {:id :insert-cancel :text "Insert cancel here" :visible false}]]
+            [:QLabel {:id :machine-text :visible false :word-wrap true}]
+            [:QCheckBox {:id :show-why :text "Why?" :tool-tip "Explain the selected (or first changed) circle at this event"}]
+            [:QLabel {:id :why :visible false :word-wrap true :accessible-name "Explanation"
+                      :text-interaction-flags #{:text-selectable-by-mouse}}]
+            [:QWidget {:stretch 1}]]])
         overlay? (atom false)
         ;; {:goal g :key [trace before locked] :groups [...]}
         goal-state (atom nil)
@@ -140,7 +165,11 @@ inline void warn(long long parent, char const *text) {
                          (qt/add! panel w {:stretch 1}) w))
         old (canvas :before) draft (canvas :after)
         strip (paint/make (fn [_ w h] (let [s @state {:keys [cursors marks]} (index! s)]
-                                        (strip-commands w h (count (:trace s)) cursors marks (:cursor s))))
+                                        (let [[t gone] @shrink-gone n (count (:trace s))
+                                              cs (strip-commands w h n cursors marks (:cursor s))]
+                                          (if (= t (:trace s))
+                                            (into [(first cs)] (concat (shrink-commands w h n gone) (rest cs)))
+                                            cs))))
                           {:minimum-size {:width 260 :height 26} :maximum-size {:width 16777215 :height 26}
                            :accessible-name "Divergence strip"
                            :tool-tip "Bars: Saved and Draft differ. Ticks: press, release; cross: cancel. Box: current event."}
@@ -159,7 +188,7 @@ inline void warn(long long parent, char const *text) {
                                                                  (when (pos? i) (get (machine/edges (:trace s) (:after s)) (dec i))))))
                                  {:minimum-size {:width 260 :height 48} :accessible-name "Interaction state"}
                                  (:machine-box ids))
-        _ (qt/add! (:machine-box ids) machine-view)
+        _ (qt/add! (:machine-box ids) machine-view {:stretch 1})
         why-cache (atom nil)
         causes (fn [s] (let [k [(first (:before s)) (:trace s) (:saved s) (:draft s)]]
                          (if (= k (first @why-cache)) (second @why-cache)
@@ -272,15 +301,16 @@ inline void warn(long long parent, char const *text) {
                      ctx {:saved (:saved s) :draft (:draft s) :origin (first (:before s)) :trace (:trace s)}
                      keep? (shrink/predicate kind ctx)]
                  (if-not (and (seq (:trace s)) (keep? (:trace s)))
-                   (do (reset! result nil)
+                   (do (reset! result nil) (reset! shrink-gone nil)
                        (qt/set! (:shrink-preview ids) :text "This branch does not show that property; nothing to shrink."))
                    (let [r (shrink/shrink keep? (:trace s)) gone (set (shrink/removed-marks (:trace s) (:trace r)))]
                      (reset! result [s r])
                      (qt/set! (:shrink-preview ids) :text
-                              (str (count (:trace s)) " → " (count (:trace r)) " events. Removed in grey: "
-                                   (string/join " " (map-indexed (fn [i cmd] (if (gone i) (str "<s style='color:gray'>" (pr-str cmd) "</s>") (pr-str cmd)))
-                                                                 (:trace s)))
-                                   "<br>Shrunk: " (string/join " " (map pr-str (:trace r)))))))
+                              (str (count (:trace s)) " → " (count (:trace r)) " events (" (count gone) " removed, greyed in the strip)."
+                                   "<br>Shrunk: " (string/join " " (map short-cmd (take 12 (:trace r))))
+                                   (when (> (count (:trace r)) 12) " …")))
+                     (reset! shrink-gone [(:trace s) gone])))
+                 (paint/update! strip)
                  (qt/set! (:shrink-preview ids) :visible true)
                  (qt/set! (:shrink-save ids) :enabled (some? @result))))
       (qt/on! (:shrink-save ids) :clicked
@@ -357,7 +387,9 @@ inline void warn(long long parent, char const *text) {
       (qt/on! (:load ids) :clicked
               #(let [p (cpp/jqt_workbench.ask_path root false)] (when (seq p) (try! (fn [] (load-into! (capsule/load! p)))))))
       (add-watch state ::render (fn [_ _ a b] (when-not (identical? a b) (render! b))))
-      (render! @state) (qt/show! root)
+      (render! @state)
+      (n/with [w QWidget root] (cpp/.resize w 1500 820))
+      (qt/show! root)
       {:state state :root root :ids ids :draft draft :strip strip :overlay? overlay? :goal goal-state
        :index #(index! @state) :load! load-into! :landscape land :pinned pinned :land-grid #(land-grid @state) :causes #(causes @state) :lane-log lane-log :lanes-view lanes-view})))
 
