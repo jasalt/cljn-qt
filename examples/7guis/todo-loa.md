@@ -1,5 +1,7 @@
 # Implementation prompt: Loa-style identified graphical fragments
 
+> Done. The Agenda half now lives in [`examples/experimental/constraints`](../experimental/constraints/README.md); paths below are as they were when this prompt was written.
+
 Implement a focused, example-local experiment based on Beaudoux et al., *Specifying and Running Rich Graphical Components with Loa* (EICS 2012), using Circle Drawer first and Agenda as a possible second consumer. This is a 7GUIs experiment, not a port of Loa and not a new public cljn-qt API.
 
 Work in small atomic commits. Keep unrelated files and existing baseline behavior unchanged. Run the relevant checks after each stage. At the end, report commits, commands and results, measured differences, and anything deliberately left out.

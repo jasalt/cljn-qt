@@ -1,6 +1,8 @@
 # 7GUIs in cljn-qt
 
-Compare ways to express the [same seven tasks](https://eugenkiss.github.io/7guis/tasks), not seven different widget sets. All seven tasks run in the `handles/` style. Counter, Temperature Converter, Flight Booker, Timer and CRUD also run in the `mounted/` style. Circle Drawer and Cells don't have mounted versions yet ([see why](#not-implemented-yet)). Five tasks also have a `reactive/` experiment (Flight has three: bindings, async booking and a fading invalid style), and Cells has a pull-based version in `pull/`. `handles.resize` and `mounted.resize` add an image-resize dialog for #5, which is outside 7GUIs. `switch` (#10) adds Czaplicki's switchable counters. These are not a third style: each one changes a single propagation decision in a `handles/` or `mounted/` baseline. Counter and Temperature Converter [deliberately don't have one](#reactive-experiments).
+Compare ways to express the [same seven tasks](https://eugenkiss.github.io/7guis/tasks), not seven different widget sets. All seven tasks run in the `handles/` style. Counter, Temperature Converter, Flight Booker, Timer and CRUD also run in the `mounted/` style. Circle Drawer and Cells don't have mounted versions yet ([see why](#not-implemented-yet)). Five tasks also have a `reactive/` experiment (Flight has three: bindings, async booking and a fading invalid style), and Cells has a pull-based version in `pull/`. The reactive experiments are not a third style: each one changes a single propagation decision in a `handles/` or `mounted/` baseline. Counter and Temperature Converter [deliberately don't have one](#reactive-experiments).
+
+Examples that are not one of the seven tasks live in [`examples/experimental`](../experimental): the resize dialog, QuickPlan and Agenda ([`constraints`](../experimental/constraints/README.md), #5), Czaplicki's switchable counters ([`switch`](../experimental/switch/README.md), #10), search as you type ([`search`](../experimental/search/README.md)), cancellation isolation with real tasks ([`task-isolation`](../experimental/task-isolation/README.md)), [`partial-state`](../experimental/partial-state/README.md) and [`grade-grid`](../experimental/grade-grid/README.md). Each has its own `run` and copies the little 7GUIs support it needs.
 
 From the repository root, with the `../clojurenative` checkout:
 
@@ -25,7 +27,6 @@ The local runner uses JIT and adds this directory to the module path. It doesn't
 | [`mounted/`](mounted) | Reconciled: one atom per window, a view function of it, `ui/mount! … {:watch [state]}`. Handlers only update the atom. |
 | [`reactive/`](reactive) | One experiment per task, each a variation of a named baseline rather than a shared library. Timer and CRUD vary `mounted/`; Circle Drawer and Cells vary `handles/` and reuse its widgets; Flight sits between the two. See [Reactive experiments](#reactive-experiments). |
 | [`pull/`](pull) | [`pull.cells`](pull/cells.jank): Cells over a table model whose `data()` demands values, so only what Qt paints is evaluated (#2 step 3, #4). See [Pull Cells](#task-notes). |
-| [`search/`](search) | Search as you type (beads `cljn-qt-cpl.1`, outside 7GUIs): three wirings of one [`domain.search`](domain/search.jank) over a simulated native dictionary. See [Search as you type](#task-notes). |
 | [`replay/`](replay) | Read-only replay viewer (beads `cljn-qt-cpl.4`): a fault's trace replayed before and after its fix, the first changed observation and filters. See [Read-only replay pilot](#read-only-replay-pilot). |
 | [`live/`](live) | [`live.timer`](live/timer.jank): a live-revision host for the mounted Timer, with revisions in [`live/timer/`](live/timer) (#6). |
 | [`support/`](support) | Effects shared across styles, so no style imports another: the steady clock used by every Timer, the owned [effect runner](support/effects.jank) and the example-local [table model](support/table_model.jank). Also the seeded command generator and trace shrinking used by the trace checks. |
@@ -94,12 +95,7 @@ The check found a bug in `handles.circles`: Undo stayed enabled while the dialog
 - **Mutant:** Escape with the dialog open commits the previewed diameter. The uninterrupted generator never sends Escape there, so the replayed GUI traces miss it; injected into `handles.circles`, only an interrupted trace catches it, at the inserted Escape. In the domain, the interrupt law tries both interrupts at every state, so it catches the mutant even on the plain prefix, shrunk to *press, open, preview, undo*.
 - **Shrinking:** a continuous leave that keeps the move is now caught earlier by the same law, shrunk to four commands.
 
-**Switch** ([`checks.switch`](checks/switch.jank), #10). `preserves` runs over a seeded 40-event run. P is "A's count", and the table gives the number of states where it breaks:
-
-| G | reset | pause | history |
-|---|---|---|---|
-| switch out and back | 6 | 0 | 0 |
-| switch out, 5 clicks, switch back (Czaplicki) | 6 | 0 | 14 |
+**Switch** moved to [`examples/experimental/switch`](../experimental/switch/README.md), including its `preserves` table.
 
 This restates the policies as properties: only pause preserves the count across Czaplicki's script, and history preserves it only if nothing happens while the counter is hidden.
 
@@ -228,66 +224,7 @@ Verifications were 0 in every workload: on this chain, every edit changes every 
 
 What decides it is the cost of the code. One entry would remove only the historical branch of `settle` and one stat. Correctness doesn't depend on the size, and the size is now a state value, so changing it is one argument. A sheet with expensive formulas would favour four entries; this one doesn't show that. The cache size isn't exposed in `pull.cells`.
 
-**Resize: constraints and provenance** (#5; [`domain.constraints`](domain/constraints.jank), [`domain.resize`](domain/resize.jank), [`handles.resize`](handles/resize.jank), [`mounted.resize`](mounted/resize.jank)). This is not a 7GUIs task. It is the image-resize dialog of Haveraaen & Järvi. It has initial (fixed), relative (%) and absolute (px) width and height, constraints `wa = ⌊wi·wr/100⌋` and `ha = ⌊hi·hr/100⌋`, and a "keep aspect ratio" checkbox that enables `wr = hr`. Each variable has a stay, and touching it moves it to the top of the priority list. The planner picks one method per enabled constraint (single writer, acyclic) and keeps the strongest stays, lexicographically. These systems are tiny, so it enumerates the plans instead of implementing QuickPlan. Priority fudging (re-rank topologically along the chosen plan) is optional. Toggling the checkbox re-plans without touching anything, so the field edited last keeps its value.
-
-Telling the program's writes from the user's: `QSpinBox` and `QDoubleSpinBox` have only `valueChanged`, which also fires for `setValue`. The handles version takes the mechanism as an argument. In [`checks.resize`](checks/resize.jank), an extra `valueChanged` listener on absolute height plays an unrelated observer. The edits are: absolute width 320, then relative width 33.33 %.
-
-| | Planner runs (first edit / rounding edit) | Observer sees the 240 px write | After 33.33 % |
-|---|---|---|---|
-| handles, no guard | 3 / 11 | yes | 33.28 %, 213 px: the echo of 213 px replaced the user's value |
-| handles, `qt/set-quiet!` (`QSignalBlocker`) | 1 / 1 | **no** | 33.33 %, 213 px |
-| handles, provenance flag around own writes | 1 / 1 | yes | 33.33 %, 213 px |
-| mounted, no guard | 4 / 7 | yes | 33.13 %, 212 px: echoes drift |
-| mounted, ignore a value equal to the rendered one | 1 / 1 | yes | 33.33 %, 213 px |
-
-So the issue's "done when" is met. Quiet writes and provenance give the same values, but quiet writes hide the change from every other listener. `mount!` offers no hook for a provenance flag, so the mounted version compares each `valueChanged` with the value its state renders (`domain.resize/shown`, rounded as the box rounds). An echo carries exactly that value; a user edit differs from it. This is a cheaper provenance that needs no flag. It fails only if the user enters the value already shown, which is a no-op anyway.
-
-Planner checks:
-- *Well-formedness.* Ours checks that every method writes one variable of its constraint and reads the rest. That covers Liland's WF-1 and WF-2; WF-3 and WF-4 can't fail with single-output methods over distinct constraints. One malformed method is caught.
-- *Soundness.* Each method satisfies its predicate on 500 seeded random assignments. The 1e-9 in the floor absorbs float error, e.g. 640 × 37.5 / 100.
-- *Fixed scenarios.* Absolute width with aspect writes `wr hr ha`. Unchecking aspect and then editing height leaves width alone. Re-checking keeps the last-edited height.
-- *Traces.* 40 seeded edit/toggle traces of 30 steps, with and without fudging, check that the constraints hold, the edited field keeps its value, and nothing flips surprisingly.
-
-Removing the touch fails the toggle check, and ignoring the provenance flag fails the edit count.
-
-**Weakest-stay retraction on Liland's scenario (`checks.quickplan`, `cljn-qt-hk1`).** The single-output QuickPlan experiment peels a method whose output is free, discards orphan stays, and retracts the weakest remaining stay only when stuck. It rebuilds from scratch. Starting strongest-first at v1,v2,v3,v4, the selected C1/C2 outputs are (v3,v4), then (v2,v3) after touching v4, then (v2,v4) after touching v3. Touching v4 forces C2 to write v3, so C1 writes v2; touching v3 frees v4 for C2 without changing which of v1 and v2 has the weaker stay. C1 therefore does not flip. Fudging gives the same three plans. This is a result for the specified priorities, single-output methods and tie order, not a result about incremental repair or multi-output systems.
-
-**A negative result on fudging.** `domain.constraints/surprises` reports a constraint whose method changed although its output isn't downstream of the touched variable. A fixed case checks that it does report such a flip. Exhaustive touch sequences on the resize system (with and without aspect, and with editable initial sizes), small hand-built shapes, and 242 random well-formed systems of three equality or sum constraints over five variables (40 priority and touch traces each) gave **no** surprising flip, with or without fudging. Liland's Fig. 3.1 scenario (`v1 + v2 = v3`, `v3 = v4`, touch v4 then v3) didn't flip either. We haven't established why. Possible reasons:
-- This planner takes the global lexicographic optimum over all plans, so with a total priority order it may already be order-consistent in a way that QuickPlan's retraction is not.
-- Our definition of "surprising" may be narrower than Liland's.
-
-So fudging stays implemented and checked for stability (planning again changes nothing), but it isn't needed by anything here. A QuickPlan implementation that could show the flip is left for later.
-
-**Agenda** (#5 stage 2; [`domain.agenda`](domain/agenda.jank), [`checks.agenda`](checks/agenda.jank)). Items have start, duration and end. The constraints are `e = s + d` per item, `e = s'` for adjacent items, and `S` and `E` at the ends. Add, remove and move rebuild the constraint system from the item order, so an old adjacency's constraint is gone rather than disabled. With n items there are 2n+1 constraints, too many to enumerate plans, so `domain.constraints/best-greedy` plans them.
-
-Why the greedy planner gives the same output set as the enumerating one:
-- The output sets of valid plans are bases of a transversal matroid: variables matched to distinct constraints that can write them.
-- Keeping the strongest stays lexicographically then means taking variables greedily from the weakest up, testing each with an augmenting-path matching.
-- This is exact whenever the resulting plan is acyclic, which always holds for the agenda's tree. On a cycle, the planner falls back to enumeration.
-
-The check compares the two planners' output sets on 399 random systems (359 solvable) and on a 5-item agenda. It also checks every method's soundness, plus fixed scenarios:
-- moving E keeps S;
-- after a move, editing an old neighbour's end no longer moves the moved item;
-- removing an item closes the gap.
-
-Then 40 seeded traces of 40 steps (771 edits, 302 adds, 261 removes, 266 moves) check after every step that all constraints hold and that the edited variable keeps its value. They also check Stokke et al.'s removal property: no obsolete adjacency is still in the system or ran in the plan. Two injected bugs were caught: adjacencies built from sorted ids instead of the item order, and greedy selection from the strong end.
-
-**Ownership as data, recorded rather than built** (the addendum). Each widget needed the following:
-- `QSpinBox`/`QDoubleSpinBox` emit `valueChanged` only, so every programmatic write needs provenance. The value must be compared after the box's own rounding (two decimals, whole pixels).
-- `QCheckBox` `toggled` also fires for programmatic writes. It was guarded the same way (ignore if equal to state).
-- `QLineEdit` (Temperature) needed nothing, because of `textEdited`.
-- No view state needed preserving; Qt keeps the spin box's own cursor when the value is unchanged.
-
-The need repeats, but it is one bit per widget ("has a user-only signal") plus one rule ("ignore an echo of what was rendered"), so no data description is warranted yet.
-
-**Switch: reset, pause, history** (#10; [`domain.switch`](domain/switch.jank), [`mounted.switch`](mounted/switch.jank), [`handles.switch`](handles/switch.jank)). Czaplicki's script is: five clicks, switch counter A out, five more clicks, switch it back. The answer is 0, 5 or 10, depending only on where the count lives and who receives clicks. That choice is one pure step function with a policy, named after Winograd-Cort & Hudak:
-- **reset** (0): the count is discarded on switch-out;
-- **pause** (5): non-interfering choice; the hidden counter keeps its count and receives nothing;
-- **history** (10): the switched-out branch keeps running; every counter counts every click.
-
-The mounted version is the same view for all three; only the atom's policy differs. Hiding a counter removes its node, and [`checks.switch`](checks/switch.jank) asserts that its widgets are destroyed under every policy, so no answer relies on a hidden live widget. Keeping A as an invisible widget instead is caught. `handles.switch` keeps the count in the counter's own `QLabel`, so switching destroys it and the answer is 0 with no reset code. Widget-owned state *is* reset. Pause and history would need the count moved out of the widget, at which point it becomes the mounted design.
-
-Memory (Czaplicki, Krishnaswami): history keeps one number per counter, so 10 000 clicks still leave two numbers. Asking "which clicks" would need a log, O(clicks). *Duplicate* (Winograd-Cort & Hudak's example) copies A's count into a new counter C. After that the two diverge, with no new mechanism, because state is a value outside the view. It is checked in the domain only. Making pause deliver clicks to hidden counters is caught.
+**Resize, QuickPlan and Agenda** (#5: constraints, provenance and the planner) moved to [`examples/experimental/constraints`](../experimental/constraints/README.md). The Agenda half of [identified graphical fragments](#task-notes) lives there too.
 
 **Live revision pilot** (#6; [`live.timer`](live/timer.jank), revisions in [`live/timer/`](live/timer), [`checks.live-timer`](checks/live_timer.jank)). The mounted Timer is split into a host and revisions. The host keeps, in `defonce` atoms, plain-data state, the *symbol* of the revision namespace in charge, and the window, mount and `QTimer`. The view and the ticker resolve the revision's var on every call, so after an upgrade no old fn value stays reachable. Each revision provides `view`, `tick`, `valid?` and `migrate`. `upgrade!` loads the revision, migrates a copy of the live state, rejects it if it contains a fn or fails `valid?`, and only then swaps state and revision together on the GUI thread. Ticks are timer callbacks, not queued events, so nothing crosses a swap; that pending-event policy is "none to handle". While the timer runs, the check moves through four revisions:
 - **r2** adds a milliseconds label. The new label appears, existing widgets and the `QTimer` keep their identity, and elapsed keeps growing.
@@ -340,30 +277,9 @@ Two injected bugs were caught: a migration that commits the drag instead of canc
 
 If `old` was called once before the redefinition, the var stays v2. This is another reason the host holds symbols rather than fn values. It would affect any library handler stored as a fn value (`qt/on!` with a fn) that first fires after a reload. It is drafted, with a Qt-free repro and a suggested fix, as [issue 6](../../docs/clojurenative-issues.md#6-calling-a-fn-value-captured-before-a-redefinition-reverts-the-var); it is kept as a local draft only.
 
-**No render triggers a render** (#3 leftover, Willow's third check; [`checks.render-cascade`](checks/render_cascade.jank)). For each of the seven mounted examples, the check applies inputs one at a time (typing, clicks, a slider drag, combo and checkbox changes) and lets the event loop settle twice. An input may cause at most one render, and the second settle must cause none. This makes the mounted convention "render must not write state" testable, including the indirect case: a render's `setValue` emits a signal whose `:on` handler swaps the atom. All seven render once per input. Timer's Reset renders 0 times, because its `QTimer` is stopped for the check and elapsed is already 0. The unguarded resize dialog (`mounted.resize` with `guard?` false) is the negative control: 2, 3, 1 and 4 renders per input, so the check fails.
+**No render triggers a render** (#3 leftover, Willow's third check; [`checks.render-cascade`](checks/render_cascade.jank)). For each mounted 7GUIs example, the check applies inputs one at a time (typing, clicks, a slider drag, combo and checkbox changes) and lets the event loop settle twice. An input may cause at most one render, and the second settle must cause none. This makes the mounted convention "render must not write state" testable, including the indirect case: a render's `setValue` emits a signal whose `:on` handler swaps the atom. All five render once per input. Timer's Reset renders 0 times, because its `QTimer` is stopped for the check and elapsed is already 0. The resize dialog and the switch moved to `examples/experimental` with their own copy of this check. There, the unguarded resize dialog (`mounted.resize` with `guard?` false) is the negative control: 2, 3, 1 and 4 renders per input, so the check fails.
 
-**Cancellation isolation with real tasks** (#3, Leijen §3.4; [`support.native-work`](support/native_work.jank), [`checks.task-isolation`](checks/task_isolation.jank)). The simulated booking above uses `qt/later!`. This check uses `cljn-qt.task/start!` with `:owner`.
-
-The work is one C++ call that ignores cancellation. It blocks on a gate, then returns 42 or throws `std::runtime_error`. It runs in `start!`'s ClojureNative `future`, not on `QThreadPool`, because `docs/qt-api/threads.md` leaves the GC question there unverified. The gate makes the order deterministic.
-
-Two owners, A and B, start work. A is cancelled either by destroying its window or by `task/cancel!`, at one of two moments:
-- **While running:** both workers are still blocked. They are released afterwards and finish.
-- **While queued:** A's worker has already returned and its delivery is waiting on a GUI thread that the check keeps busy.
-
-All 8 combinations (success/error × destroy/`cancel!` × running/queued) pass:
-- A receives no result and no error.
-- A's `:on-finished` runs exactly once: `:cancelled` when cancelled while running, the worker's own `:done` or `:failed` when cancelled while queued, as documented.
-- B receives its result or error, and its cleanup runs once.
-- Both workers finish, so delivery is suppressed while the work itself is not stopped.
-
-Controls run through the same scenario and are caught:
-- **No owner check:** a plain `future` plus `later!` delivers to the dead owner, both on the success and the error path and when queued.
-- **Missed cleanup.**
-- **Duplicate cleanup:** cleanup is also called from the result callback.
-
-Two injections into `cljn-qt.task` were caught and reverted: dropping the `silenced?` test in `deliver!` failed the queued cases, and delivering `:on-finished` twice failed every case.
-
-This covers delivery and cleanup for one task per owner. Stopping native work early (a cancellation flag the C++ code reads) and many tasks per owner are not covered.
+**Cancellation isolation with real tasks** (#3) moved to [`examples/experimental/task-isolation`](../experimental/task-isolation/README.md).
 
 **Handler cost on high-frequency input** (#3, Willow; [`checks.handler-cost`](checks/handler_cost.jank)). Counts are taken by wrapping domain vars. Each var is called once first, because of [issue 6](../../docs/clojurenative-issues.md#6-calling-a-fn-value-captured-before-a-redefinition-reverts-the-var). Events are sent synchronously in one burst between two event-loop turns. Times are offscreen and JIT, from one machine and two runs.
 
@@ -414,43 +330,9 @@ Two findings:
 
 On a running animation, `setCurrentTime` is overridden by the next frame. That is why the check uses the manual clock rather than steering a started animation.
 
-**Search as you type** (beads `cljn-qt-cpl.1`, [prompt](todo-search.md); [`domain.search`](domain/search.jank), [`support.dictionary`](support/dictionary.jank), [`search/`](search), [`checks.search`](checks/search.jank)). Async Flight refuses a second request. Here one window holds a debounce timer and several lookups at once. A lookup scans 50,000 generated words in C++, with configurable latency and failure, an optional gate per request so a check orders the replies, and two worker variants: one C++ call that ignores cancellation, and a cooperative loop that checks `cancelled?` between eight chunks and reports progress.
+**Search as you type** (`cljn-qt-cpl.1`) moved to [`examples/experimental/search`](../experimental/search/README.md).
 
-The domain decides what is requested and what is shown, so the wirings differ only in how requests run and stop. `[:edit text]` starts a new debounce generation, and `[:fire g]` issues a request only for the current generation. Two delivery policies:
-- **Latest only:** an edit abandons outstanding requests for other queries, and a reply is shown only if it is newer than the one shown.
-- **Every result:** each reply goes into a log in request order. Early replies wait in a buffer, so cancelling can't hide a race. At most `:max-outstanding` (4) requests run at once; a query fired while full waits and is issued when a slot frees.
-
-The three wirings share one mounted window:
-- [`search.direct`](search/direct.jank) (23 lines): `task/start!` with `:owner` per request, never cancelled. The domain drops stale replies.
-- [`search.latest`](search/latest.jank) (25 lines): one `task/latest` slot, and `task/run!` cancels the previous task. This is `task/latest`'s first consumer outside `task_test`.
-- [`search.effects`](search/effects.jank) (42 lines): `support.effects` derives the debounce and one search per outstanding request from state. An abandoned request stops its effect, which cancels its task.
-
-What the checks show (pure laws, 40 seeded interleavings, and 41 GUI scenarios with real `task/start!` workers):
-- **Stale replies.** An older success or error released after a newer one never replaces it, in all five wiring/policy pairs. `direct` leaves this to the domain: the old task finishes and its reply is dropped. In `latest` and `effects`, the old task is cancelled, so `cljn-qt.task` suppresses the reply before it reaches the domain.
-- **Close.** Closing with a pending debounce, outstanding requests or both delivers nothing afterwards, and each task's cleanup runs exactly once with `:cancelled`. The debounce never fires, because its `QTimer` dies with the window. Workers that ignore cancellation still finish. A plain `future` + `qt/later!` wiring is the negative control and is caught delivering after close.
-- **Two owners.** Closing one window doesn't affect another window's request.
-- **Debounce races.** Keys typed during the debounce give one request for the last text. An edit after a request started abandons it under latest-only, and keeps it under every-result.
-- **`task/latest` with every result** stalls the log: `run!` cancels request 1, which the domain still waits for. This is a recorded negative result. `task/latest` fits only the latest-only policy.
-
-Measured over one typing script (8 keys at about 16 keys/s, with two pauses), a 120 ms service and three scans per lookup:
-
-| Wiring/policy | Debounce | Requests | Native work started / stopped early | Most in flight | Domain steps | Dropped by domain | Renders | Last key → result |
-|---|---|---|---|---|---|---|---|---|
-| direct, latest | 0 | 8 | 8 / 0 | 8 | 67–87 | 46–62 | 31–36 | 295–334 ms |
-| latest, latest | 0 | 8 | 8 / 5 | 2 | 40 | 0 | 39–40 | 135–138 ms |
-| effects, latest | 0 | 8 | 8 / 5 | 1 | 39–41 | 0 | 38–40 | 136–137 ms |
-| direct or effects, every | 0 | 8 | 8 / 0 | 3 | 84–87 | 0 | 76–82 | 136–137 ms |
-| any | 100 ms | 3 | 3 / 0 | 1 | 34–38 | 0 | 33–37 | 231–243 ms |
-
-The ranges are from three runs. Most of `direct`'s dropped completions are progress reports from abandoned requests. Its eight overlapping scans compete for the CPU, which doubles the visible latency. `latest` has up to two lookups in flight because `run!` starts the new task before cancelling the old one; `support.effects` stops before it starts. Every-result renders about twice as often, once per logged reply. A 100 ms debounce makes the wirings indistinguishable on this script: one request per pause, at the cost of the debounce in the latency.
-
-What `cljn-qt.task` already guarantees, and the example didn't have to add: silenced delivery after `cancel!` (including a delivery already queued), cleanup through `:on-finished` exactly once, cancellation when the `:owner` is destroyed, and coalesced progress. `:max-buffered` belongs to `task/worker`, which no wiring needs. What the example proves on top: the stale-reply policy per query (a domain decision, and the only protection `direct` has), the debounce generation, and bounded work. With latest-only, only cancellation bounds native work. Without it, the work grows with the keys typed during one lookup (8 in flight). With every-result, the domain's cap bounds it in every wiring.
-
-**`task/latest`: keep, unchanged.** It is the shortest correct latest-only wiring and does what its docstring says. Two limits go into its docs rather than its code: it is a latest-only policy, and the old and new tasks briefly overlap. `support.effects` gives the same results with 17 more lines and also covers the debounce and every-result, but it remains example-local.
-
-On the open question of flushable promises: the per-request gates made the reply order deterministic without fake promises. What the checks still lack is a way to wait until every delivery has run. They poll the native in-flight counter and then wait 50 ms for the queued deliveries. A task-level "await quiescence" would remove that wait. It hasn't been added, because one consumer doesn't justify it.
-
-**Identified graphical fragments** (beads `cljn-qt-cpl.2`, [prompt](todo-loa.md), after Loa; [`domain.circle-fragments`](domain/circle_fragments.jank), [`reactive.circle-fragments`](reactive/circle_fragments.jank), [`checks.circle-fragments`](checks/circle_fragments.jank); [`domain.agenda-view`](domain/agenda_view.jank), [`reactive.agenda-fragments`](reactive/agenda_fragments.jank), [`checks.agenda-fragments`](checks/agenda_fragments.jank)). The question: can a pure projection produce fragments whose hit targets map to stable domain ids, so painting and picking share one view description? The baseline is `reactive.circles`. The one experimental factor is the picking rule: `domain.circles/nearest` (closest centre) against the topmost fragment in paint order. Everything else stays as it is: history, drag modes, the menu target, the dialog and the Qt wiring (`reactive.circles/open!` with `:history` and `:draw`).
+**Identified graphical fragments** (beads `cljn-qt-cpl.2`, [prompt](todo-loa.md), after Loa; [`domain.circle-fragments`](domain/circle_fragments.jank), [`reactive.circle-fragments`](reactive/circle_fragments.jank), [`checks.circle-fragments`](checks/circle_fragments.jank); [`domain.agenda-view`](../experimental/constraints/domain/agenda_view.jank), [`reactive.agenda-fragments`](../experimental/constraints/reactive/agenda_fragments.jank), [`checks.agenda-fragments`](../experimental/constraints/checks/agenda_fragments.jank)). The question: can a pure projection produce fragments whose hit targets map to stable domain ids, so painting and picking share one view description? The baseline is `reactive.circles`. The one experimental factor is the picking rule: `domain.circles/nearest` (closest centre) against the topmost fragment in paint order. Everything else stays as it is: history, drag modes, the menu target, the dialog and the Qt wiring (`reactive.circles/open!` with `:history` and `:draw`).
 
 A fragment has three identities, kept apart:
 - `:fragment/id` names the visual occurrence: `[:circle 3]`, or for the agenda `[:item 3]`, `[:origin 3]` (the place a dragged item left) and `[:slot day k]`.
@@ -486,7 +368,7 @@ The two "target by vector position" controls (a raise, and an agenda removal) sh
 Agenda checks:
 - Item rects equal the solved start..end (sorted, since an edit can make a duration negative). Paint stays inside each fragment's rect, and anything pickable is painted, including a 1-unit item.
 - Where a negative duration makes items overlap, the later item is drawn on top and is the one picked.
-- 30 seeded traces of 60 view commands (1,800 steps, 97 obsolete adjacencies) check `holds?`, the obsolete-adjacency property of `checks.agenda`, that days not shown are untouched, and that a drag or selection never names a missing item.
+- 30 seeded traces of 60 view commands (1,800 steps, 97 obsolete adjacencies) check `holds?`, the obsolete-adjacency property of `checks.agenda` (in `experimental/constraints`), that days not shown are untouched, and that a drag or selection never names a missing item.
 - The Qt check samples rendered pixels, then drags to reorder and tests Escape, Remove and a day switch mid-drag, and insertion through an empty slot.
 
 Cost:
@@ -576,14 +458,14 @@ See also [Choosing semantics for a reactive 7GUIs variant](reactive-reading.md) 
 Measured with the examples here. Line counts are non-blank, non-comment lines per file, namespace docstring included, `domain/` and `support/` excluded: Counter 13/17 (handles/mounted), Temperature 15/18, Flight 31/33, Timer 31/33, CRUD 65/80. On these small tasks, the mounted versions are not shorter. Their gain is that derived properties cannot be left stale, while user-owned state at the Qt boundary still needs explicit care.
 
 1. **Fixed: subclass properties shadowed by base declarations.** `(qt/set! dialog :modal true)` threw "read-only": `QWidget` declares a read-only `modal` and `QDialog` redeclares it writable, but reflection kept the first declaration. `core.jank` now keeps the last, as Qt does; `smoke_test` covers it.
-2. **Item population was the main gap.** Combo items, list items and table cells all needed `native/with` or a `cpp/raw` helper. **Added:** a `ui` `:items` prop and `qt/set-items!` for `QComboBox`/`QListWidget` texts (`cljn-qt-sas.2`). The flight variants, agenda, replay viewer, handles CRUD and workbench no longer touch `QComboBox`/`QListWidget` natively. Tables remain. CRUD's mounted list needs an example-specific watch, a model and a re-entrancy flag. A declarative `:items` prop for combos and lists, plus a table model (`cljn-qt.model` is list-only), would remove most native code here. The example-local [`support.table-model`](support/table_model.jank) (about 60 lines of C++) is enough for `pull.cells`. It takes a fixed size and two roles. A library version would need `cljn-qt.model`'s row operations for both axes before a second user justifies it.
+2. **Item population was the main gap.** Combo items, list items and table cells all needed `native/with` or a `cpp/raw` helper. **Added:** a `ui` `:items` prop and `qt/set-items!` for `QComboBox`/`QListWidget` texts (`cljn-qt-sas.2`). The flight variants, the agenda (now in `experimental/constraints`), replay viewer, handles CRUD and workbench no longer touch `QComboBox`/`QListWidget` natively. Tables remain. CRUD's mounted list needs an example-specific watch, a model and a re-entrancy flag. A declarative `:items` prop for combos and lists, plus a table model (`cljn-qt.model` is list-only), would remove most native code here. The example-local [`support.table-model`](support/table_model.jank) (about 60 lines of C++) is enough for `pull.cells`. It takes a fixed size and two roles. A library version would need `cljn-qt.model`'s row operations for both axes before a second user justifies it.
 3. **Non-QObject handles.** `QTableWidgetItem` is not a `QObject`, so it has no id; Cells needs about 20 lines of C++ to read and write cell text. A table model avoids items altogether, as `pull.cells` shows.
 4. **Quiet writes.** `qt/set-quiet!` covers properties, but repopulating a list (`clear`, `addItems`, `setCurrentRow`) needs a `blockSignals` around several native calls. **Added:** `(qt/quietly id f)` (`cljn-qt-sas.2`); handles CRUD's `fill-list!` is now `set-items!` and a `:current-row` write inside it.
 5. **Effects beside a mount.** Mounted Timer and CRUD attach a `QTimer` or model to `ui/root` themselves, outside the view. A mount option for owned effects with cleanup, or keyed non-widget children, would make the ownership explicit. The example-local [`support.effects`](support/effects.jank) (#3) does this for three consumers. It made their lifetimes checkable but did not shorten them, so it stays out of the library for now (see [Owned effects](#task-notes)).
 6. **Painting.** Circle Drawer needs ellipses and fills; polylines approximate them.
 7. **Slots.** Starting a `QTimer` needed `native/with` and `cpp/.start`, because reflection reached properties and signals, not slots. **Added:** `qt/invoke!` calls public slots and `Q_INVOKABLE`s by keyword or signature, with argument conversion and overload choice by value (`cljn-qt-sas.1`). Every Timer, the effect runner, search and the fade start their `QTimer` or animation with `(qt/invoke! t :start)`. Non-slot member functions such as `QComboBox::addItems` still need `native/with`.
 8. **Testing.** User-level input helpers belonged in the library's test support. **Added:** [`cljn-qt.test`](../../docs/qt-api/test.md) (`cljn-qt-sas.3`). [`checks/user.jank`](checks/user.jank) now re-exports it and keeps only the item-model tester (Qt6Test) and run helpers. Keys go by `Qt::Key` name with modifiers, and mouse events take modifiers. Qt 6 delegates commit on Return through a queued call, so a synchronous check must process events after the key press. `type!` replaces a field's text in one edit; `keys!` sends one key press per character at the cursor, which the Temperature check uses to show that a mounted render keeps the cursor and that every prefix (`-`, `-4`) is handled.
-9. **Provenance.** Spin boxes, sliders and check boxes have no user-only signal. `qt/set-quiet!` hides writes from every listener, so it is wrong when anything else observes the widget. `mount!` writes with `qt/set!` and can't mark its writes. In mounted views, comparing each signal with the rendered value worked for both widget kinds in [Resize](#task-notes), with no library change.
+9. **Provenance.** Spin boxes, sliders and check boxes have no user-only signal. `qt/set-quiet!` hides writes from every listener, so it is wrong when anything else observes the widget. `mount!` writes with `qt/set!` and can't mark its writes. In mounted views, comparing each signal with the rendered value worked for both widget kinds in [Resize](../experimental/constraints/README.md), with no library change.
 10. **Event bridge cost.** Every `qt/on-event!` delivery builds an event map with `kebab` on the event type name: about 0.3 ms per event offscreen (JIT), against about 3 µs for Circle Drawer's domain work ([Handler cost](#task-notes)). **Fixed:** the type and key keywords are cached and the map is built in one pass. A no-op handler now costs about 7 µs per event.
 
 ## Not implemented yet

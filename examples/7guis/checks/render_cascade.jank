@@ -8,7 +8,6 @@
    QTimer stopped) so ticks don't count as inputs."
   (:require [mounted.counter :as counter] [mounted.temperature :as temperature]
             [mounted.flight :as flight] [mounted.crud :as crud] [mounted.timer :as timer]
-            [mounted.resize :as resize] [mounted.switch :as switch]
             [checks.user :as u] [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
 
 (n/defnative QTimer)
@@ -29,12 +28,7 @@
    ["timer" (fn [] (let [m (timer/open!)]
                      (doseq [t (qt/children (ui/root m)) :when (= "QTimer" (str (:class (qt/describe t))))] (n/with [q QTimer t] (cpp/.stop q)))
                      m))
-    [#(u/drag! (w % "duration") 50) #(u/click! (w % "reset"))]]
-   ["resize" resize/open!
-    [#(qt/set! (w % "absolute-width") :value 320) #(qt/set! (w % "relative-width") :value 33.33)
-     #(qt/set! (w % "keep-aspect") :checked false) #(qt/set! (w % "absolute-height") :value 100)]]
-   ["switch" switch/open!
-    [#(u/click! (w % "click")) #(u/click! (w % "toggle")) #(u/click! (w % "bump-b")) #(u/click! (w % "toggle"))]]])
+    [#(u/drag! (w % "duration") 50) #(u/click! (w % "reset"))]]])
 
 (defn- renders [m] (:renders (ui/stats m)))
 

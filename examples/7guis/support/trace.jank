@@ -64,7 +64,7 @@
    else [label (p s) (p (g s))]. A failure value, so it composes with
    other laws in a cond or some.
    Limitation: one state per call. Running it over a trace is the
-   caller's loop (checks.switch, support.circle-laws); there is no
+   caller's loop (support.circle-laws; experimental switch); there is no
    trace-level combinator, as two users don't need one."
   [label p g s]
   (let [before (p s) after (p (g s))]

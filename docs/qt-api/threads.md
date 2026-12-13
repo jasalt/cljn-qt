@@ -201,7 +201,7 @@ thread it blocks until the event loop runs it, and it throws once the loop
 has stopped.
 
 Two consequences, measured in the 7GUIs search example
-([`checks.search`](../../examples/7guis/checks/search.jank)):
+([`checks.search`](../../examples/experimental/search/checks/search.jank)):
 
 - It is a latest-only policy. Code that must show every reply (a results
   history) can't use a slot: `run!` cancels a request whose reply is still

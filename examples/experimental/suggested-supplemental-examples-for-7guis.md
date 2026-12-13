@@ -55,7 +55,7 @@ A combined Flight + Timer + reload task was considered for multi-channel schedul
 
 **Why it matters:** it tests whether owned effects are useful beyond the current one-request Flight case and provides a real workload for Leijen (structured asynchrony), Ahman (asynchronous effects), Willow (temporal dependencies), Adamsen et al. (AJAX races), Elm commands, and actor/reactor designs. Whether promises that can be flushed or awaited deterministically help testing is an open question this workload can answer. It could also justify revisiting coalescing or a static lint over effect descriptions.
 
-**Location:** a new 7GUIs-style variant set under `examples/7guis/` (domain, three wirings, checks), so it reuses the runner, `checks.user`, `support.effects`, and `support.trace`.
+**Location:** a new 7GUIs-style variant set under `examples/7guis/` (domain, three wirings, checks), so it reuses the runner, `checks.user`, `support.effects`, and `support.trace`. (Built there, then moved to [`search`](search/README.md) with copies of that support.)
 
 ---
 
