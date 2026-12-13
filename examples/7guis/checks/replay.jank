@@ -121,6 +121,16 @@
             results (vec results)]
         ;; the viewer filters narrow without replaying
         (u/choose! (u/find! root "fault") (first (keep-indexed #(when (= :undo-forgets-redo (:id %2)) %1) f/faults)))
+        ;; Read geometry synchronously: no event pump or timer between selection
+        ;; (which populates the wrapped detail label) and the visibility check.
+        (let [list (u/find! root "rows")
+              last-row (dec (count (items list)))]
+          (model/set-current! list last-row)
+          (n/with [lv QListView list]
+            (let [r (cpp/.visualRect lv (cpp/.currentIndex lv))]
+              (assert (and (>= (cpp/.top r) 0)
+                           (< (cpp/.bottom r) (cpp/.height (cpp/.viewport lv))))
+                      "bottom selection must already be visible after details expand"))))
         (let [runs (:runs @state)]
           (u/type! (u/find! root "ops") "undo redo")
           (qt/set! (u/find! root "changed-only") :checked true)

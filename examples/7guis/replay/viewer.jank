@@ -81,6 +81,12 @@
                      (qt/set! (:doc ids) :text (str (name (:family (nth f/faults (:fault s)))) ": " (:doc (nth f/faults (:fault s)))))
                      (qt/set! (:first ids) :text (first-text s))
                      (qt/set! (:detail ids) :text (detail-text s))
+                     ;; The wrapped details can shrink the list after currentChanged.
+                     ;; Scroll against its new geometry, not Qt's stale viewport.
+                     (when (some? (:selected s))
+                       (n/with [win QWidget root, lv QListView (:rows ids)]
+                         (cpp/.activate (cpp/.layout win))
+                         (cpp/.scrollTo lv (cpp/.currentIndex lv))))
                      (finally (reset! syncing false))))
          send! (fn [g] (swap! state (comp with-runs g)))]
      (qt/set! m :object-name "rows-model")
