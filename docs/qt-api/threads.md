@@ -200,6 +200,16 @@ stays `:done`.
 thread it blocks until the event loop runs it, and it throws once the loop
 has stopped.
 
+Two consequences, measured in the 7GUIs search example
+([`checks.search`](../../examples/7guis/checks/search.jank)):
+
+- It is a latest-only policy. Code that must show every reply (a results
+  history) can't use a slot: `run!` cancels a request whose reply is still
+  wanted.
+- `run!` starts the new task before cancelling the old one, so their work
+  overlaps briefly. A worker that checks `cancelled?` stops at its next
+  check; one that doesn't runs to the end, with its outcome suppressed.
+
 ### `worker`: long-running producer
 
 ```clojure
