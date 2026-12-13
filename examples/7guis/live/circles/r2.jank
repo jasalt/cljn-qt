@@ -1,7 +1,7 @@
 (ns live.circles.r2
   "Revision 2: the selected circle is drawn in red instead of gray. Its
    migration cancels an interaction in progress and keeps history."
-  (:require [reactive.circles :as rc] [domain.circles :as c]))
+  (:require [reactive.circles :as rc] [domain.circles :as c] [support.circle-laws :as laws]))
 
 (def step rc/step)
 
@@ -20,3 +20,22 @@
   [{:keys [past present future drag preview]}]
   (and (nil? drag) (nil? preview)
        (every? #(and (vector? %) (every? circle? %)) (concat past [present] future))))
+
+(defn properties
+  "The migrated copy against the live history it replaces: cancelling an
+   interaction keeps what was committed. Past, present and future are
+   unchanged, the circles shown are the committed ones, and ids aren't
+   reissued (a lower :next-id would give a new circle an id already in the
+   history, which undo and the dialog look circles up by). #1's command
+   laws hold at the migrated state."
+  [before after]
+  (let [ids (set (map :id (mapcat identity (concat (:past before) [(:present before)] (:future before)))))]
+    (concat
+      (when-not (= (select-keys before [:past :present :future]) (select-keys after [:past :present :future]))
+        [[:history-changed]])
+      (when-not (= (c/circles after) (:present after)) [[:shown-not-committed]])
+      (when (some #(>= % (:next-id after)) ids) [[:id-reissued (:next-id after) (apply max ids)]])
+      ;; #1's command laws (support.circle-laws) at the migrated state,
+      ;; under this revision's step: undo, redo, a new circle, a release.
+      (keep #(when-let [v (laws/violation step after %)] [:law % v])
+            [[:undo] [:redo] [:press 1000 1000] [:release]]))))

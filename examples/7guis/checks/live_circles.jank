@@ -5,8 +5,10 @@
    is in use. Mid-dialog: the preview is dropped, the dialog closes, and a
    late slider value from the old dialog is dropped by the runner rather
    than delivered. The migration is tested on a copy: a revision whose
-   migrate keeps the drag is refused and the drag goes on."
-  (:require [live.circles :as live] [live.circles.r2 :as r2] [domain.circles :as c] [checks.user :as u]
+   migrate keeps the drag is refused and the drag goes on, and so is one
+   that cancels but restarts circle ids, or whose undo forgets redo
+   (valid? passes; r2's properties, including #1's command laws, don't)."
+  (:require [live.circles :as live] [live.circles.r2 :as r2] [reactive.circles :as rc] [domain.circles :as c] [checks.user :as u]
             [support.effects :as fx] [cljn-qt.core :as qt]))
 
 (defn- xs [] (mapv (fn [{:keys [x y]}] [(long x) (long y)]) (c/circles @live/state)))
@@ -33,6 +35,27 @@
                 (assert (= :invalid (:rejected r)) (pr-str r))
                 (assert (= 'live.circles.r1 @live/revision))
                 (assert (some? (:drag @live/state)) "refused: the drag goes on")))
+            ;; A migration that cancels correctly but restarts ids passes
+            ;; valid? and is refused by r2's properties, with the drag and
+            ;; the revision unchanged.
+            (let [s @live/state]
+              (with-redefs [r2/migrate #(assoc (-> % (assoc :preview nil) c/cancel-drag) :next-id 0)]
+                (let [r (live/upgrade! 'live.circles.r2)]
+                  (assert (r2/valid? (r2/migrate s)) "the control passes valid?")
+                  (assert (= :property (:rejected r)) (pr-str r))
+                  (assert (= [[:id-reissued 0 1]] (:failures r)) (pr-str r))
+                  (assert (= 'live.circles.r1 @live/revision))
+                  (assert (= s @live/state) "refused: state unchanged, the drag goes on")
+                  (println "   id-restarting migration refused:" (pr-str (:failures r)))))
+              ;; A correct migration with an undo that forgets redo: the
+              ;; #1 laws, run at the migrated copy under r2's step, refuse it.
+              (with-redefs [r2/step (fn [h cmd] (cond-> (rc/step h cmd) (= :undo (first cmd)) (assoc :future [])))]
+                (let [r (live/upgrade! 'live.circles.r2)]
+                  (assert (= :property (:rejected r)) (pr-str r))
+                  (assert (= [:law [:undo] [:undo-effect]] (first (:failures r))) (pr-str r))
+                  (assert (= 'live.circles.r1 @live/revision))
+                  (assert (= s @live/state) "refused: state unchanged, the drag goes on")
+                  (println "   undo-forgets-redo revision refused:" (pr-str (:failures r))))))
             (let [r (live/upgrade! 'live.circles.r2)]
               (assert (= {:ok 'live.circles.r2} r) (pr-str r)))
             (assert (nil? (:drag @live/state)))
