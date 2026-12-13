@@ -1,0 +1,19 @@
+(ns domain.quickplan
+  "QuickPlan's elimination and stay retraction for required single-output
+   constraints and totally ordered unary stays. Plans are rebuilt on each
+   edit; no incremental plan repair, optional non-stays or multi-output
+   methods. No calls to the enumerating planner.")
+
+(defn plan [{:keys [constraints]} enabled priority]
+  (loop [cs (select-keys constraints enabled) stays (set priority) dropped [] result {}]
+    (let [degree (frequencies (concat stays (mapcat :vars (vals cs))))
+          ;; A free output is used by no remaining constraint other than
+          ;; this one. Its method can safely execute last in the residual plan.
+          free (first (for [c (sort-by str (keys cs)) [i m] (map-indexed vector (:methods (cs c)))
+                            :when (= 1 (degree (:out m)))] [c i]))
+          orphan (first (filter #(= 1 (degree %)) stays))]
+      (cond (empty? cs) {:plan result :retracted dropped}
+            free (recur (dissoc cs (first free)) stays dropped (assoc result (first free) (second free)))
+            orphan (recur cs (disj stays orphan) dropped result)
+            :else (when-let [weak (first (filter stays (reverse priority)))]
+                    (recur cs (disj stays weak) (conj dropped weak) result))))))

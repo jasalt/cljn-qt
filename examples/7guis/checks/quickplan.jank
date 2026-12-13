@@ -1,0 +1,22 @@
+(ns checks.quickplan (:require [domain.quickplan :as qp] [domain.constraints :as k]))
+
+(def sys {:vars [:v1 :v2 :v3 :v4]
+          :constraints {:c1 {:vars #{:v1 :v2 :v3}
+                             :methods [{:out :v3 :in [:v1 :v2] :f +}
+                                       {:out :v1 :in [:v3 :v2] :f -}
+                                       {:out :v2 :in [:v3 :v1] :f -}]}
+                        :c2 {:vars #{:v3 :v4} :methods [{:out :v4 :in [:v3] :f identity}
+                                                        {:out :v3 :in [:v4] :f identity}]}}})
+
+(defn -main [& _]
+  (doseq [fudge? [false true]]
+    (let [plans (reduce (fn [[priority history] v]
+                          (let [p (if v (k/touch priority v) priority)
+                                {:keys [plan retracted]} (qp/plan sys #{:c1 :c2} p)]
+                            (assert (some #{plan} (k/plans sys #{:c1 :c2})))
+                            [(if fudge? (k/fudge sys plan p) p) (conj history plan)]))
+                        [(:vars sys) []] [nil :v4 :v3])
+          [_ a b] (second plans)]
+      (println "fudge" fudge? "plans" (second plans) "unexpected flips" (k/surprises sys a b :v3))
+      (assert (nil? (k/surprises sys a b :v3)))))
+  (println "QuickPlan: Liland two-touch scenario passed"))
