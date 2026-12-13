@@ -10,6 +10,17 @@
                                 (if (= s (str/lower-case s)) s (str "-" (str/lower-case s))))) s))]
     (if (str/starts-with? out "-") (subs out 1) out)))
 
+(defonce ^:private kebab-keywords (atom {}))
+
+(defn kebab-keyword
+  "(keyword (kebab s)), cached by s. For the bounded set of Qt names on hot
+   paths (event types, key names), where kebab dominates per-event cost."
+  [s]
+  (or (get @kebab-keywords s)
+      (let [k (keyword (kebab s))]
+        (swap! kebab-keywords assoc s k)
+        k)))
+
 (defn pascal
   "A kebab-case property or enum name as Qt's PascalCase name."
   [s]

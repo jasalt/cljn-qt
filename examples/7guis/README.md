@@ -389,11 +389,13 @@ Where the time goes, for 1000 hover moves:
 
 Building cljn-qt's event map accounts for about 280 of those ms; 120 of it is `kebab` on the event type name.
 
+**Fixed in the library** (`cljn-qt-sas.4`). `qt/event-map` now caches the keyword per event type and per key name (`c/kebab-keyword`) and builds the map in one pass. The maps are unchanged (`smoke_test`, and equal to the old implementation on mouse, wheel, key, resize, bare and unknown events). One run after the change: a no-op handler takes 7 ms per 1000 hover moves, against 281 ms in the same session before. `handles.circles` hover dispatch takes 12 ms, against 311 ms. Drag dispatch is 292 ms (`handles`) and 131–165 ms (`reactive`). The tables above are the measurements from before the fix.
+
 What this shows:
 - **Domain work is per event and cheap.** A drag doesn't hit-test, because the dragged circle stays selected. A hover hit-tests the three circles once.
 - **Painting is already coalesced by Qt.** 1000 `update()` requests give one paint. The control that draws inside the handler shows 1001 draws.
 - **`mount!` coalesces renders per event-loop turn**, so a burst of 1000 Timer wakeups renders once and computes the label once. A real 1 ms `QTimer` puts every timeout in its own turn, so each tick renders. That is about 1000 renders a second, which this window keeps up with. The real timer runs at 100 ms.
-- **The dominant per-event cost is the cljn-qt event bridge**, about 0.3 ms per event, not handlers or the domain. At a typical 1000 Hz mouse that's about 30 % of a core while moving. It is a library finding (finding 10), not a reason for example-level throttling.
+- **The dominant per-event cost was the cljn-qt event bridge**, about 0.3 ms per event, not handlers or the domain. At a typical 1000 Hz mouse that's about 30 % of a core while moving. It was a library finding (finding 10), not a reason for example-level throttling, and is now fixed (see above).
 
 So no throttling or coalescing was added, and no API: nothing measured here exceeds a frame budget because of handler or domain work.
 
@@ -582,7 +584,7 @@ Measured with the examples here. Line counts are non-blank, non-comment lines pe
 7. **Slots.** Starting a `QTimer` needs `native/with` and `cpp/.start`. Reflection reaches properties and signals, not slots. A `qt/invoke!` for slots and `Q_INVOKABLE`s would cover the remaining common no-argument calls (`start`, `close`, `selectAll`).
 8. **Testing.** User-level input helpers ([`checks/user.jank`](checks/user.jank)) belong in the library's test support. Qt 6 delegates commit on Return through a queued call, so a synchronous check must process events after the key press. `type!` replaces a field's text in one edit; `keys!` sends one key press per character at the cursor, which the Temperature check uses to show that a mounted render keeps the cursor and that every prefix (`-`, `-4`) is handled.
 9. **Provenance.** Spin boxes, sliders and check boxes have no user-only signal. `qt/set-quiet!` hides writes from every listener, so it is wrong when anything else observes the widget. `mount!` writes with `qt/set!` and can't mark its writes. In mounted views, comparing each signal with the rendered value worked for both widget kinds in [Resize](#task-notes), with no library change.
-10. **Event bridge cost.** Every `qt/on-event!` delivery builds an event map with `kebab` on the event type name: about 0.3 ms per event offscreen (JIT), against about 3 µs for Circle Drawer's domain work ([Handler cost](#task-notes)). Caching type keywords and building the map lazily would be the first step, if a consumer needs it.
+10. **Event bridge cost.** Every `qt/on-event!` delivery builds an event map with `kebab` on the event type name: about 0.3 ms per event offscreen (JIT), against about 3 µs for Circle Drawer's domain work ([Handler cost](#task-notes)). **Fixed:** the type and key keywords are cached and the map is built in one pass. A no-op handler now costs about 7 µs per event.
 
 ## Not implemented yet
 

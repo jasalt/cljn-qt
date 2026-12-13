@@ -163,19 +163,30 @@
     (emit! {:kind :signal :id id :signal (keyword (c/kebab signal)) :args (vec args) :handlers (count hs)})))
   nil)
 
+(defonce ^:private event-types (atom {}))  ; QEvent::Type int -> keyword or int
+
+(defn- event-type-key [type-int]
+  (or (clojure.core/get @event-types type-int)
+      (let [n (cpp/jqt.event_type_name (cpp/cast cpp/int type-int))
+            k (if n (c/kebab-keyword n) type-int)]
+        (swap! event-types assoc type-int k)
+        k)))
+
 (defn event-map
-  "Event map from the kernel's flat event data (also used by cljn-qt.widget)."
+  "Event map from the kernel's flat event data (also used by cljn-qt.widget).
+   Names are converted through caches: this runs once per delivered event."
   [type-int flat]
-  (let [m (into {} (map (fn [[k v]]
-                          [(keyword k)
-                           (case k
-                             "button" (keyword v)
-                             "modifiers" (set (map keyword v))
-                             "key" (if (string? v) (keyword (c/kebab (subs v 4))) v)
-                             v)])
-                        (partition 2 flat)))
-        n (cpp/jqt.event_type_name (cpp/cast cpp/int type-int))]
-    (assoc m :type (if n (keyword (c/kebab n)) type-int))))
+  (loop [m (transient {:type (event-type-key type-int)}) kvs (seq flat)]
+    (if-not kvs
+      (persistent! m)
+      (let [k (first kvs) v (second kvs)]
+        (recur (assoc! m (keyword k)
+                       (case k
+                         "button" (keyword v)
+                         "modifiers" (if (seq v) (set (map keyword v)) #{})
+                         "key" (if (string? v) (c/kebab-keyword (subs v 4)) v)
+                         v))
+               (nnext kvs))))))
 
 (defn dispatch-event! [id type-int flat]
   (if-let [f (get-in @event-handlers [id type-int])]

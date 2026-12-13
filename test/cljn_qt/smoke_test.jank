@@ -146,6 +146,13 @@ inline void resize(long long id, int w, int h) { static_cast<QWidget*>(jqt::obje
               (qt/on-event! (:w @state) :resize (fn [ev] (swap! seen conj [(:width ev) (:height ev)])))
               (cpp/jqt_test.resize (cpp/cast cpp/long (:w @state)) 321 456)
               (check "resize event" [321 456] (last @seen))
+              (check "event-map conversions, repeated through the caches"
+                     (repeat 2 [{:type :key-press :key :page-down :text "" :auto-repeat false :modifiers #{}}
+                                {:type :wheel :delta-y 120 :modifiers #{:shift :meta}}
+                                {:type 99999}])
+                     (repeatedly 2 (fn [] (vector (qt/event-map 6 ["key" "Key_PageDown" "text" "" "auto-repeat" false "modifiers" []])
+                                            (qt/event-map 31 ["delta-y" 120 "modifiers" ["shift" "meta"]])
+                                            (qt/event-map 99999 [])))))
               (check "unknown event throws" :bogus-event
                      (:event (ex-data (thrown (fn [] (qt/on-event! e :bogus-event identity))))))
               (qt/off-event! e :mouse-button-press)
