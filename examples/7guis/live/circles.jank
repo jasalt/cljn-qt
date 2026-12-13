@@ -1,0 +1,27 @@
+(ns live.circles
+  "Live revision during an interaction (issue #6, the follow-up reading's
+   first pilot): reactive.circles with its step and drawing resolved
+   through a revision symbol, so an upgrade can land while a circle is
+   being dragged or the diameter dialog is open.
+
+   The interaction policy is the revision's migrate: r2 cancels any
+   interaction in progress (the drag snaps back, the preview is dropped)
+   and keeps past, present and future as they are. Continuing a converted
+   drag would be a different policy. The dialog is an effect derived from
+   state, so dropping the preview stops it; anything it delivers after
+   that is stale and the effect runner drops it."
+  (:require [live.host :as host] [live.circles.r1] [reactive.circles :as rc]
+            [support.effects :as fx] [domain.circles :as c] [cljn-qt.core :as qt]))
+
+(defonce state (atom c/initial))
+(defonce revision (atom 'live.circles.r1))
+
+(defn open! []
+  (rc/open! (fx/runner rc/kinds)
+            {:history state
+             :step (fn [h command] ((host/resolve-in @revision 'step) h command))
+             :draw (fn [h] ((host/resolve-in @revision 'draw) h))}))
+
+(defn upgrade! [new-rev] (host/upgrade! state revision new-rev))
+
+(defn -main [& _] (qt/run! open!))

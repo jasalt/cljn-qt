@@ -54,11 +54,17 @@
 (def kinds {:adjust-dialog adjust-dialog})
 
 (defn open!
+  "opts (for live.circles): :history, an atom to use; :step and :draw,
+   replacing step and c/draw-commands. They are called afresh on every
+   command and paint."
   ([] (open! (fx/runner kinds)))
-  ([runner]
-  (let [history (atom c/initial)
+  ([runner] (open! runner {}))
+  ([runner {history :history step-fn :step draw-fn :draw}]
+  (let [history (or history (atom c/initial))
+        step (or step-fn step)
+        draw (or draw-fn c/draw-commands)
         {:keys [root ids]} (ui/build widgets/layout)
-        canvas (paint/make (fn [_ _ _] (c/draw-commands @history))
+        canvas (paint/make (fn [_ _ _] (draw @history))
                            {:object-name "canvas" :mouse-tracking true :focus-policy :click-focus
                             :minimum-size {:width 400 :height 300}} root)
         menu (n/make QMenu root)

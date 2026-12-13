@@ -1,0 +1,22 @@
+(ns live.circles.r2
+  "Revision 2: the selected circle is drawn in red instead of gray. Its
+   migration cancels an interaction in progress and keeps history."
+  (:require [reactive.circles :as rc] [domain.circles :as c]))
+
+(def step rc/step)
+
+(defn draw [h]
+  (mapv (fn [[op color & more :as cmd]]
+          (if (and (= op :polyline) (= color "#c0c0c0")) (into [op "#ff8080"] more) cmd))
+        (c/draw-commands h)))
+
+(defn migrate [h]
+  (-> h (assoc :preview nil) c/cancel-drag))
+
+(defn- circle? [x] (and (map? x) (every? #(number? (get x %)) [:id :x :y :d])))
+
+(defn valid?
+  "No interaction in progress, and every history entry a vector of circles."
+  [{:keys [past present future drag preview]}]
+  (and (nil? drag) (nil? preview)
+       (every? #(and (vector? %) (every? circle? %)) (concat past [present] future))))

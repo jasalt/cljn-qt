@@ -18,24 +18,14 @@
    on the GUI thread, so no tick or click sees one without the other.
    Events after the swap are handled by the new code; none are queued
    across it (ticks are timer callbacks, not stored events)."
-  (:require [support.clock :refer [now-seconds]] [live.timer.r1]
+  (:require [support.clock :refer [now-seconds]] [live.host :as host] [live.timer.r1]
             [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
 
 (defonce state (atom nil))
 (defonce revision (atom 'live.timer.r1))
 (defonce host (atom nil))                 ; {:mount :ticker}: infrastructure
 
-(defn- rev [sym]
-  (or (some-> (ns-resolve (find-ns @revision) sym) deref)
-      (throw (ex-info "live.timer: revision lacks a var" {:revision @revision :var sym}))))
-
-(defn- fns-in
-  "Paths to function values inside x."
-  [x]
-  (cond (fn? x) [[]]
-        (map? x) (for [[k v] x p (fns-in v)] (into [k] p))
-        (coll? x) (for [[i v] (map-indexed vector x) p (fns-in v)] (into [i] p))
-        :else []))
+(defn- rev [sym] (host/resolve-in @revision sym))
 
 (defn open!
   "The window, created on first call. Later calls return the same mount:
@@ -56,22 +46,9 @@
         mount)))
 
 (defn upgrade!
-  "Move to revision namespace new-rev. Returns {:ok rev} or
-   {:rejected reason ...} with state and revision unchanged."
+  "Move to revision namespace new-rev (see live.host/upgrade!)."
   [new-rev]
-  (require new-rev)
-  (qt/gui
-    #(let [migrate @(ns-resolve (find-ns new-rev) 'migrate)
-           valid? @(ns-resolve (find-ns new-rev) 'valid?)
-           old @state
-           copy (try (migrate old) (catch cpp/jank.runtime.object_ref e {::failed (str e)}))
-           problem (cond (::failed copy) {:rejected :migration-threw :error (::failed copy)}
-                         (seq (fns-in copy)) {:rejected :fn-in-state :paths (vec (fns-in copy))}
-                         (not (valid? copy)) {:rejected :invalid :state copy})]
-       (or problem
-           (do (reset! revision new-rev)
-               (reset! state copy)       ; the watch renders with the new view
-               {:ok new-rev})))))
+  (host/upgrade! state revision new-rev))
 
 (defn close! []
   (when-let [{:keys [mount]} @host]

@@ -1,0 +1,78 @@
+(ns checks.live-circles
+  "Issue #6: upgrade while an interaction is in progress (live.circles).
+   Mid-drag: the circle snaps back to where the drag started, history is
+   unchanged, the release that follows adds nothing, and the new drawing
+   is in use. Mid-dialog: the preview is dropped, the dialog closes, and a
+   late slider value from the old dialog is dropped by the runner rather
+   than delivered. The migration is tested on a copy: a revision whose
+   migrate keeps the drag is refused and the drag goes on."
+  (:require [live.circles :as live] [live.circles.r2 :as r2] [domain.circles :as c] [checks.user :as u]
+            [support.effects :as fx] [cljn-qt.core :as qt]))
+
+(defn- xs [] (mapv (fn [{:keys [x y]}] [(long x) (long y)]) (c/circles @live/state)))
+(defn- history [] (select-keys @live/state [:past :present :future]))
+
+(defn -main [& _]
+  (u/run-check! "Live revision during an interaction: Circle Drawer"
+    (fn [done]
+      (let [root (live/open!)
+            canvas (u/find! root "canvas")
+            runner (qt/state root :runner)]
+        (try
+          (u/press! canvas 50 50 :left)
+          (u/press! canvas 150 50 :left)
+          ;; A drag in progress.
+          (u/mouse! canvas :move 52 50 :none)
+          (u/mouse! canvas :press 52 50 :left)
+          (u/mouse! canvas :move 82 90 :left)
+          (assert (= [[80 90] [150 50]] (xs)))
+          (let [before (history)]
+            ;; A revision that keeps the drag fails r2's valid? on the copy.
+            (with-redefs [r2/migrate identity]
+              (let [r (live/upgrade! 'live.circles.r2)]
+                (assert (= :invalid (:rejected r)) (pr-str r))
+                (assert (= 'live.circles.r1 @live/revision))
+                (assert (some? (:drag @live/state)) "refused: the drag goes on")))
+            (let [r (live/upgrade! 'live.circles.r2)]
+              (assert (= {:ok 'live.circles.r2} r) (pr-str r)))
+            (assert (nil? (:drag @live/state)))
+            (assert (= [[50 50] [150 50]] (xs)) "cancelled to the pre-drag position")
+            (assert (= before (history)) "history unchanged")
+            ;; The rest of the gesture arrives under r2: nothing to commit.
+            (u/mouse! canvas :move 90 95 :left)
+            (u/mouse! canvas :release 90 95 :left)
+            (assert (= before (history)) "the late release adds nothing")
+            (assert (= [[50 50] [150 50]] (xs))))
+          ;; r2 draws the selected circle in red.
+          (u/mouse! canvas :move 150 50 :none)
+          (assert (some #(= "#ff8080" (second %)) (r2/draw @live/state)))
+          ;; Mid-dialog: open the diameter dialog on the second circle.
+          (swap! live/state #(-> % (assoc :target (c/nearest % 150 50)) (c/start-adjust (c/nearest % 150 50))))
+          (assert (= {:dialog true} (update-vals (fx/running runner root) some?)))
+          (let [dialog (u/find! root "adjust")
+                slider (u/find! dialog "diameter")
+                before (history)]
+            (qt/set! slider :value 80)
+            (assert (= 80 (get-in @live/state [:preview :d])))
+            ;; Back to r1 (identity migrate, preview kept), then to r2
+            ;; with the dialog open, which r2 cancels.
+            (assert (= {:ok 'live.circles.r1} (live/upgrade! 'live.circles.r1)))
+            (assert (some? (:preview @live/state)))
+            (let [dropped (:dropped (fx/stats runner))
+                  late (atom nil)]
+              ;; Keep the old dialog's slider alive across the upgrade, as a
+              ;; queued event would: the dialog's destruction is deferred.
+              (assert (= {:ok 'live.circles.r2} (live/upgrade! 'live.circles.r2)))
+              (assert (nil? (:preview @live/state)) "preview dropped")
+              (when (qt/alive? slider) (qt/set! slider :value 120) (reset! late :sent))
+              (assert (nil? (:preview @live/state)) "a late slider value doesn't reopen the preview")
+              (assert (= before (history)) "the previewed diameter isn't committed")
+              (assert (empty? (fx/running runner root)) "the dialog effect stopped")
+              (cpp/jqt.drain_deletes)
+              (assert (not (qt/alive? dialog)) "the dialog is closed")
+              (assert (or (nil? @late) (< dropped (:dropped (fx/stats runner))))
+                      "a late value from the old dialog is dropped, not delivered")
+              (println "   late slider value:" (if @late "sent and dropped" "dialog already gone"))))
+          (println "   stats:" (pr-str (fx/stats runner)))
+          (finally (qt/destroy! root))))
+      (done))))

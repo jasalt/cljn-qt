@@ -1,0 +1,40 @@
+(ns live.host
+  "Shared by the live-revision hosts (live.timer, live.circles; issue #6).
+   A host keeps plain-data state and the *symbol* of the revision namespace
+   in charge, and resolves revision vars on every call, so no fn value of
+   an old revision stays reachable after an upgrade."
+  (:require [cljn-qt.core :as qt]))
+
+(defn resolve-in
+  "The value of var sym in revision namespace rev."
+  [rev sym]
+  (or (some-> (find-ns rev) (ns-resolve sym) deref)
+      (throw (ex-info "live: revision lacks a var" {:revision rev :var sym}))))
+
+(defn fns-in
+  "Paths to function values inside x."
+  [x]
+  (cond (fn? x) [[]]
+        (map? x) (for [[k v] x p (fns-in v)] (into [k] p))
+        (coll? x) (for [[i v] (map-indexed vector x) p (fns-in v)] (into [i] p))
+        :else []))
+
+(defn upgrade!
+  "Load revision namespace new-rev, migrate a copy of @state with its
+   migrate, and refuse it if migration throws, leaves a fn in the state or
+   fails its valid?. Otherwise swap revision and state together on the GUI
+   thread (watches see the new state with the new revision in charge).
+   Returns {:ok new-rev} or {:rejected reason ...}, leaving both unchanged."
+  [state revision new-rev]
+  (require new-rev)
+  (qt/gui
+    #(let [migrate (resolve-in new-rev 'migrate)
+           valid? (resolve-in new-rev 'valid?)
+           copy (try (migrate @state) (catch cpp/jank.runtime.object_ref e {::failed (str e)}))
+           problem (cond (and (map? copy) (::failed copy)) {:rejected :migration-threw :error (::failed copy)}
+                         (seq (fns-in copy)) {:rejected :fn-in-state :paths (vec (fns-in copy))}
+                         (not (valid? copy)) {:rejected :invalid :state copy})]
+       (or problem
+           (do (reset! revision new-rev)
+               (reset! state copy)
+               {:ok new-rev})))))

@@ -1,0 +1,8 @@
+(ns live.circles.r1
+  "Revision 1: reactive.circles as it is."
+  (:require [reactive.circles :as rc] [domain.circles :as c]))
+
+(def step rc/step)
+(def draw c/draw-commands)
+(defn migrate [h] h)
+(defn valid? [h] (vector? (:present h)))
