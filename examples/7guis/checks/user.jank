@@ -1,33 +1,14 @@
 (ns checks.user
-  "Simulated user input for offscreen checks. Each helper uses the path a
-   user's action takes (typing, clicking, dragging, mouse events) rather
-   than writing the property the application reads."
-  (:require [cljn-qt.core :as qt] [cljn-qt.native :as n])
+  "Offscreen check support. User input comes from cljn-qt.test (re-exported
+   here under the names the checks use); this namespace adds Qt's item-model
+   tester, which needs Qt6Test, and the run/step helpers."
+  (:require [cljn-qt.core :as qt] [cljn-qt.test :as t])
   (:include "cljn_qt/kernel.hpp"))
 
-(cpp/raw "#include <QApplication>
-#include <QMouseEvent>
-#include <QAbstractItemModelTester>
+(cpp/raw "#include <QAbstractItemModelTester>
 #ifndef SEVENGUIS_CHECKS_USER
 #define SEVENGUIS_CHECKS_USER
 namespace sevenguis_user {
-inline void mouse(long long id, int type, double x, double y, int button) {
-  auto *w{ jqt::widget(id) };
-  QPointF p(x, y);
-  auto b{ Qt::MouseButton(button) };
-  QMouseEvent e(QEvent::Type(type), p, w->mapToGlobal(p), b,
-                type == QEvent::MouseMove ? Qt::NoButton : b, Qt::NoModifier);
-  QApplication::sendEvent(w, &e); }
-inline void text_key(long long id, char32_t c) {
-  QKeyEvent e(QEvent::KeyPress, 0, Qt::NoModifier, QString::fromUcs4(&c, 1));
-  QApplication::sendEvent(jqt::widget(id), &e); }
-inline void leave(long long id) {
-  QEvent e(QEvent::Leave);
-  QApplication::sendEvent(jqt::widget(id), &e); }
-inline void settle() { QCoreApplication::processEvents(); }
-inline void key(long long id, int key) {
-  QKeyEvent e(QEvent::KeyPress, key, Qt::NoModifier);
-  QApplication::sendEvent(jqt::widget(id), &e); }
 inline void attach_tester(long long id) {
   auto *m{ qobject_cast<QAbstractItemModel *>(jqt::object(id)) };
   if(!m) throw std::runtime_error{ \"check: not an item model\" };
@@ -36,71 +17,16 @@ inline void attach_tester(long long id) {
 #endif
 ")
 
-(defn find! [root object-name]
-  (or (qt/find root object-name)
-      (throw (ex-info "check: no widget" {:object-name object-name}))))
-
-(defn type!
-  "Replace the whole text in one edit, like a paste over a selection. See
-   keys! for per-character typing."
-  [id text]
-  (n/with [e QLineEdit id] (cpp/.selectAll e) (cpp/.insert e (str text)))
-  nil)
-
-(defn keys!
-  "Type text one key press at a time at the cursor, as a user does: each
-   character goes through the widget's keyPressEvent and emits its own
-   textEdited. (f) runs after each key, e.g. a render."
-  ([id text] (keys! id text (fn [])))
-  ([id text f]
-   (doseq [ch text]
-     (qt/gui #(cpp/sevenguis_user.text_key (cpp/cast cpp/long id) (cpp/cast cpp/char32_t (int ch))))
-     (f))
-   nil))
-
-(defn click! [id] (n/with [b QPushButton id] (cpp/.click b)) nil)
-
-(defn drag!
-  "Drag a slider to v: valueChanged arrives while the slider is down."
-  [id v]
-  (n/with [s QSlider id]
-    (cpp/.setSliderDown s true)
-    (cpp/.setSliderPosition s (cpp/cast cpp/int v))
-    (cpp/.setSliderDown s false))
-  nil)
-
-(defn choose! [id index] (n/with [c QComboBox id] (cpp/.setCurrentIndex c (cpp/cast cpp/int index))) nil)
-
-(def ^:private event-types {:press 2 :release 3 :move 5})
-(def ^:private buttons {:none 0 :left 1 :right 2})
-
-(defn mouse! [id kind x y button]
-  (qt/gui #(cpp/sevenguis_user.mouse (cpp/cast cpp/long id) (cpp/cast cpp/int (event-types kind))
-                                     (cpp/cast cpp/double x) (cpp/cast cpp/double y)
-                                     (cpp/cast cpp/int (buttons button))))
-  nil)
-
-(defn leave!
-  "The pointer leaves widget id."
-  [id]
-  (qt/gui #(cpp/sevenguis_user.leave (cpp/cast cpp/long id)))
-  nil)
-
-(defn press! [id x y button]
-  (mouse! id :move x y :none)
-  (mouse! id :press x y button)
-  (mouse! id :release x y button))
-
-(def ^:private key-codes {:return 0x01000004 :escape 0x01000000})
-
-(defn key!
-  "Press a key in widget id (through its event filters, as delegates need),
-   then process the events it posted: Qt 6 item delegates commit on Return
-   through a queued call."
-  [id k]
-  (qt/gui #(do (cpp/sevenguis_user.key (cpp/cast cpp/long id) (cpp/cast cpp/int (key-codes k)))
-               (cpp/sevenguis_user.settle)))
-  nil)
+(def find! t/find!)
+(def type! t/type!)
+(def keys! t/keys!)
+(def click! t/click!)
+(def drag! t/drag!)
+(def choose! t/choose!)
+(def mouse! t/mouse!)
+(def leave! t/leave!)
+(def press! t/press!)
+(def key! t/key!)
 
 (defn attach-tester!
   "Check every later transition of item model id against Qt's item-model

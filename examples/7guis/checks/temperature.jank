@@ -1,9 +1,6 @@
 (ns checks.temperature
   (:require [handles.temperature :as h] [mounted.temperature :as m]
-            [checks.user :as u] [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
-
-(defn replace-text! [id text]
-  (n/with [e QLineEdit id] (cpp/.selectAll e) (cpp/.insert e (str text))))
+            [checks.user :as u] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
 (defn check! [win render!]
   (let [c (qt/find win "celsius") f (qt/find win "fahrenheit")
@@ -14,11 +11,11 @@
                                     [f "32" ["0" "32"]]
                                     [f "100" ["37.777778" "100"]]
                                     [c "0.01" ["0.01" "32.018"]]]]
-      (replace-text! source text)
+      (u/type! source text)
       (render!)
       (assert (= expected (pair))))
     ;; Key by key: every prefix is an edit, and "-" leaves the other field.
-    (replace-text! f "")
+    (u/type! f "")
     (let [seen (atom [])]
       (u/keys! f "-40" #(do (render!) (swap! seen conj (pair))))
       (assert (= [["0.01" "-"] ["-20" "-4"] ["-40" "-40"]] @seen) (pr-str @seen)))

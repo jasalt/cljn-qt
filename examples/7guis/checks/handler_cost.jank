@@ -13,14 +13,11 @@
   (:require [domain.circles :as c] [domain.timer :as timer] [handles.circles :as hc]
             [reactive.circles :as rc] [handles.timer :as ht] [mounted.timer :as mt]
             [reactive.timer :as rt] [support.clock :refer [now-seconds]] [support.effects :as fx]
-            [checks.user :as u] [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.paint :as paint]))
+            [checks.user :as u] [cljn-qt.core :as qt] [cljn-qt.test :as t] [cljn-qt.ui :as ui] [cljn-qt.paint :as paint]))
 
 (def counts (atom {}))
 
-(defn- settle!
-  "One event-loop turn: queued paints and posted events run."
-  []
-  (qt/gui #(cpp/sevenguis_user.settle)))
+(def ^:private settle! t/settle!)  ; one event-loop turn: queued paints and posted events run
 
 (defn- count! [k] (swap! counts update k (fnil inc 0)))
 
