@@ -36,6 +36,19 @@
     (assert (= [2] (index! s)) (pr-str (index! s)))
     (assert (= {1 :press 4 :release} (d/landmarks (:trace s))))
     (assert (empty? (index! (g/patch s 1)))))
+  (let [s (g/patch (reduce g/record g/initial [[:press 80 80] [:move 93 86]]) 16)
+        a (d/observe (get (:before s) 2)) b (d/observe (get (:after s) 2))
+        cmds (d/overlay-commands (get (:before s) 2) (get (:after s) 2))]
+    (assert (= [{:id 0 :dx 3 :dy -6 :dd 0}] (mapv #(update-vals % (fn [v] (if (number? v) (long v) v))) (d/circle-deltas a b))))
+    (assert (= "circle 0: dx +3 dy -6" (d/describe a b)) (d/describe a b))
+    ;; Draft drawing, one dashed ghost (half the outline's segments) and one centre line.
+    (assert (= (+ (count (c/draw-commands (get (:after s) 2))) (/ c/circle-segments 2) 1) (count cmds)))
+    (assert (= "no difference" (d/describe a a)))
+    (assert (= (c/draw-commands (get (:after s) 1)) (d/overlay-commands (get (:before s) 1) (get (:after s) 1))))
+    ;; Every cursor: the described deltas exist exactly where the index has divergent circles.
+    (doseq [i (range 1 3)]
+      (let [a (d/observe (get (:before s) i)) b (d/observe (get (:after s) i))]
+        (assert (= (boolean (some #{:circles} (rp/changed-keys a b))) (boolean (seq (d/circle-deltas a b))))))))
   (doseq [n [0 1 5] i (range (inc n))]
     (assert (= i (editor/strip-cursor 300 n (editor/strip-x 300 n i)))))
   (u/run-check! "Gesture workbench: live patch, scrub and accept"
@@ -83,6 +96,11 @@
           (assert (= 16 (qt/get (:spacing ids) :value)))
           (u/click! (:end ids))
           (assert (= (count journal) (qt/get (:position ids) :value)))
+          (assert (= "Draft vs Saved: circle 0: dx +3 dy -6" (qt/get (:delta ids) :text)) (qt/get (:delta ids) :text))
+          (qt/set! (:overlay ids) :checked true)
+          (assert (and @(:overlay? wb) (not (qt/get (:before ids) :visible))))
+          (qt/set! (:overlay ids) :checked false)
+          (assert (qt/get (:before ids) :visible))
           (u/press! draft 93 86 :left)
           (assert (nil? (:drag (peek (:after @state)))))
           (u/click! (:accept ids))

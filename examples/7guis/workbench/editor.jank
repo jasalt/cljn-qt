@@ -44,13 +44,15 @@
            [:QWidget {:layout :hbox}
             [:QLabel {:id :saved}] [:QLabel {:text "Draft snap (px):"}]
             [:QSpinBox {:id :spacing :minimum 1 :maximum 64 :value 1}]
-            [:QPushButton {:id :accept :text "Accept draft"}]]
+            [:QPushButton {:id :accept :text "Accept draft"}]
+            [:QCheckBox {:id :overlay :text "Overlay" :tool-tip "One canvas: Draft solid, changed Saved circles as dashed grey ghosts"}]]
            [:QWidget {:layout :hbox}
             [:QWidget {:id :before :layout :vbox} [:QLabel {:text "Saved"}]]
             [:QWidget {:id :after :layout :vbox} [:QLabel {:text "Draft (input)"}]]]
            [:QWidget {:layout :hbox} [:QLabel {:text "History branch:"}]
             [:QComboBox {:id :branch :accessible-name "History branch"}]]
            [:QLabel {:id :status}]
+           [:QLabel {:id :delta :accessible-name "Difference at this event"}]
            [:QWidget {:id :strip-box :layout :vbox}]
            [:QSlider {:id :position :orientation :horizontal :minimum 0 :maximum 0
                       :accessible-name "Event position"}]
@@ -59,8 +61,12 @@
             [:QPushButton {:id :end :text "Live"}]
             [:QPushButton {:id :prev-div :text "Previous divergence"}]
             [:QPushButton {:id :next-div :text "Next divergence"}]]])
+        overlay? (atom false)
         canvas (fn [k] (let [panel (ids k)
-                             w (paint/make (fn [_ _ _] (let [s @state] (c/draw-commands (get-in s [k (:cursor s)]))))
+                             w (paint/make (fn [_ _ _] (let [s @state i (:cursor s)]
+                                                         (if (and @overlay? (= k :after))
+                                                           (d/overlay-commands (get-in s [:before i]) (get-in s [:after i]))
+                                                           (c/draw-commands (get-in s [k i])))))
                                            {:mouse-tracking true :focus-policy :click-focus
                                             :minimum-size {:width 260 :height 200}} panel)]
                          (qt/add! panel w {:stretch 1}) w))
@@ -87,6 +93,9 @@
                                                       (pr-str (get (:trace s) (dec c)))
                                                       "   " (count cursors) " divergent"
                                                       (when (seq changed) (str "; here: " (pr-str changed)))))
+                    (qt/set! (:delta ids) :text (str "Draft vs Saved: "
+                                                     (d/describe (d/observe (get-in s [:before c]))
+                                                                 (d/observe (get-in s [:after c])))))
                     (qt/set! (:prev-div ids) :enabled (some? (d/prev-divergence cursors c)))
                     (qt/set! (:next-div ids) :enabled (some? (d/next-divergence cursors c))))
                   (qt/set-quiet! (:position ids) :maximum (count (:trace s)))
@@ -106,6 +115,8 @@
     (qt/on! (:spacing ids) :value-changed #(swap! state g/patch %))
     (qt/on! (:position ids) :value-changed
             #(when (not= % (:cursor @state)) (swap! state g/scrub %)))
+    (qt/on! (:overlay ids) :toggled
+            (fn [on?] (reset! overlay? on?) (qt/set! (:before ids) :visible (not on?)) (paint/update! draft)))
     (qt/on! (:accept ids) :clicked #(swap! state g/accept))
     (doseq [[k delta] [[:prev -1] [:next 1]]]
       (qt/on! (ids k) :clicked #(swap! state (fn [s] (g/scrub s (+ (:cursor s) delta))))))
@@ -118,6 +129,6 @@
     (qt/on! (:end ids) :clicked #(swap! state (fn [s] (g/scrub s (count (:trace s))))))
     (add-watch state ::render (fn [_ _ a b] (when-not (identical? a b) (render! b))))
     (render! @state) (qt/show! root)
-    {:state state :root root :ids ids :draft draft :strip strip :index #(index! @state)}))
+    {:state state :root root :ids ids :draft draft :strip strip :overlay? overlay? :index #(index! @state)}))
 
 (defn -main [& _] (qt/run! open!))

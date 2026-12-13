@@ -1,7 +1,7 @@
 (ns workbench.diff
   "Saved vs Draft observations per event. Cursor i is the state after i
    events; row i of the index compares the two states at cursor i + 1."
-  (:require [domain.circles :as c] [support.replay :as rp]))
+  (:require [domain.circles :as c] [support.replay :as rp] [clojure.string :as string]))
 
 (defn observe
   "What a user can see or later undo: drawn circles, selection, an active
@@ -32,3 +32,50 @@
   "{cursor op} for gesture boundaries: press, release and cancel."
   [trace]
   (into {} (keep-indexed (fn [i [op]] (when (#{:press :release :cancel} op) [(inc i) op]))) trace))
+
+;; ------------------------------------------------------------ overlay
+
+(defn circle-deltas
+  "Per-circle differences from Saved observation a to Draft b, by id:
+   {:id :dx :dy :dd} for circles in both, {:id :only :saved|:draft} for the
+   rest. Unchanged circles are omitted."
+  [a b]
+  (let [by-id #(into {} (map (juxt :id identity)) (:circles %))
+        sa (by-id a) sb (by-id b)]
+    (vec (for [id (sort (distinct (concat (keys sa) (keys sb))))
+               :let [p (sa id) q (sb id)]
+               :when (not= p q)]
+           (cond (nil? q) {:id id :only :saved}
+                 (nil? p) {:id id :only :draft}
+                 :else {:id id :dx (- (:x q) (:x p)) :dy (- (:y q) (:y p)) :dd (- (:d q) (:d p))})))))
+
+(defn- fmt [label v] (when-not (zero? v) (str label (when (pos? v) "+") (long v))))
+
+(defn describe
+  "One line of text for the differences at a cursor: circle deltas and the
+   non-geometric keys that changed."
+  [a b]
+  (let [ds (circle-deltas a b)
+        others (remove #{:circles} (rp/changed-keys a b))
+        parts (concat (map (fn [{:keys [id only dx dy dd]}]
+                             (if only (str "circle " id ": only in " (name only))
+                               (str "circle " id ": " (string/join " " (keep identity [(fmt "dx " dx) (fmt "dy " dy) (fmt "d " dd)])))))
+                           ds)
+                      (map #(str (name %) " differs") others))]
+    (if (seq parts) (string/join "; " parts) "no difference")))
+
+(defn overlay-commands
+  "Draft drawn normally; each changed Saved circle as a dashed grey ghost
+   with a line from its centre to the Draft centre."
+  [saved draft]
+  (let [a (observe saved) b (observe draft)
+        sa (into {} (map (juxt :id identity)) (:circles a))
+        sb (into {} (map (juxt :id identity)) (:circles b))]
+    (into (c/draw-commands draft)
+          (mapcat (fn [{:keys [id]}]
+                    (let [p (sa id) q (sb id)]
+                      (concat
+                        (when p (map (fn [[[x0 y0] [x1 y1]]] [:polyline "#808080" 1.5 [[x0 y0] [x1 y1]]])
+                                     (take-nth 2 (partition 2 1 (c/outline p)))))
+                        (when (and p q) [[:polyline "#808080" 1.0 [[(:x p) (:y p)] [(:x q) (:y q)]]]])))))
+          (circle-deltas a b))))
