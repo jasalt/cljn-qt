@@ -1,8 +1,8 @@
 # 7GUIs in cljn-qt
 
-Compare ways to express the [same seven tasks](https://eugenkiss.github.io/7guis/tasks), not seven different widget sets. All seven tasks run in the `handles/` style; Counter, Temperature Converter, Flight Booker, Timer and CRUD also run in the `mounted/` style. Five tasks have a `reactive/` experiment that changes one propagation decision in a baseline, and Cells also has a pull-based version.
+Compare ways to express the [same seven tasks in 7GUIs](https://eugenkiss.github.io/7guis/tasks) with ClojureNative and QT. All run in the `handles/` style; Counter, Temperature Converter, Flight Booker, Timer and CRUD also run in the `mounted/` style. Five tasks have a `reactive/` experiment that changes, and Cells also has a pull-based version.
 
-Examples that aren't one of the seven tasks live in [`examples/experimental`](../experimental/README.md).
+Some supplemental examples that aren't part of the seven tasks live in [`examples/experimental`](../experimental/README.md), and also earlier simple examples at [`examples/cljn_qt`](../cljn_qt/).
 
 ## Run
 
@@ -47,6 +47,8 @@ The runner uses JIT and adds this directory to the module path; it doesn't affec
 | Cells | ✓ | | `reactive.cells`, `pull.cells` |
 
 ## Notes
+
+**Slop warning below this point - clunky LLM text ahead**
 
 Each note records the question, the check that answers it, the measurements and the decision.
 
