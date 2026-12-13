@@ -1,0 +1,70 @@
+(ns workbench.lanes
+  "Native execution swimlanes. The editor records qt/observe! occurrences
+   tagged with the branch and event count current when they happened;
+   this namespace groups them per event into lanes beside the pure input
+   and transition."
+  (:require [workbench.diff :as d] [support.replay :as rp] [clojure.string :as string]))
+
+(def lanes [:input :transition :event :signal :write :render])
+(def lane-names {:input "Input" :transition "Transition" :event "Qt events" :signal "Signals"
+                 :write "Writes" :render "Renders"})
+
+(def max-per-event 400)
+
+(defn record
+  "Append occurrence o to log under [branch cursor], dropping writes that
+   changed nothing and anything on ignored ids; caps each event's list."
+  [log branch cursor ignored o]
+  (if (or (ignored (:id o)) (and (= :write (:kind o)) (= (:old o) (:new o))))
+    log
+    (update log [branch cursor] (fn [v] (let [v (or v [])] (if (< (count v) max-per-event) (conj v o) v))))))
+
+(defn- item [o]
+  (case (:kind o)
+    :event (str "#" (:id o) " " (name (get-in o [:event :type])) (when (:consumed o) " (consumed)"))
+    :signal (str "#" (:id o) " " (name (:signal o)) (when (seq (:args o)) (str " " (pr-str (:args o)))))
+    :write (str "#" (:id o) " " (name (:prop o)) ": " (pr-str (:old o)) " \u2192 " (pr-str (:new o)))
+    :render (str "#" (:root o) (if (:replaced o) " replaced" " reconciled") " " (pr-str (:stats o)))))
+
+(defn at
+  "{lane [text ...]} for cursor i (i >= 1 has an input) of state s."
+  [log s i]
+  (let [occ (get log [(:branch s) i] [])
+        before (when (pos? i) (d/observe (get-in s [:after (dec i)])))
+        after (d/observe (get-in s [:after i]))]
+    (merge {:input (if (pos? i) [(pr-str (get (:trace s) (dec i)))] [])
+            :transition (if (pos? i) (mapv #(str (name %) " changed") (rp/changed-keys before after)) [])}
+           (into {} (map (fn [k] [k (mapv item (filter #(= k (:kind %)) occ))])) [:event :signal :write :render]))))
+
+(defn counts
+  "[[lane count] ...] per cursor 0..n."
+  [log s]
+  (mapv #(update-vals (at log s %) count) (range (inc (count (:trace s))))))
+
+(defn commands
+  "Swimlane grid: rows are lanes, columns events; a cell's stroke width
+   grows with its item count; cursor column outlined."
+  [w h cs cursor]
+  (let [n (count cs) left 4 top 2 rh (/ (double (- h 4)) (count lanes))
+        cw (/ (double (- w 8)) (max 1 n)) x #(+ left (* cw %))]
+    (-> [[:background "#ffffff"]]
+        (into (map (fn [r] [:polyline "#e0e0e0" 1.0 [[left (+ top (* rh r))] [(x n) (+ top (* rh r))]]])) (range (inc (count lanes))))
+        (into (for [[i c] (map-indexed vector cs) [r lane] (map-indexed vector lanes)
+                    :let [k (get c lane 0)] :when (pos? k)
+                    :let [ym (+ top (* rh r) (/ rh 2.0))]]
+                [:polyline "#37474f" (min (- rh 2) (+ 2.0 (* 2 (cpp/std.log2 (double (inc k))))))
+                 [[(+ (x i) 1) ym] [(- (x (inc i)) 1) ym]]]))
+        (conj [:polyline "#1565c0" 1.5 [[(x cursor) top] [(x (inc cursor)) top] [(x (inc cursor)) (- h 2)]
+                                        [(x cursor) (- h 2)] [(x cursor) top]]]))))
+
+(defn cursor-at [w n x] (max 0 (min (dec n) (long (/ (- x 4) (/ (double (- w 8)) (max 1 n)))))))
+
+(defn text
+  "Rich text listing for cursor i."
+  [log s i]
+  (let [m (at log s i)]
+    (string/join "<br>"
+                 (for [k lanes :let [v (m k)]]
+                   (str "<b>" (lane-names k) "</b> (" (count v) "): "
+                        (string/join "; " (map #(string/replace % "<" "&lt;") (take 12 v)))
+                        (when (> (count v) 12) " \u2026"))))))

@@ -1,5 +1,5 @@
 (ns checks.workbench (:require [workbench.gesture :as g] [workbench.editor :as editor] [workbench.diff :as d]
-                               [workbench.goal :as goal] [workbench.capsule :as capsule] [workbench.landscape :as ls] [workbench.why :as why] [workbench.shrink :as shrink]
+                               [workbench.goal :as goal] [workbench.capsule :as capsule] [workbench.landscape :as ls] [workbench.why :as why] [workbench.shrink :as shrink] [workbench.lanes :as lanes]
                                [support.replay :as rp] [clojure.string :as string]
                                [domain.circles :as c] [checks.user :as u] [cljn-qt.core :as qt]))
 
@@ -329,6 +329,31 @@
           (assert (qt/get (:why ids) :visible))
           (assert (string/starts-with? (qt/get (:why ids) :text) "Draft circle 0:") (qt/get (:why ids) :text))
           (qt/set! (:show-why ids) :checked false)
+          ;; Native lanes: a scripted gesture's lanes match the observer stream.
+          (let [raw (atom [])]
+            (qt/observe! ::raw #(swap! raw conj %))
+            (qt/set! (:show-lanes ids) :checked true)
+            (let [n0 (count (:trace @state)) b (:branch @state)]
+              (u/press! draft 30 150 :left)
+              ;; Still grabbed: the click records move, then release. The
+              ;; press event and its writes belong to the event that ends it.
+              (let [n (count (:trace @state)) log @(:lane-log wb) occ (get log [b n])
+                    m (lanes/at log @state n)]
+                (assert (= :release (first (peek (:trace @state)))) (pr-str (:trace @state)))
+                (assert (< n0 n))
+                (assert (= ["[:release]"] (:input m)) (pr-str (:input m)))
+                (assert (seq (:transition m)) (pr-str (:transition m)))
+                (assert (some #(and (= :event (:kind %)) (= draft (:id %))) occ) (pr-str (map :kind occ)))
+                (assert (some #(and (= :write (:kind %)) (= (:status ids) (:id %))) occ) "status write in write lane")
+                (assert (every? #(some #{(dissoc % :seq :t-ns)} (map (fn [r] (dissoc r :seq :t-ns)) @raw)) occ)
+                        "every lane item was observed")
+                (assert (not-any? #(= (:lanes-text ids) (:id %)) occ) "own output ignored")
+                (assert (= (count (:write m)) (count (filter #(= :write (:kind %)) occ))))
+                (assert (= (count (:trace @state)) (dec (count (lanes/counts log @state)))))))
+            (qt/unobserve! ::raw)
+            (qt/set! (:show-lanes ids) :checked false)
+            (assert (not (qt/observing)) "no observers remain after closing lanes")
+            (u/click! (:end ids)))
           ;; Shrink: preview, then save as a new branch; the parent keeps its trace.
           (let [parent (:branch @state) parent-trace (:trace @state) n-branches (count (:lineage @state))]
             (qt/set! (:shrink-kind ids) :current-index 2)

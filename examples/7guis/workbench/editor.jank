@@ -1,6 +1,6 @@
 (ns workbench.editor
   (:require [workbench.gesture :as g] [workbench.diff :as d] [workbench.goal :as goal]
-            [workbench.capsule :as capsule] [workbench.landscape :as ls] [workbench.why :as why] [workbench.shrink :as shrink] [domain.circles :as c]
+            [workbench.capsule :as capsule] [workbench.landscape :as ls] [workbench.why :as why] [workbench.shrink :as shrink] [workbench.lanes :as lanes] [domain.circles :as c]
             [clojure.string :as string]
             [cljn-qt.core :as qt] [cljn-qt.paint :as paint] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
 
@@ -88,6 +88,11 @@ inline void warn(long long parent, char const *text) {
             [:QPushButton {:id :shrink :text "Shrink"}]
             [:QPushButton {:id :shrink-save :text "Save as branch" :enabled false}]]
            [:QLabel {:id :shrink-preview :word-wrap true :text-format :rich-text :visible false}]
+           [:QCheckBox {:id :show-lanes :text "Native lanes"
+                        :tool-tip "Record Qt events, signals, property writes and renders per input event (qt/observe!) while checked"}]
+           [:QWidget {:id :lanes-box :layout :hbox :visible false}
+            [:QLabel {:text "Input\nTransition\nQt events\nSignals\nWrites\nRenders" :alignment #{:align-right :align-top}}]]
+           [:QLabel {:id :lanes-text :visible false :word-wrap true :text-format :rich-text}]
            [:QCheckBox {:id :show-why :text "Why?" :tool-tip "Explain the selected (or first changed) circle at this event"}]
            [:QLabel {:id :why :visible false :word-wrap true :accessible-name "Explanation"
                      :text-interaction-flags #{:text-selectable-by-mouse}}]
@@ -133,6 +138,13 @@ inline void warn(long long parent, char const *text) {
                            :tool-tip "Bars: Saved and Draft differ. Ticks: press, release; cross: cancel. Box: current event."}
                           (:strip-box ids))
         _ (qt/add! (:strip-box ids) strip)
+        lane-log (atom {})
+        lanes-view (paint/make (fn [_ w h] (let [s @state]
+                                             (if (empty? (:trace s)) [[:background "#ffffff"]]
+                                               (lanes/commands w h (lanes/counts @lane-log s) (:cursor s)))))
+                               {:minimum-size {:width 260 :height 96} :accessible-name "Native lanes"}
+                               (:lanes-box ids))
+        _ (qt/add! (:lanes-box ids) lanes-view {:stretch 1})
         why-cache (atom nil)
         causes (fn [s] (let [k [(first (:before s)) (:trace s) (:saved s) (:draft s)]]
                          (if (= k (first @why-cache)) (second @why-cache)
@@ -203,6 +215,9 @@ inline void warn(long long parent, char const *text) {
                   (qt/set! (:landscape-labels ids) :text
                            (string/join "\n" (map #(str "x " (:sx %) " y " (:sy %)) (land-rules s))))
                   (when (qt/get (:show-why ids) :checked) (qt/set! (:why ids) :text (why-text s)))
+                  (when (qt/get (:show-lanes ids) :checked)
+                    (qt/set! (:lanes-text ids) :text (lanes/text @lane-log s (:cursor s)))
+                    (paint/update! lanes-view))
                   (qt/set-quiet! (:pin ids) :checked (boolean (some #{(:draft s)} @pinned)))
                   (paint/update! old) (paint/update! draft) (paint/update! strip) (paint/update! land))]
     (qt/on-event! draft :mouse-button-press
@@ -252,6 +267,30 @@ inline void warn(long long parent, char const *text) {
                    (swap! state (fn [s] (reduce g/record (g/fork (g/scrub s 0)) (:trace r)))))
                  (reset! result nil)
                  (qt/set! (:shrink-save ids) :enabled false))))
+    (let [ignored #{(:lanes-text ids) lanes-view (:show-lanes ids)}
+          inputs-at-last-event (atom 0)]
+      (qt/on! (:show-lanes ids) :toggled
+              (fn [on?]
+                (doseq [k [:lanes-box :lanes-text]] (qt/set! (ids k) :visible on?))
+                (if on?
+                  (do (reset! inputs-at-last-event (count (:trace @state)))
+                      (qt/observe! [::lanes root]
+                                   (fn [o]
+                                     (let [s @state n (count (:trace s))]
+                                       ;; Live end only; a Qt event counts when it recorded input.
+                                       (when (and (= (:cursor s) n)
+                                                  (or (not= :event (:kind o)) (> n @inputs-at-last-event)))
+                                         (swap! lane-log lanes/record (:branch s) n ignored o)
+                                         ;; The Qt event is reported after the render it caused.
+                                         (when (= :event (:kind o)) (qt/later! 0 #(render! @state))))
+                                       (when (= :event (:kind o)) (reset! inputs-at-last-event n))))))
+                  (qt/unobserve! [::lanes root]))
+                (render! @state))))
+    (qt/on-event! lanes-view :mouse-button-press
+                  (fn [{:keys [x]}]
+                    (let [n (inc (count (:trace @state)))]
+                      (swap! state g/scrub (lanes/cursor-at (qt/get lanes-view :width) n x))) true))
+    (qt/on-event! root :close (fn [_] (qt/unobserve! [::lanes root]) nil))
     (qt/on! (:show-why ids) :toggled (fn [on?] (qt/set! (:why ids) :visible on?) (render! @state)))
     (qt/on! (:pin ids) :toggled
             (fn [on?] (let [r (:draft @state)]
@@ -293,6 +332,6 @@ inline void warn(long long parent, char const *text) {
       (add-watch state ::render (fn [_ _ a b] (when-not (identical? a b) (render! b))))
       (render! @state) (qt/show! root)
       {:state state :root root :ids ids :draft draft :strip strip :overlay? overlay? :goal goal-state
-       :index #(index! @state) :load! load-into! :landscape land :pinned pinned :land-grid #(land-grid @state) :causes #(causes @state)})))
+       :index #(index! @state) :load! load-into! :landscape land :pinned pinned :land-grid #(land-grid @state) :causes #(causes @state) :lane-log lane-log :lanes-view lanes-view})))
 
 (defn -main [& _] (qt/run! open!))
