@@ -1,17 +1,17 @@
 (ns checks.workbench (:require [workbench.gesture :as g] [workbench.editor :as editor] [workbench.diff :as d]
-                               [workbench.goal :as goal]
+                               [workbench.goal :as goal] [workbench.capsule :as capsule]
                                [support.replay :as rp] [clojure.string :as string]
                                [domain.circles :as c] [checks.user :as u] [cljn-qt.core :as qt]))
 
 (defn- oracle! [s]
   (doseq [[policy cache] [[:saved :before] [:draft :after]]]
-    (assert (= (vec (reductions #(g/step (policy s) %1 %2) g/origin (:trace s))) (cache s))
+    (assert (= (vec (reductions #(g/step (policy s) %1 %2) (first (:before s)) (:trace s))) (cache s))
             (str "patched timeline differs from fresh replay at spacing " (policy s)))))
 
 (defn- fresh-divergences
   "Cursors where fresh replays under both rules observe differently."
   [s]
-  (let [fold #(rp/run (rp/fold-system g/origin (fn [h cmd] (g/step % h cmd)) (fn [_ _ h] (d/observe h)))
+  (let [fold #(rp/run (rp/fold-system (first (:before s)) (fn [h cmd] (g/step % h cmd)) (fn [_ _ h] (d/observe h)))
                       (:trace s))]
     (mapv (comp inc :step) (filter (comp seq :changed) (rp/compare-runs (fold (:saved s)) (fold (:draft s)))))))
 
@@ -30,7 +30,7 @@
    the groups cover exactly the rules in the grid that meet it."
   [s gl locked]
   (let [groups (goal/search s gl locked)
-        fresh (fn [r] (vec (reductions #(g/step r %1 %2) g/origin (:trace s))))
+        fresh (fn [r] (vec (reductions #(g/step r %1 %2) (first (:before s)) (:trace s))))
         grid (for [sx (if (:sx locked) [(:sx locked)] goal/axis-values)
                    sy (if (:sy locked) [(:sy locked)] goal/axis-values)] {:sx sx :sy sy})]
     (doseq [{:keys [rules observations changed]} groups r rules]
@@ -41,7 +41,38 @@
     (assert (apply distinct? nil (map :observations groups)) "groups differ")
     groups))
 
+(defn- message [f] (try (f) nil (catch cpp/jank.runtime.object_ref e (ex-message e))))
+
+(defn- capsule-check! []
+  (let [s0 (-> (reduce g/record g/initial [[:press 80 80] [:move 93 86] [:release]])
+               (g/patch {:sx 16 :sy 4})
+               (g/scrub 1) (g/record [:move 100 100]) (g/record [:release]) ; branch 1 forks at 1
+               (g/scrub 0) (g/patch 8)                                      ; branch 2 forks at 0
+               (g/switch-branch 1) (g/scrub 1))
+        text (capsule/write-string s0)
+        s1 (capsule/read-string* text)
+        c (capsule/->capsule s0)]
+    (assert (= 1 (:branch s0)))
+    (assert (= s0 s1) "round trip")
+    (doseq [b [0 1 2]] (oracle! (g/switch-branch s1 b)))
+    (assert (= [0 1 2] (map :id (get-in c [:branches 0 :events]))))
+    (assert (= [0 3 4] (map :id (get-in c [:branches 1 :events]))) (pr-str (get-in c [:branches 1 :events])))
+    (assert (= [] (get-in c [:branches 2 :events])))
+    ;; Another origin: histories start there.
+    (let [o (-> (g/start (c/press c/initial 30 40)) (g/record [:move 50 60]))]
+      (assert (= o (capsule/read-string* (capsule/write-string o))))
+      (oracle! o))
+    (assert (= "capsule: unsupported version 2, expected 1" (message #(capsule/->state (assoc c :version 2)))))
+    (assert (= "capsule: not readable EDN" (message #(capsule/read-string* "{:version"))))
+    (assert (= "capsule: bad event" (message #(capsule/->state (assoc-in c [:branches 0 :events 0 :cmd] [:jump 1 2])))))
+    (assert (= "capsule: branch prefix ids differ from parent"
+               (message #(capsule/->state (assoc-in c [:branches 1 :events 0 :id] 9)))))
+    (let [p "target/workbench-capsule-check.edn"]
+      (capsule/save! p s0)
+      (assert (= s0 (capsule/load! p))))))
+
 (defn -main [& _]
+  (capsule-check!)
   (let [trace [[:press 80 80] [:move 93 86] [:release] [:press 93 86] [:move 100 100] [:cancel]]]
     (doseq [n (range (inc (count trace))) spacing [1 2 8 16 64]]
       (let [s (g/patch (reduce g/record g/initial (take n trace)) spacing)

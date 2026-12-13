@@ -15,7 +15,7 @@
     (let [dist #(+ (* (- (:x %) x) (- (:x %) x)) (* (- (:y %) y) (- (:y %) y)))]
       {:event event :circle (:id (apply min-key dist cs)) :center [(long x) (long y)]})))
 
-(defn- replay [trace r] (vec (reductions #(g/step r %1 %2) g/origin trace)))
+(defn- replay [origin trace r] (vec (reductions #(g/step r %1 %2) origin trace)))
 
 (defn meets? [history {:keys [event circle center]}]
   (= (mapv double center) (some->> (centre (get history event) circle) (mapv double))))
@@ -30,7 +30,7 @@
         rules (for [sx (if (:sx locked) [(:sx locked)] axis-values)
                     sy (if (:sy locked) [(:sy locked)] axis-values)]
                 {:sx sx :sy sy})
-        hits (keep (fn [r] (let [h (replay trace r)]
+        hits (keep (fn [r] (let [h (replay (first before) trace r)]
                              (when (meets? h goal) [r (mapv d/observe (rest h))])))
                    rules)
         groups (reduce (fn [m [r obs]] (update m obs (fnil conj []) r)) {} hits)]

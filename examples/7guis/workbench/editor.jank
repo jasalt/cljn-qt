@@ -1,6 +1,20 @@
 (ns workbench.editor
-  (:require [workbench.gesture :as g] [workbench.diff :as d] [workbench.goal :as goal] [domain.circles :as c]
+  (:require [workbench.gesture :as g] [workbench.diff :as d] [workbench.goal :as goal]
+            [workbench.capsule :as capsule] [domain.circles :as c]
             [cljn-qt.core :as qt] [cljn-qt.paint :as paint] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
+
+(cpp/raw "#include <QFileDialog>
+#include <QMessageBox>
+namespace jqt_workbench {
+inline std::string ask_path(long long parent, bool save) {
+  auto *w = jqt::widget(parent);
+  auto f = QStringLiteral(\"Workbench capsule (*.edn)\");
+  auto p = save ? QFileDialog::getSaveFileName(w, QStringLiteral(\"Save capsule\"), QString(), f)
+                : QFileDialog::getOpenFileName(w, QStringLiteral(\"Load capsule\"), QString(), f);
+  if(save && !p.isEmpty() && !p.endsWith(QStringLiteral(\".edn\"))) p += QStringLiteral(\".edn\");
+  return p.toStdString(); }
+inline void warn(long long parent, char const *text) {
+  QMessageBox::warning(jqt::widget(parent), QStringLiteral(\"Workbench\"), QString::fromUtf8(text)); } }")
 
 (def strip-margin 8)
 
@@ -70,7 +84,9 @@
             [:QPushButton {:id :prev :text "Previous"}] [:QPushButton {:id :next :text "Next"}]
             [:QPushButton {:id :end :text "Live"}]
             [:QPushButton {:id :prev-div :text "Previous divergence"}]
-            [:QPushButton {:id :next-div :text "Next divergence"}]]])
+            [:QPushButton {:id :next-div :text "Next divergence"}]
+            [:QPushButton {:id :save :text "Save…" :tool-tip "Save all branches and rules as an EDN replay capsule"}]
+            [:QPushButton {:id :load :text "Load…"}]]])
         overlay? (atom false)
         ;; {:goal g :key [trace before locked] :groups [...]}
         goal-state (atom nil)
@@ -179,8 +195,20 @@
                   (fn [{:keys [x]}]
                     (swap! state (fn [s] (g/scrub s (strip-cursor (qt/get strip :width) (count (:trace s)) x)))) true))
     (qt/on! (:end ids) :clicked #(swap! state (fn [s] (g/scrub s (count (:trace s))))))
-    (add-watch state ::render (fn [_ _ a b] (when-not (identical? a b) (render! b))))
-    (render! @state) (qt/show! root)
-    {:state state :root root :ids ids :draft draft :strip strip :overlay? overlay? :goal goal-state :index #(index! @state)}))
+    (let [load-into! (fn [s]
+                       (reset! goal-state nil)
+                       (reset! shown-labels [])
+                       (n/with [box QComboBox (:branch ids)] (cpp/.blockSignals box true) (cpp/.clear box) (cpp/.blockSignals box false))
+                       (reset! state s))
+          try! (fn [f] (try (f) (catch cpp/jank.runtime.object_ref e
+                                  (cpp/jqt_workbench.warn root (str (or (ex-message e) (pr-str e)))))))]
+      (qt/on! (:save ids) :clicked
+              #(let [p (cpp/jqt_workbench.ask_path root true)] (when (seq p) (try! (fn [] (capsule/save! p @state))))))
+      (qt/on! (:load ids) :clicked
+              #(let [p (cpp/jqt_workbench.ask_path root false)] (when (seq p) (try! (fn [] (load-into! (capsule/load! p)))))))
+      (add-watch state ::render (fn [_ _ a b] (when-not (identical? a b) (render! b))))
+      (render! @state) (qt/show! root)
+      {:state state :root root :ids ids :draft draft :strip strip :overlay? overlay? :goal goal-state
+       :index #(index! @state) :load! load-into!})))
 
 (defn -main [& _] (qt/run! open!))

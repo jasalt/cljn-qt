@@ -1,0 +1,101 @@
+(ns workbench.capsule
+  "A replay capsule: everything needed to rebuild a workbench session,
+   with no cached histories. Version 1:
+
+     {:version 1
+      :origin  <circles history state before event 1>
+      :active  <branch id>
+      :lineage [nil [parent-branch fork-event] ...]
+      :branches {id {:saved rule :draft rule :cursor n
+                     :events [{:id n :cmd [op x y]} ...]}}}
+
+   Event ids are stable within a capsule: a branch keeps its parent's ids
+   for the shared prefix and numbers its own events after the parent's
+   largest id. Histories are recomputed by a fresh fold on load."
+  (:require [workbench.gesture :as g]))
+
+(def version 1)
+
+(defn- events->ids
+  "Stable ids for each branch's events: shared prefixes keep their
+   parent's ids, new events get ids past every id already used."
+  [lineage traces]
+  (loop [b 0 next-id 0 acc {}]
+    (if (= b (count lineage))
+      acc
+      (let [[parent fork] (get lineage b)
+            inherited (if parent (subvec (get acc parent) 0 fork) [])
+            own (- (count (get traces b)) (count inherited))
+            ids (into inherited (range next-id (+ next-id own)))]
+        (recur (inc b) (+ next-id own) (assoc acc b ids))))))
+
+(defn- timelines
+  "{branch timeline} for the active and parked branches of state s."
+  [s]
+  (assoc (:parked s) (:branch s) (select-keys s g/timeline-keys)))
+
+(defn ->capsule [s]
+  (let [ts (timelines s)
+        ids (events->ids (:lineage s) (update-vals ts :trace))]
+    {:version version
+     :origin (first (:before s))
+     :active (:branch s)
+     :lineage (:lineage s)
+     :branches (into {} (map (fn [[b t]]
+                               [b {:saved (:saved t) :draft (:draft t) :cursor (:cursor t)
+                                   :events (mapv (fn [id cmd] {:id id :cmd cmd}) (get ids b) (:trace t))}]))
+                     ts)}))
+
+(defn- fold [origin rule trace] (vec (reductions #(g/step rule %1 %2) origin trace)))
+
+(defn- check! [ok msg data] (when-not ok (throw (ex-info (str "capsule: " msg) data))))
+
+(defn validate!
+  "Throw ex-info naming the first problem, or return c."
+  [c]
+  (check! (map? c) "not a map" {})
+  (check! (= version (:version c)) (str "unsupported version " (pr-str (:version c)) ", expected " version) {:version (:version c)})
+  (let [{:keys [origin lineage branches active]} c]
+    (check! (map? origin) "missing :origin" {})
+    (check! (and (vector? lineage) (seq lineage) (nil? (first lineage))) "bad :lineage" {:lineage lineage})
+    (check! (= (set (range (count lineage))) (set (keys branches))) "branches don't match lineage" {:branches (keys branches)})
+    (check! (contains? branches active) "bad :active" {:active active})
+    (doseq [[b {:keys [saved draft cursor events]}] branches]
+      (g/rule saved) (g/rule draft)
+      (check! (and (integer? cursor) (<= 0 cursor (count events))) "bad :cursor" {:branch b :cursor cursor})
+      (check! (every? #(and (#{:press :move :release :cancel} (first (:cmd %)))
+                            (if (#{:press :move} (first (:cmd %)))
+                              (and (= 3 (count (:cmd %))) (every? number? (rest (:cmd %))))
+                              (= 1 (count (:cmd %)))))
+                      events)
+              "bad event" {:branch b})
+      (when-let [[parent fork] (get lineage b)]
+        (check! (= (take fork (map :id (get-in branches [parent :events]))) (take fork (map :id events)))
+                "branch prefix ids differ from parent" {:branch b :parent parent})))
+    c))
+
+(defn ->state
+  "A workbench state from capsule c, every history a fresh fold."
+  [c]
+  (validate! c)
+  (let [{:keys [origin active lineage branches]} c
+        timeline (fn [{:keys [saved draft cursor events]}]
+                   (let [trace (mapv :cmd events)]
+                     {:saved saved :draft draft :trace trace :cursor cursor
+                      :before (fold origin saved trace) :after (fold origin draft trace)}))]
+    (merge (timeline (branches active))
+           {:branch active :lineage lineage
+            :parked (into {} (map (fn [[b t]] [b (timeline t)])) (dissoc branches active))})))
+
+(defn write-string [s] (pr-str (->capsule s)))
+
+(defn read-string*
+  "Parse capsule text; ex-info with a readable message on failure."
+  [text]
+  (let [c (try (read-string text)
+               (catch :default _ ::unreadable))]
+    (check! (not= ::unreadable c) "not readable EDN" {})
+    (->state c)))
+
+(defn save! [path s] (spit path (write-string s)) path)
+(defn load! [path] (read-string* (slurp path)))

@@ -3,9 +3,14 @@
    Entry i in each history is the state after i raw commands."
   (:require [domain.circles :as c]))
 
-(def origin (c/press c/initial 80 80))
-(def initial {:saved {:sx 1 :sy 1} :draft {:sx 1 :sy 1} :trace [] :before [origin] :after [origin] :cursor 0
-              :branch 0 :lineage [nil] :parked {}})
+(defn start
+  "A session with no events whose histories begin at origin, a circles
+   history state."
+  [origin]
+  {:saved {:sx 1 :sy 1} :draft {:sx 1 :sy 1} :trace [] :before [origin] :after [origin] :cursor 0
+   :branch 0 :lineage [nil] :parked {}})
+
+(def initial (start (c/press c/initial 80 80)))
 
 (def timeline-keys [:saved :draft :trace :before :after :cursor])
 
