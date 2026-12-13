@@ -7,7 +7,11 @@
    configurations start with filled memos. Every final value is compared
    with domain.cells/recompute-all. A difference counts only when the
    interquartile ranges are disjoint: single runs of 5-10x the median
-   (garbage collection, likely) make min/max ranges always overlap. Not a
+   (garbage collection, likely) make min/max ranges always overlap.
+   Limitations: every formula is one cheap operation, so an evaluation
+   costs about what a memo lookup does, and history's saved evaluations
+   barely show in time; and every edit changes every downstream value, so
+   early cutoff (verified) never fires. Timings are JIT. Not a
    check; run it by hand:
      examples/7guis/run bench.cells-memo"
   (:require [domain.cells :as c] [domain.cells-pull :as p] [bench.cells :as b]
