@@ -2,6 +2,9 @@
 
 Compare ways to express the [same seven tasks in 7GUIs](https://eugenkiss.github.io/7guis/tasks) with ClojureNative and QT. All run in the `handles/` style; Counter, Temperature Converter, Flight Booker, Timer and CRUD also run in the `mounted/` style. Five tasks have a `reactive/` experiment that changes, and Cells also has a pull-based version.
 
+<img width="1540" height="1895" alt="7guis-cljn-qt" src="https://github.com/user-attachments/assets/412e8c3c-7bcc-4ec6-98b7-61e5433f5511" />
+
+
 Some supplemental examples that aren't part of the seven tasks live in [`examples/experimental`](../experimental/README.md), and also earlier simple examples at [`examples/cljn_qt`](../cljn_qt/).
 
 ## Run
