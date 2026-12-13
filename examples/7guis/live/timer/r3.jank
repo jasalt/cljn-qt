@@ -1,0 +1,30 @@
+(ns live.timer.r3
+  "Revision 3, a unit change: state in whole milliseconds. The keys are
+   renamed (:elapsed-ms, :duration-ms) so an old number can't survive with
+   a new meaning; migrate converts explicitly (Bärenz's automatic
+   migration matches by name and would keep 1.3 as 1.3 ms)."
+  (:require [domain.timer :as timer] [cljn-qt.core :as qt]))
+
+(defn- ->s [{:keys [elapsed-ms duration-ms]}] {:elapsed (/ elapsed-ms 1000.0) :duration (/ duration-ms 1000.0)})
+(defn- ->ms [{:keys [elapsed duration]}] {:elapsed-ms (long (* 1000 elapsed)) :duration-ms (long (* 1000 duration))})
+
+(defn migrate [s] (->ms s))
+(defn valid? [{:keys [elapsed-ms duration-ms] :as s}]
+  (and (= #{:elapsed-ms :duration-ms} (set (keys s))) (int? elapsed-ms) (int? duration-ms)
+       (<= 0 elapsed-ms duration-ms)))
+(defn tick [s dt]
+  (let [{:keys [duration-ms elapsed-ms]} s]
+    (if (< elapsed-ms duration-ms) (assoc s :elapsed-ms (min duration-ms (+ elapsed-ms (long (* 1000 dt))))) s)))
+
+(defn view [state]
+  (let [s @state sec (->s s)]
+    [:QWidget {:layout :vbox :window-title "Timer"}
+     [:QProgressBar {:object-name "gauge" :minimum 0 :maximum 1000 :text-visible false
+                     :value (long (* 1000 (timer/progress sec)))}]
+     [:QLabel {:object-name "elapsed" :text (timer/label sec)}]
+     [:QSlider {:object-name "duration" :orientation :horizontal :minimum 0
+                :maximum (timer/->slider timer/max-duration)
+                :value (timer/->slider (:duration sec))
+                :on {:value-changed #(swap! state assoc :duration-ms (* 100 %))}}]
+     [:QPushButton {:object-name "reset" :text "Reset" :on {:clicked #(swap! state assoc :elapsed-ms 0)}}]
+     [:QLabel {:key :ms :object-name "elapsed-ms" :text (str (:elapsed-ms s) " ms")}]]))

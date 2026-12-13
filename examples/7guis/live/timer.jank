@@ -1,0 +1,83 @@
+(ns live.timer
+  "Live-revision pilot (issue #6) on the mounted Timer. The host owns what
+   must survive a code change and holds no code of its own:
+
+     state     a defonce atom of plain data (no fns, checked on upgrade)
+     revision  a defonce atom holding the *symbol* of the revision
+               namespace in charge, e.g. live.timer.r1
+     the window, its mount and its QTimer, created once
+
+   The mount's view and the ticker call through the revision symbol on
+   every call, so nothing old stays reachable as a fn value after an
+   upgrade: no stale closures (Burckhardt et al.). A revision namespace
+   provides view, tick (state, seconds -> state), valid? and migrate (the
+   previous revision's state -> this one's).
+
+   upgrade! is transactional: it loads the revision, migrates a copy of the
+   live state, checks it, and only then swaps state and revision together,
+   on the GUI thread, so no tick or click sees one without the other.
+   Events after the swap are handled by the new code; none are queued
+   across it (ticks are timer callbacks, not stored events)."
+  (:require [support.clock :refer [now-seconds]] [live.timer.r1]
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
+
+(defonce state (atom nil))
+(defonce revision (atom 'live.timer.r1))
+(defonce host (atom nil))                 ; {:mount :ticker}: infrastructure
+
+(defn- rev [sym]
+  (or (some-> (ns-resolve (find-ns @revision) sym) deref)
+      (throw (ex-info "live.timer: revision lacks a var" {:revision @revision :var sym}))))
+
+(defn- fns-in
+  "Paths to function values inside x."
+  [x]
+  (cond (fn? x) [[]]
+        (map? x) (for [[k v] x p (fns-in v)] (into [k] p))
+        (coll? x) (for [[i v] (map-indexed vector x) p (fns-in v)] (into [i] p))
+        :else []))
+
+(defn open!
+  "The window, created on first call. Later calls return the same mount:
+   re-evaluating this namespace doesn't open a second window."
+  []
+  (or (when-let [{:keys [mount]} @host] (when (qt/alive? (ui/root mount)) mount))
+      (let [_ (when (nil? @state) (reset! state ((rev 'initial))))
+            mount (ui/mount! nil #((rev 'view) state) {:watch [state]})
+            ticker (qt/make :QTimer {:interval 100 :object-name "ticker"} (ui/root mount))
+            last (atom (now-seconds))]
+        (qt/on! ticker :timeout
+                (fn [] (let [t (now-seconds) dt (- t @last)]
+                         (reset! last t)
+                         (swap! state #((rev 'tick) % dt)))))
+        (n/with [t QTimer ticker] (cpp/.start t))
+        (reset! host {:mount mount :ticker ticker})
+        (qt/show! (ui/root mount))
+        mount)))
+
+(defn upgrade!
+  "Move to revision namespace new-rev. Returns {:ok rev} or
+   {:rejected reason ...} with state and revision unchanged."
+  [new-rev]
+  (require new-rev)
+  (qt/gui
+    #(let [migrate @(ns-resolve (find-ns new-rev) 'migrate)
+           valid? @(ns-resolve (find-ns new-rev) 'valid?)
+           old @state
+           copy (try (migrate old) (catch cpp/jank.runtime.object_ref e {::failed (str e)}))
+           problem (cond (::failed copy) {:rejected :migration-threw :error (::failed copy)}
+                         (seq (fns-in copy)) {:rejected :fn-in-state :paths (vec (fns-in copy))}
+                         (not (valid? copy)) {:rejected :invalid :state copy})]
+       (or problem
+           (do (reset! revision new-rev)
+               (reset! state copy)       ; the watch renders with the new view
+               {:ok new-rev})))))
+
+(defn close! []
+  (when-let [{:keys [mount]} @host]
+    (ui/unmount! mount)
+    (reset! host nil)))
+
+(defn -main [& _]
+  (try (qt/run! open!)
+       (finally (close!))))

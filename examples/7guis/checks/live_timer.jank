@@ -1,0 +1,65 @@
+(ns checks.live-timer
+  "Issue #6 pilot. While the Timer runs: upgrade to a revision that adds a
+   label (r2), then to one that changes units with an explicit migration
+   (r3). Window, QTimer and widget identity survive; elapsed keeps its
+   meaning; the clock keeps running under the new tick; a revision that
+   puts a fn in the state, or a migration that renames without converting,
+   is refused with state and code unchanged. Also: re-opening returns the
+   same window, and the state atom holds no fns."
+  (:require [live.timer :as live] [checks.user :as u] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+
+(defn- text [root n] (qt/get (u/find! root n) :text))
+(defn- seconds [root] (parse-double (re-find #"[\d.]+" (text root "elapsed"))))
+
+(defn -main [& _]
+  (u/run-check! "Live revision: mounted Timer"
+    (fn [done]
+      (let [mount (live/open!)
+            root (ui/root mount)
+            ticker (u/find! root "ticker")
+            seen (atom {})]
+        (assert (identical? mount (live/open!)) "open! is idempotent")
+        (u/steps! 300
+          [;; r1 running.
+           #(do (assert (pos? (seconds root)))
+                (assert (nil? (qt/find root "elapsed-ms")))
+                (swap! seen assoc :slider (u/find! root "duration") :before-r2 (:elapsed @live/state)))
+           ;; r2: a view change, same state.
+           #(let [before (:elapsed @live/state)
+                  r (live/upgrade! 'live.timer.r2)]
+              (assert (= {:ok 'live.timer.r2} r) (pr-str r))
+              (assert (<= before (:elapsed @live/state)) "elapsed survives"))
+           #(do (assert (some? (qt/find root "elapsed-ms")) "new label appears")
+                (assert (= (:slider @seen) (u/find! root "duration")) "existing widgets keep identity")
+                (assert (qt/alive? ticker))
+                (assert (< (:before-r2 @seen) (:elapsed @live/state)) "still ticking under r2"))
+           ;; A revision whose migration puts a fn in the state is refused.
+           #(let [before @live/state
+                  r (live/upgrade! 'live.timer.r-bad)]
+              (assert (= :fn-in-state (:rejected r)) (pr-str r))
+              (assert (= [[:format]] (:paths r)))
+              (assert (= 'live.timer.r2 @live/revision))
+              (assert (empty? (filter fn? (vals @live/state)))))
+           ;; Renaming keys without converting units: rejected by valid?.
+           #(let [r (live/upgrade! 'live.timer.r3-naive)]
+              (assert (= :invalid (:rejected r)) (pr-str r))
+              (assert (= 'live.timer.r2 @live/revision))
+              (assert (contains? @live/state :elapsed)))
+           ;; r3: explicit seconds -> milliseconds.
+           #(let [s (:elapsed @live/state)
+                  r (live/upgrade! 'live.timer.r3)
+                  ms (:elapsed-ms @live/state)]
+              (assert (= {:ok 'live.timer.r3} r) (pr-str r))
+              (assert (= (long (* 1000 s)) ms) (pr-str [s ms]))
+              (swap! seen assoc :ms ms))
+           #(do (assert (< (:ms @seen) (:elapsed-ms @live/state)) "ticking in ms under r3")
+                ;; A tick may land between the last render and now: render first.
+                (ui/render! mount)
+                (assert (= (str (:elapsed-ms @live/state) " ms") (text root "elapsed-ms")))
+                (assert (= (:slider @seen) (u/find! root "duration")))
+                (assert (= ticker (u/find! root "ticker")))
+                ;; The slider writes the new shape.
+                (u/drag! (u/find! root "duration") 50)
+                (assert (= 5000 (:duration-ms @live/state)))
+                (println "   state after r3:" (pr-str @live/state)))]
+          #(do (live/close!) (done)))))))

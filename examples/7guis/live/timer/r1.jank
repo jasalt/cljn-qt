@@ -1,0 +1,9 @@
+(ns live.timer.r1
+  "Revision 1: mounted.timer's view over domain.timer, seconds."
+  (:require [domain.timer :as timer] [mounted.timer :as m]))
+
+(defn initial [] timer/initial)
+(def view m/view)
+(defn tick [s dt] (timer/tick s dt))
+(defn valid? [{:keys [elapsed duration]}] (and (number? elapsed) (number? duration) (<= 0 elapsed duration)))
+(defn migrate [s] s)

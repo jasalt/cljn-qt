@@ -1,0 +1,10 @@
+(ns live.timer.r-bad
+  "A revision the host must refuse: migrate puts a function in the state
+   (a formatter), which would keep this revision's code reachable after
+   the next upgrade."
+  (:require [live.timer.r2 :as r2]))
+
+(defn migrate [s] (assoc s :format (fn [x] (str x " s"))))
+(def valid? (constantly true))
+(def view r2/view)
+(def tick r2/tick)
