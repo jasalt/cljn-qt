@@ -1,6 +1,6 @@
 # Constraints: Resize, QuickPlan and Agenda (#5)
 
-Multi-way dataflow constraints, outside 7GUIs: the image-resize dialog of Haveraaen & Järvi in `handles/` and `mounted/` styles, a weakest-stay planner checked on Liland's scenario, and a day agenda whose constraint system changes shape. The Agenda also carries the second consumer of the identified graphical fragments experiment (`reactive.agenda-fragments`; the Circle Drawer half and the shared notes stay in [7GUIs](../../7guis/README.md#task-notes)). Moved out of `examples/7guis` because none of it is one of the seven tasks.
+Multi-way dataflow constraints, outside 7GUIs: the image-resize dialog of Haveraaen & Järvi in `handles/` and `mounted/` styles, a weakest-stay planner checked on Liland's scenario, and a day agenda whose constraint system changes shape. The Agenda also carries the second consumer of the identified graphical fragments experiment (`reactive.agenda-fragments`; the Circle Drawer half and the shared notes stay in [7GUIs](../../7guis/notes/circle-drawer.md#identified-graphical-fragments)).
 
 ```sh
 devenv shell

@@ -1,3 +1,5 @@
+# Suggested supplemental examples
+
 > **Tracked in beads:** epic `cljn-qt-cpl` (children `.1`–`.8`; parked ones deferred with their gates). This document keeps the rationale; status lives in `bd`.
 
 The most valuable new examples are ones that introduce a **new experimental variable** missing from 7GUIs: overlapping asynchronous work, multiple editable projections, rich graphical identity, debugging across revisions, or enough scale to make incremental/native designs measurable.
@@ -61,7 +63,7 @@ A combined Flight + Timer + reload task was considered for multi-channel schedul
 
 ### 2. Loa Circle, followed by the graphical Agenda
 
-The existing [Loa prompt](../7guis/todo-loa.md) targets a real gap: **identified graphical projections and reverse mapping**, rather than another gesture machine.
+The Loa example ([notes](../7guis/notes/circle-drawer.md#identified-graphical-fragments)) targets a real gap: **identified graphical projections and reverse mapping**, rather than another gesture machine.
 
 Compare:
 
@@ -84,7 +86,7 @@ Decisive checks:
 
 ### 3. Two-view partial-state task editor
 
-The proposed [partial-state example](partial-state/todo.md) introduces something current CRUD deliberately does not: **simultaneous edits to multiple projections**.
+The proposed [partial-state example](partial-state/README.md) introduces something current CRUD deliberately does not: **simultaneous edits to multiple projections**.
 
 Compare:
 

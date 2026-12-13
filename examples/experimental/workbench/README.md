@@ -1,6 +1,6 @@
 # Editable gesture workbench
 
-An example-local editor over Circle Drawer gestures (beads `cljn-qt-d5r`): Saved and Draft snapping rules applied to one recorded input, with branching, scrubbing and explanations. It builds on the 7GUIs Circle Drawer domain and the [read-only replay pilot](../replay/README.md), but it is not a 7GUIs task, so it lives here.
+An example-local editor over Circle Drawer gestures (beads `cljn-qt-d5r`): Saved and Draft snapping rules applied to one recorded input, with branching, scrubbing and explanations. It builds on the 7GUIs Circle Drawer domain and the [read-only replay pilot](../replay/README.md). It is a self-contained experiment.
 
 ```sh
 devenv shell

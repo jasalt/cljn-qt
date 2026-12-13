@@ -1,6 +1,6 @@
 # Partial-state update intentions across two editable views
 
-Beads `cljn-qt-cpl.3`, [prompt](todo.md), after Matsuda, Nguyen & Wang, *Lenses for Partially-Specified States* (2026, [arXiv:2601.04573](https://arxiv.org/abs/2601.04573)).
+Beads `cljn-qt-cpl.3`, after Matsuda, Nguyen & Wang, *Lenses for Partially-Specified States* (2026, [arXiv:2601.04573](https://arxiv.org/abs/2601.04573)).
 
 ## The question
 

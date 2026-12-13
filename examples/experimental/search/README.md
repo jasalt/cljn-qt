@@ -1,6 +1,6 @@
 # Search as you type with overlapping native work
 
-Beads `cljn-qt-cpl.1`, [prompt](todo.md), from [the supplemental suggestion](../suggested-supplemental-examples-for-7guis.md) §1. Moved out of `examples/7guis` because it is not one of the seven tasks.
+Beads `cljn-qt-cpl.1`, from [the supplemental suggestion](../suggestions.md) §1.
 
 ```sh
 devenv shell
@@ -12,7 +12,7 @@ examples/experimental/search/run search.latest
 
 Shared code is copied, not imported, so the experiment doesn't depend on 7GUIs: `support.trace`, `support.clock` and `support.effects` (the owned effect runner) are copies of the 7GUIs versions, and `support.user` holds the run/step helpers. User input comes from `cljn-qt.test`.
 
-**Search as you type** (beads `cljn-qt-cpl.1`, [prompt](todo.md); [`domain.search`](domain/search.jank), [`support.dictionary`](support/dictionary.jank), [`search/`](search), [`checks.search`](checks/search.jank)). Async Flight refuses a second request. Here one window holds a debounce timer and several lookups at once. A lookup scans 50,000 generated words in C++, with configurable latency and failure, an optional gate per request so a check orders the replies, and two worker variants: one C++ call that ignores cancellation, and a cooperative loop that checks `cancelled?` between eight chunks and reports progress.
+**Search as you type** (beads `cljn-qt-cpl.1`; [`domain.search`](domain/search.jank), [`support.dictionary`](support/dictionary.jank), [`search/`](search), [`checks.search`](checks/search.jank)). Async Flight refuses a second request. Here one window holds a debounce timer and several lookups at once. A lookup scans 50,000 generated words in C++, with configurable latency and failure, an optional gate per request so a check orders the replies, and two worker variants: one C++ call that ignores cancellation, and a cooperative loop that checks `cancelled?` between eight chunks and reports progress.
 
 The domain decides what is requested and what is shown, so the wirings differ only in how requests run and stop. `[:edit text]` starts a new debounce generation, and `[:fire g]` issues a request only for the current generation. Two delivery policies:
 - **Latest only:** an edit abandons outstanding requests for other queries, and a reply is shown only if it is newer than the one shown.

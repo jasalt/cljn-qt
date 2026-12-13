@@ -75,6 +75,11 @@ with a cljn-qt patch editor, is a complete example (`devenv.nix`,
 Sources are in [`examples/cljn_qt`](examples/cljn_qt); every example also
 runs standalone with `./run`.
 
+Larger research examples, with offscreen checks and notes:
+[7GUIs](examples/7guis/README.md) compares styles on the seven 7GUIs
+tasks, and [experimental](examples/experimental/README.md) holds
+single-question experiments beyond them.
+
 ## Documentation
 
 API guides in [`docs/qt-api`](docs/qt-api):

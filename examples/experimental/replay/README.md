@@ -1,6 +1,6 @@
 # Read-only replay pilot
 
-A fault's trace replayed before and after its fix, with the first changed observation and both observations of any step (beads `cljn-qt-cpl.4`). It isn't a 7GUIs task, so it lives here, but its fault corpus is: Circle Drawer, CRUD, Cells and Flight mutants replayed through the 7GUIs domains and windows. The `run` script therefore puts `examples/7guis` on the module path instead of copying about 1,700 lines of tasks and checks.
+A fault's trace replayed before and after its fix, with the first changed observation and both observations of any step (beads `cljn-qt-cpl.4`). Its fault corpus comes from 7GUIs: Circle Drawer, CRUD, Cells and Flight mutants replayed through the 7GUIs domains and windows. The `run` script therefore puts `examples/7guis` on the module path instead of copying about 1,700 lines of tasks and checks.
 
 ```sh
 devenv shell
@@ -10,7 +10,7 @@ examples/experimental/replay/run checks          # offscreen
 
 The [editable gesture workbench](../workbench/README.md) is the follow-up, with its own copy of `support.replay`.
 
-Beads `cljn-qt-cpl.4`; [suggested supplemental examples §4](../suggested-supplemental-examples-for-7guis.md). [`support.replay`](support/replay.jank) (63 lines) replays one trace through two systems, before and after a fix. Each run gives one observation per command, and the comparison reports the first changed observation. Filters by command and observation key are views over the compared rows: the recorders aren't changed, and filtering never replays. [`support.replay-faults`](support/replay_faults.jank) (165 lines) holds 10 faults the checks already catch:
+Beads `cljn-qt-cpl.4`; [suggested supplemental examples §4](../suggestions.md). [`support.replay`](support/replay.jank) (63 lines) replays one trace through two systems, before and after a fix. Each run gives one observation per command, and the comparison reports the first changed observation. Filters by command and observation key are views over the compared rows: the recorders aren't changed, and filtering never replays. [`support.replay-faults`](support/replay_faults.jank) (165 lines) holds 10 faults the checks already catch:
 - the six Circle Drawer command mutants (bounded undo and Escape-commits-preview get their own short traces, since the prefix doesn't reach them);
 - two CRUD notification mutants, replayed through `mounted.crud` windows;
 - the `cells-pull` shallow-dirty control;

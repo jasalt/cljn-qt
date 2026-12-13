@@ -1,6 +1,6 @@
 # Cancellation isolation with real tasks (#3)
 
-A `cljn-qt.task` check, not a GUI example: two owners start native work that ignores cancellation, and one is cancelled while its work runs or while its delivery is queued. Moved out of `examples/7guis` because it uses none of the seven tasks.
+A `cljn-qt.task` check, not a GUI example: two owners start native work that ignores cancellation, and one is cancelled while its work runs or while its delivery is queued.
 
 ```sh
 devenv shell

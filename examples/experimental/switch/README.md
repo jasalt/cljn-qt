@@ -1,6 +1,6 @@
 # Switch: reset, pause, history (#10)
 
-Czaplicki's switchable counters, outside 7GUIs: one propagation decision (where a switched-out counter's count lives) changed in a `handles/` and a `mounted/` baseline. Moved out of `examples/7guis` because it is not one of the seven tasks.
+Czaplicki's switchable counters, outside 7GUIs: one propagation decision (where a switched-out counter's count lives) changed in a `handles/` and a `mounted/` baseline.
 
 ```sh
 devenv shell

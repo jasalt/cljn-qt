@@ -17,4 +17,4 @@ READMEs and proposals cite these as "#N". Their open remainders are now beads:
 | [#9](9.md) circle drag | closed | optional scenarios: `cljn-qt-8a1` |
 | [#10](10.md) switchable counters | closed | — |
 
-The supplemental examples (`cljn-qt-cpl` and children) come from [`examples/experimental/suggested-supplemental-examples-for-7guis.md`](../../examples/experimental/suggested-supplemental-examples-for-7guis.md).
+The supplemental examples (`cljn-qt-cpl` and children) come from [`examples/experimental/suggestions.md`](../../examples/experimental/suggestions.md).
