@@ -1,6 +1,6 @@
 (ns workbench.editor
   (:require [workbench.gesture :as g] [workbench.diff :as d] [workbench.goal :as goal]
-            [workbench.capsule :as capsule] [workbench.landscape :as ls] [domain.circles :as c]
+            [workbench.capsule :as capsule] [workbench.landscape :as ls] [workbench.why :as why] [domain.circles :as c]
             [clojure.string :as string]
             [cljn-qt.core :as qt] [cljn-qt.paint :as paint] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
 
@@ -82,6 +82,9 @@ inline void warn(long long parent, char const *text) {
             [:QLabel {:id :landscape-labels :alignment #{:align-right :align-top}}]]
            [:QLabel {:id :status}]
            [:QLabel {:id :delta :accessible-name "Difference at this event"}]
+           [:QCheckBox {:id :show-why :text "Why?" :tool-tip "Explain the selected (or first changed) circle at this event"}]
+           [:QLabel {:id :why :visible false :word-wrap true :accessible-name "Explanation"
+                     :text-interaction-flags #{:text-selectable-by-mouse}}]
            [:QWidget {:id :strip-box :layout :vbox}]
            [:QSlider {:id :position :orientation :horizontal :minimum 0 :maximum 0
                       :accessible-name "Event position"}]
@@ -124,6 +127,18 @@ inline void warn(long long parent, char const *text) {
                            :tool-tip "Bars: Saved and Draft differ. Ticks: press, release; cross: cancel. Box: current event."}
                           (:strip-box ids))
         _ (qt/add! (:strip-box ids) strip)
+        why-cache (atom nil)
+        causes (fn [s] (let [k [(first (:before s)) (:trace s) (:saved s) (:draft s)]]
+                         (if (= k (first @why-cache)) (second @why-cache)
+                           (let [v [(why/causes (:saved s) (first (:before s)) (:trace s))
+                                    (why/causes (:draft s) (first (:before s)) (:trace s))]]
+                             (reset! why-cache [k v]) v))))
+        why-target (fn [s] (let [i (:cursor s) h (get-in s [:after i])
+                                 ds (d/circle-deltas (d/observe (get-in s [:before i])) (d/observe h))]
+                             (or (:selected h) (:id (first ds)) (:id (first (c/circles h))))))
+        why-text (fn [s] (if-let [id (why-target s)]
+                           (let [[sc dc] (causes s)] (why/text (why/why-not sc dc (:cursor s) id)))
+                           "No circles."))
         pinned (atom [])
         land-cache (atom {})
         land-rules #(ls/rows @pinned (:draft %))
@@ -181,6 +196,7 @@ inline void warn(long long parent, char const *text) {
                                               " over the whole trace (" (reduce + (map (comp count :rules) groups)) " rules)."))))
                   (qt/set! (:landscape-labels ids) :text
                            (string/join "\n" (map #(str "x " (:sx %) " y " (:sy %)) (land-rules s))))
+                  (when (qt/get (:show-why ids) :checked) (qt/set! (:why ids) :text (why-text s)))
                   (qt/set-quiet! (:pin ids) :checked (boolean (some #{(:draft s)} @pinned)))
                   (paint/update! old) (paint/update! draft) (paint/update! strip) (paint/update! land))]
     (qt/on-event! draft :mouse-button-press
@@ -205,6 +221,7 @@ inline void warn(long long parent, char const *text) {
     (qt/on! (:accept ids) :clicked #(swap! state g/accept))
     (qt/on! (:show-landscape ids) :toggled
             (fn [on?] (qt/set! (:landscape-box ids) :visible on?) (qt/set! (:pin ids) :visible on?) (render! @state)))
+    (qt/on! (:show-why ids) :toggled (fn [on?] (qt/set! (:why ids) :visible on?) (render! @state)))
     (qt/on! (:pin ids) :toggled
             (fn [on?] (let [r (:draft @state)]
                         (swap! pinned (fn [p] (if on? (vec (take 3 (distinct (cons r p)))) (filterv #(not= r %) p))))
@@ -245,6 +262,6 @@ inline void warn(long long parent, char const *text) {
       (add-watch state ::render (fn [_ _ a b] (when-not (identical? a b) (render! b))))
       (render! @state) (qt/show! root)
       {:state state :root root :ids ids :draft draft :strip strip :overlay? overlay? :goal goal-state
-       :index #(index! @state) :load! load-into! :landscape land :pinned pinned :land-grid #(land-grid @state)})))
+       :index #(index! @state) :load! load-into! :landscape land :pinned pinned :land-grid #(land-grid @state) :causes #(causes @state)})))
 
 (defn -main [& _] (qt/run! open!))

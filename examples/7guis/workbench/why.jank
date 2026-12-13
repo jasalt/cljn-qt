@@ -1,0 +1,100 @@
+(ns workbench.why
+  "Derivation records: for every cursor, why each circle is where it is.
+   A cause is one of
+     {:kind :origin :at [x y]}
+     {:kind :added :event k :at [x y]}
+     {:kind :dragging :press k :move m :anchor [ax ay] :raw [rx ry]
+      :rule r :snapped [sx sy] :base [bx by] :base-cause cause :at [x y]}
+     {:kind :dropped :event k :drag <dragging cause> :at [x y]}
+   Events are 1-based (cursor numbers). :move is nil before the first move
+   of a drag. The fold uses workbench.gesture/step for state, so causes
+   can be checked against the drawn centres."
+  (:require [workbench.gesture :as g] [domain.circles :as c] [clojure.string :as string]))
+
+(defn- centre [h id] (some #(when (= id (:id %)) [(:x %) (:y %)]) (c/circles h)))
+
+(defn- snap1 [anchor x spacing]
+  (+ anchor (* spacing (long (cpp/std.round (/ (double (- x anchor)) spacing))))))
+
+(defn- step-causes
+  "Causes after event k (1-based) given causes before it."
+  [rule causes h h' k [op x y]]
+  (let [drag (:drag h) drag' (:drag h')]
+    (case op
+      :press (cond drag causes ; ignored while busy
+                   drag' (let [id (:id drag') base (centre h id)]
+                           (assoc causes id {:kind :dragging :press k :move nil :anchor [x y] :raw [x y]
+                                             :rule rule :snapped [x y] :base base
+                                             :base-cause (causes id) :at base}))
+                   :else (let [id (dec (:next-id h'))] (assoc causes id {:kind :added :event k :at [x y]})))
+      :move (if drag
+              (let [id (:id drag) {[ax ay] :anchor [bx by] :base :as cause} (causes id)
+                    snapped [(snap1 ax x (:sx rule)) (snap1 ay y (:sy rule))]]
+                (assoc causes id (assoc cause :move k :raw [x y] :snapped snapped
+                                        :at [(+ bx (- (first snapped) ax)) (+ by (- (second snapped) ay))])))
+              causes)
+      :release (if drag
+                 (let [id (:id drag) cause (causes id)]
+                   (assoc causes id (if (= (:at cause) (:base cause))
+                                      (:base-cause cause)
+                                      {:kind :dropped :event k :drag cause :at (:at cause)})))
+                 causes)
+      :cancel (if drag (assoc causes (:id drag) (:base-cause (causes (:id drag)))) causes))))
+
+(defn causes
+  "Vector of {circle-id cause}, one per cursor 0..n, for rule from origin."
+  [rule origin trace]
+  (let [init (into {} (map (fn [{:keys [id x y]}] [id {:kind :origin :at [x y]}])) (c/circles origin))]
+    (loop [h origin cs init k 1 [cmd & more :as cmds] (seq trace) acc [init]]
+      (if-not cmds
+        acc
+        (let [h' (g/step rule h cmd) cs' (step-causes rule cs h h' k cmd)]
+          (recur h' cs' (inc k) more (conj acc cs')))))))
+
+(defn dependencies
+  "Events and rule axes a cause depends on: {:events #{k} :axes #{:sx :sy}}."
+  [cause]
+  (case (:kind cause)
+    (:origin nil) {:events #{} :axes #{}}
+    :added {:events #{(:event cause)} :axes #{}}
+    :dragging (let [{[ax ay] :anchor [rx ry] :raw :keys [press move base-cause]} cause
+                    d (dependencies base-cause)]
+                {:events (cond-> (conj (:events d) press) move (conj move))
+                 :axes (cond-> (:axes d) (and move (not= ax rx)) (conj :sx) (and move (not= ay ry)) (conj :sy))})
+    :dropped (let [d (dependencies (:drag cause))] (update d :events conj (:event cause)))))
+
+(defn- n [v] (let [r (long (cpp/std.round (double v)))] (if (== r v) (str r) (str v))))
+(defn- pt [[x y]] (str "(" (n x) ", " (n y) ")"))
+
+(defn- axis-line [label anchor raw spacing snapped base]
+  (str label ": " (n snapped) " = " (n anchor) " + " spacing " \u00d7 round((" (n raw) " \u2212 " (n anchor) ") / " spacing ")"
+       (when (not= base anchor) (str "; centre " (n base) " + (" (n snapped) " \u2212 " (n anchor) ") = " (n (+ base (- snapped anchor)))))))
+
+(defn explain
+  "Lines of text explaining cause."
+  [cause]
+  (case (:kind cause)
+    nil ["(no such circle)"]
+    :origin [(str "At " (pt (:at cause)) " since the start; no event has moved it.")]
+    :added [(str "At " (pt (:at cause)) ": added by the press at event " (:event cause) ".")]
+    :dragging (let [{:keys [press move anchor raw rule snapped base at]} cause]
+                (if-not move
+                  [(str "At " (pt at) ": grabbed at event " press ", not moved yet.")]
+                  [(str "At " (pt at) ": dragging since the press at event " press " " (pt anchor)
+                        "; last move at event " move " to raw " (pt raw) ".")
+                   (axis-line "x" (first anchor) (first raw) (:sx rule) (first snapped) (first base))
+                   (axis-line "y" (second anchor) (second raw) (:sy rule) (second snapped) (second base))]))
+    :dropped (into [(str "At " (pt (:at cause)) ": dropped at event " (:event cause) ".")]
+                   (rest (explain (:drag cause))))))
+
+(defn why-not
+  "Why Saved and Draft differ for circle id at cursor i: both explanations
+   and the dependencies they don't share."
+  [saved-causes draft-causes i id]
+  (let [a (get-in saved-causes [i id]) b (get-in draft-causes [i id])]
+    (if (= (:at a) (:at b))
+      [(str "Circle " id " is at " (pt (:at b)) " in both.")]
+      (concat [(str "Draft circle " id ":")] (map #(str "  " %) (explain b))
+              [(str "Saved circle " id ":")] (map #(str "  " %) (explain a))))))
+
+(defn text [lines] (string/join "\n" lines))
