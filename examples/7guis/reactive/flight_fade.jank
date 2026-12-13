@@ -25,9 +25,9 @@ inline bool registered{ jqt::register_class(\"QVariantAnimation\", [] { return s
 (def fade-ms 300)
 
 (defn style
-  "The invalid style at fade progress t in [0, 1]: #ff8080 with alpha t."
-  [t]
-  (str "background-color: rgba(255, 128, 128, " (long (+ 0.5 (* 255 t))) ");"))
+  "The invalid style with alpha in 0..255: #ff8080 fading in."
+  [alpha]
+  (str "background-color: rgba(255, 128, 128, " alpha ");"))
 
 (defn effects
   "One fade per invalid date field."
@@ -41,17 +41,16 @@ inline bool registered{ jqt::register_class(\"QVariantAnimation\", [] { return s
   [owner {:keys [field]} _deliver! clock]
   (let [target (qt/find owner (name field))
         a (qt/make :QVariantAnimation {:object-name (str "fade-" (name field)) :duration fade-ms
-                                       :start-value 0.0 :end-value 1.0} owner)]
-    (qt/set! target :style-sheet (style 0.0))
+                                       :start-value 0 :end-value 255} owner)]
+    (qt/set! target :style-sheet (style 0))
     (qt/on! a :value-changed (fn [t] (when (qt/alive? target) (qt/set! target :style-sheet (style t)))))
     (when (= clock :real) (n/with [q QAbstractAnimation a] (cpp/.start q)))
     #(do (when (qt/alive? a) (qt/destroy! a))
          (when (qt/alive? target) (qt/set! target :style-sheet "")))))
 
 (defn fade-kind
-  "Kind: animate field's invalid style from transparent to full. Values
-   are doubles: integer start/end values written from jank become
-   qlonglong variants, which QVariantAnimation can't interpolate. With
+  "Kind: animate field's invalid style from transparent (alpha 0) to full
+   (255). With
    clock :manual the animation is created but not started: a check moves
    it through currentTime, as Timer replay feeds its own times."
   [clock]

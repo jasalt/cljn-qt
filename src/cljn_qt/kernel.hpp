@@ -412,7 +412,15 @@ namespace jqt
     {
       case object_type::boolean: return QVariant{ truthy(value) };
       case object_type::integer: case object_type::small_integer:
-        return QVariant::fromValue<long long>(to_int(value));
+      {
+        // int when it fits, as PySide does: Qt code that dispatches on the
+        // variant's type (QVariantAnimation's interpolators, delegates,
+        // QML) knows int but often not qlonglong.
+        auto const n{ to_int(value) };
+        if(n >= std::numeric_limits<int>::min() && n <= std::numeric_limits<int>::max())
+          return QVariant{ static_cast<int>(n) };
+        return QVariant::fromValue<long long>(n);
+      }
       case object_type::real: case object_type::small_real: return QVariant{ value.to_real() };
       case object_type::persistent_string: return QVariant{ qstr(to_string(value).c_str()) };
       case object_type::keyword: return QVariant{ key_name(value) };

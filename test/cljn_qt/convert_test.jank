@@ -3,7 +3,7 @@
    implicit cpp/ interop through jank::runtime::convert<T>."
   (:require [cljn-qt.core :as qt]
             [cljn-qt.native :as n])
-  (:include "cljn_qt/native.hpp" "QFrame"))
+  (:include "cljn_qt/native.hpp" "QFrame" "QVariantAnimation"))
 
 (cpp/raw "namespace jqt_convert_test {
 inline QString greet(QString const &s) { return QStringLiteral(\"hi \") + s; }
@@ -15,7 +15,11 @@ inline QSizeF half(QSizeF s) { return s / 2; }
 inline Qt::Alignment align(Qt::Alignment a) { return a; }
 inline Qt::Alignment raw_align(int n) { return Qt::Alignment::fromInt(n); }
 inline Qt::SortOrder sort(Qt::SortOrder o) { return o; }
-inline Qt::SortOrder raw_sort(int n) { return static_cast<Qt::SortOrder>(n); } }")
+inline Qt::SortOrder raw_sort(int n) { return static_cast<Qt::SortOrder>(n); }
+inline long long animation(long long parent) { return jqt::id_of(new QVariantAnimation(jqt::object(parent))); }
+inline jank::runtime::object_ref type_name(long long id, char const *p) {
+  return jqt::str(QString::fromUtf8(jqt::object(id)->property(p).metaType().name()));
+} }")
 
 (defn- convert-error [f]
   (try (f) nil
@@ -95,6 +99,21 @@ inline Qt::SortOrder raw_sort(int n) { return static_cast<Qt::SortOrder>(n); } }
       (n/with [x QWidget w]
         (cpp/.customContextMenuRequested x (cpp/cast cpp/QPoint {:x 3 :y 4})))
       (assert (= {:x 3 :y 4} @seen)))
+    ;; QVariant properties: integers that fit become int, as in PySide.
+    ;; QVariantAnimation's interpolators know int but not qlonglong, so a
+    ;; qlonglong start/end animated nothing, silently.
+    (let [a (cpp/jqt_convert_test.animation (cpp/cast cpp/long w))
+          seen (atom [])]
+      (qt/set! a {:duration 100 :start-value 0 :end-value 200})
+      (assert (= "int" (cpp/jqt_convert_test.type_name (cpp/cast cpp/long a) "startValue")))
+      (qt/on! a :value-changed #(swap! seen conj %))
+      (qt/set! a :current-time 50)
+      (assert (= [100] @seen) (pr-str @seen))
+      (assert (= 100 (qt/get a :current-value)))
+      ;; Beyond int range: still qlonglong, same number back.
+      (qt/set! a :end-value 5000000000)
+      (assert (= "qlonglong" (cpp/jqt_convert_test.type_name (cpp/cast cpp/long a) "endValue")))
+      (assert (= 5000000000 (qt/get a :end-value))))
     (qt/destroy! w)
     (reset! passed true)
     (qt/stop!)))

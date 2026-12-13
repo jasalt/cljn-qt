@@ -145,7 +145,9 @@ properties, signals, slots and methods work on subclass instances. That covers
 | `:object` | QObject* | object handle or nil |
 
 Conversion is recursive. Keywords become strings because Qt has no keyword
-type. Atoms, functions and other ClojureNative values Qt can't represent are stored as
+type. Integers become `int` when they fit and `qlonglong` otherwise, as in
+PySide: Qt code that dispatches on the variant's type, such as
+`QVariantAnimation`'s interpolators, handles `int` but not `qlonglong`. Atoms, functions and other ClojureNative values Qt can't represent are stored as
 the ClojureNative value itself: Qt can't read them, but ClojureNative gets the identical value
 back, and it stays alive while Qt holds it. `:object` properties default to nil, never own their target, and
 reset to nil (with NOTIFY) when the target is destroyed. Passing a handle to a

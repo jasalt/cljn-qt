@@ -21,15 +21,15 @@
            #(do (assert (= #{[:fade :start]} (set (keys (fx/running runner root)))))
                 (let [a (u/find! root "fade-start")]
                   (qt/set! a :current-time 0)
-                  (assert (= (f/style 0.0) (style)))
+                  (assert (= (f/style 0) (style)))
                   (qt/set! a :current-time 150)
-                  (assert (= (f/style 0.5) (style)) (style))
+                  (assert (= (f/style 127) (style)) (style))
                   ;; Another invalid edit renders but keeps the same effect.
                   (u/type! start "32.02.2014")))
            #(let [a (u/find! root "fade-start")]
-              (assert (= (f/style 0.5) (style)) "a render doesn't reset the fade")
+              (assert (= (f/style 127) (style)) "a render doesn't reset the fade")
               (qt/set! a :current-time f/fade-ms)
-              (assert (= (f/style 1.0) (style)))
+              (assert (= (f/style 255) (style)))
               (u/type! start "28.02.2014"))
            #(do (assert (empty? (fx/running runner root)) "valid: the fade stopped")
                 (cpp/jqt.drain_deletes)
@@ -52,6 +52,6 @@
              (u/type! start "nonsense")
              (u/steps! (+ 200 f/fade-ms)
                [(fn [])
-                (fn [] (assert (= (f/style 1.0) (qt/get start :style-sheet)) (qt/get start :style-sheet))
+                (fn [] (assert (= (f/style 255) (qt/get start :style-sheet)) (qt/get start :style-sheet))
                        (ui/unmount! mount))]
                done)))))))

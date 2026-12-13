@@ -199,7 +199,7 @@ With `(fade-kind :manual)` the animation isn't started. The check moves it throu
 
 Two findings:
 - `QVariantAnimation` is not in cljn-qt's class list, so the example registers it with `jqt::register_class`.
-- Integer start and end values written from jank become `qlonglong` variants. `QVariantAnimation` has no interpolator for those, so `currentValue` stays invalid and `valueChanged` never fires, without any error. Doubles work.
+- Integer start and end values written from jank used to become `qlonglong` variants. `QVariantAnimation` has no interpolator for those, so `currentValue` stayed invalid and `valueChanged` never fired, without any error. This is fixed in the library: `jqt::to_variant` now gives `int` when the value fits, as PySide does, and is covered by `convert-test`. The fade now animates alpha from 0 to 255 directly.
 
 On a running animation, `setCurrentTime` is overridden by the next frame. That is why the check uses the manual clock rather than steering a started animation.
 
