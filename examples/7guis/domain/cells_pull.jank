@@ -20,11 +20,20 @@
    versions."
   (:require [domain.cells :as cells]))
 
-(def memo-size 4)
+(def memo-size
+  "Entries kept per cell when a state doesn't say. 1 is libpqq's
+   Cached<T>: one current value, verified but with no history (#2)."
+  4)
 
 (def zero-stats {:reads 0 :hits 0 :evaluated 0 :verified 0 :historical 0 :evaluations {}})
 
 (def empty-state {:sheet cells/empty-sheet :memo {} :dirty #{} :stats zero-stats :last-dirty #{}})
+
+(defn with-memo-size
+  "st, keeping n memo entries per cell from now on. A value in the state
+   rather than a rebinding, so two configurations run side by side."
+  [st n]
+  (assoc st :memo-size n))
 
 (defn- users-closure
   "cells and every cell that reads one of them, transitively."
@@ -72,7 +81,7 @@
             (update-in [:stats :historical] inc))
       :else (let [v (cells/evaluate e #(get inputs %))]
               (-> st
-                  (assoc-in [:memo c] (vec (take memo-size (cons {:parsed e :inputs inputs :value v} entries))))
+                  (assoc-in [:memo c] (vec (take (or (:memo-size st) memo-size) (cons {:parsed e :inputs inputs :value v} entries))))
                   (update-in [:stats :evaluated] inc)
                   (update-in [:stats :evaluations c] (fnil inc 0)))))))
 

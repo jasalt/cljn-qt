@@ -4,7 +4,17 @@
    is evaluated once per revision), switching (an edit whose dependents
    aren't demanded evaluates nothing until they are) and history (demand
    A, B, A across edits: the second A reuses an older memo entry, counted
-   apart from early cutoffs)."
+   apart from early cutoffs).
+
+   Each runs in two configurations on the same sheets, demands and edits:
+   the four-entry memo and one current value per cell (libpqq's
+   Cached<T>, the baseline from issue #2). Both must agree with full
+   recomputation and pass sharing, switching and early cutoff. History is
+   where they differ by design: one entry evaluates where four reuse, and
+   the check asserts that difference rather than a pass. Demanding A, B,
+   then A again only shows the difference for cells demanded at the
+   intermediate revision: C0's single entry survives an edit it wasn't
+   read at."
   (:require [domain.cells :as c] [domain.cells-pull :as p] [checks.cells-oracle :as oracle]
             [support.trace :as tr]))
 
@@ -26,8 +36,9 @@
    seeded order, so dirty cells are left behind between edits; with all?
    every cell is demanded."
   ([trace] (run-trace trace false))
-  ([trace all?]
-  (loop [st p/empty-state push c/empty-sheet i 0 [[cell text :as cmd] & more] trace]
+  ([trace all?] (run-trace p/empty-state trace all?))
+  ([initial trace all?]
+  (loop [st initial push c/empty-sheet i 0 [[cell text :as cmd] & more] trace]
     (when cmd
       (let [st (p/edit st cell text)
             push (:sheet (c/edit push cell text))
@@ -41,17 +52,22 @@
           (seq wrong) {:step i :edit cmd :diff (into {} wrong)}
           :else (recur st push (inc i) more)))))))
 
-(defn- adapton-patterns []
+(def configs
+  "label -> initial state: the same domain with 4 or 1 memo entries."
+  {"4 entries" (p/with-memo-size p/empty-state 4)
+   "1 entry" (p/with-memo-size p/empty-state 1)})
+
+(defn- adapton-patterns [empty-state one?]
   ;; Sharing: D2 reads D0 and D1, both read A0. One demand of D2 after an
   ;; edit of A0 evaluates A0's users once each.
-  (let [st (-> p/empty-state (edits "A0" "1" "D0" "=mul(A0, 2)" "D1" "=add(A0, 1)" "D2" "=add(D0, D1)")
+  (let [st (-> empty-state (edits "A0" "1" "D0" "=mul(A0, 2)" "D1" "=add(A0, 1)" "D2" "=add(D0, D1)")
                (demand "D2") p/reset-stats (edits "A0" "3") (demand "D2"))]
     (assert (= 10.0 (p/value st (cell "D2"))))
     (assert (= {(cell "A0") 1 (cell "D0") 1 (cell "D1") 1 (cell "D2") 1} (get-in st [:stats :evaluations]))
             (pr-str (:stats st))))
   ;; Switching: edit an input whose dependents aren't demanded (scrolled
   ;; out of view): no evaluation until one is.
-  (let [st (-> p/empty-state (edits "A0" "1" "Z99" "=add(A0, 1)") (demand "Z99")
+  (let [st (-> empty-state (edits "A0" "1" "Z99" "=add(A0, 1)") (demand "Z99")
                p/reset-stats (edits "A0" "5") (demand "A1") (demand "B0"))]
     (assert (= 0 (evaluations st "Z99")) "hidden dependent not evaluated")
     (let [st (demand st "Z99")]
@@ -59,36 +75,46 @@
       (assert (= 6.0 (p/value st (cell "Z99"))))))
   ;; Early cutoff: an edit that leaves the value unchanged re-evaluates the
   ;; edited cell, and its users are verified, not evaluated.
-  (let [st (-> p/empty-state (edits "A0" "2" "B0" "=mul(A0, 10)") (demand "B0")
+  (let [st (-> empty-state (edits "A0" "2" "B0" "=mul(A0, 10)") (demand "B0")
                p/reset-stats (edits "A0" "=add(1, 1)") (demand "B0"))]
     (assert (= 0 (evaluations st "B0")) (pr-str (:stats st)))
     (assert (= 1 (get-in st [:stats :verified]))))
   ;; History: demand A (C0), edit, demand B (C1), revert, demand A again.
-  ;; C0's value for A0 = 1 comes from its memo, not a fresh evaluation.
-  (let [st (-> p/empty-state (edits "A0" "1" "C0" "=mul(A0, 100)" "C1" "=add(A0, 1)")
+  ;; C0 was not demanded at A0 = 2, so even one entry still holds its
+  ;; value for A0 = 1: C0 is verified in both configurations. The
+  ;; difference is the edited cell A0, whose one entry was overwritten.
+  (let [st (-> empty-state (edits "A0" "1" "C0" "=mul(A0, 100)" "C1" "=add(A0, 1)")
                (demand "C0") (edits "A0" "2") (demand "C1") (edits "A0" "1")
-               p/reset-stats (demand "C0"))]
-    (assert (= 100.0 (p/value st (cell "C0"))))
-    (assert (= 1 (get-in st [:stats :historical])) (pr-str (:stats st)))
-    (assert (= 0 (evaluations st "C0"))))
-  ;; A one-value cache would pass sharing and switching but not history.
-  (with-redefs [p/memo-size 1]
-    (let [st (-> p/empty-state (edits "A0" "1" "C0" "=mul(A0, 100)")
-                 (demand "C0") (edits "A0" "2") (demand "C0") (edits "A0" "1")
-                 p/reset-stats (demand "C0"))]
-      (assert (= 0 (get-in st [:stats :historical])) "memo-size 1 has no history")))
+               p/reset-stats (demand "C0"))
+        counts (select-keys (:stats st) [:evaluated :verified :historical])]
+    (assert (= 100.0 (p/value st (cell "C0"))) "the value is right either way")
+    (assert (= 0 (evaluations st "C0")))
+    (assert (= (if one? {:evaluated 1 :verified 1 :historical 0} {:evaluated 0 :verified 1 :historical 1}) counts)
+            (pr-str counts)))
+  ;; History where it matters: the same cell demanded at both revisions
+  ;; (A, A, A). Expected difference, not a failure: one entry has only
+  ;; C0's value for A0 = 2, so C0 is evaluated again.
+  (let [st (-> empty-state (edits "A0" "1" "C0" "=mul(A0, 100)")
+               (demand "C0") (edits "A0" "2") (demand "C0") (edits "A0" "1")
+               p/reset-stats (demand "C0"))
+        counts (select-keys (:stats st) [:evaluated :verified :historical])]
+    (assert (= 100.0 (p/value st (cell "C0"))) "the value is right either way")
+    (assert (= (if one? {:evaluated 2 :verified 0 :historical 0} {:evaluated 0 :verified 0 :historical 2}) counts)
+            (pr-str counts))
+    (assert (= (if one? 1 0) (evaluations st "C0")) "one entry evaluates where four reuse"))
   ;; A cycle refused, then re-admitted when broken, as in domain.cells.
-  (let [st (-> p/empty-state (edits "A0" "=B0" "B0" "=A0" "A0" "5"))]
+  (let [st (-> empty-state (edits "A0" "=B0" "B0" "=A0" "A0" "5"))]
     (assert (= 5.0 (p/value st (cell "B0"))))
     (assert (empty? (c/cycle-closing (:sheet st)))))
   ;; A 2600-cell chain doesn't overflow the stack.
   (let [chain (for [col (range c/columns) row (range c/rows) :when (not= [col row] [0 0])]
                 [[col row] (if (zero? row) (str "=" (c/cell-name [(dec col) (dec c/rows)])) (str "=add(" (c/cell-name [col (dec row)]) ", 1)"))])
-        st (p/load-cells (p/edit p/empty-state [0 0] "0") chain)]
+        st (p/load-cells (p/edit empty-state [0 0] "0") chain)]
     (assert (= (double (* c/columns (dec c/rows))) (p/value st [(dec c/columns) (dec c/rows)])))))
 
 (defn -main [& _]
-  (adapton-patterns)
+  (doseq [[label initial] configs]
+    (adapton-patterns initial (= "1 entry" label)))
   ;; The check must be able to fail: dirty marking that stops at direct users.
   (let [orig @#'p/edit]
     (with-redefs [p/edit (fn [st cell text]
@@ -98,9 +124,12 @@
               "shallow dirty marking passed")))
   (doseq [seed oracle/seeds]
     (let [trace (tr/generate seed oracle/length nil oracle/command (fn [s _] s))]
-      (when-let [failure (or (run-trace trace) (run-trace trace true))]
+      (when-let [failure (some (fn [[label initial]]
+                                 (some-> (or (run-trace initial trace false) (run-trace initial trace true))
+                                         (assoc :config label)))
+                               configs)]
         (let [short (tr/shrink (subvec trace 0 (inc (:step failure))) #(some? (run-trace %)))]
           (println "Cells pull failed: seed" seed (pr-str failure))
           (println "  shortened trace:" (pr-str (mapv (fn [[k t]] [(c/cell-name k) t]) short)))
           (throw (ex-info "Cells pull failed" {:seed seed}))))))
-  (println "Cells: pull-based demand agrees with full recomputation passed"))
+  (println "Cells: pull-based demand agrees with full recomputation (4 entries and 1) passed"))
