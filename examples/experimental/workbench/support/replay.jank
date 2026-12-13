@@ -1,0 +1,63 @@
+(ns support.replay
+  "Read-only replay (cljn-qt-cpl.4). A run is a trace replayed by a system
+   into one observation per command: [{:step i :command cmd :observation
+   o} ...]. Two runs of the same trace, before and after a fix, are
+   compared step by step; the first changed observation is the first step
+   whose observations differ, with the keys that differ. Nothing here
+   records: a system is any (fn [trace] -> observations), so a pure fold
+   and a Qt replay look the same, and filtering is a view over runs, not a
+   change to what was observed.")
+
+(defn run
+  "Replay trace through system, a fn of the trace returning one
+   observation per command."
+  [system trace]
+  (let [obs (vec (system trace))]
+    (assert (= (count obs) (count trace)) "one observation per command")
+    (mapv (fn [i cmd o] {:step i :command cmd :observation o}) (range) trace obs)))
+
+(defn fold-system
+  "A system from a step function [state cmd] -> state' and an observation
+   function of [state cmd state']."
+  [initial step observe]
+  (fn [trace]
+    (loop [s initial [cmd & more :as cmds] (seq trace) acc []]
+      (if cmds
+        (let [s' (step s cmd)] (recur s' more (conj acc (observe s cmd s'))))
+        acc))))
+
+(defn changed-keys
+  "Keys of map observations a and b whose values differ, sorted; [] when
+   equal; [::value] for differing non-maps."
+  [a b]
+  (cond (= a b) []
+        (and (map? a) (map? b)) (vec (sort-by str (filter #(not= (get a %) (get b %)) (distinct (concat (keys a) (keys b))))))
+        :else [::value]))
+
+(defn compare-runs
+  "Rows {:step :command :before :after :changed} for two runs of one
+   trace."
+  [before after]
+  (assert (= (map :command before) (map :command after)) "both runs replay the same trace")
+  (mapv (fn [b a] {:step (:step b) :command (:command b) :before (:observation b) :after (:observation a)
+                   :changed (changed-keys (:observation b) (:observation a))})
+        before after))
+
+(defn first-divergence
+  "The first compared row with a changed observation, or nil."
+  [rows]
+  (first (filter (comp seq :changed) rows)))
+
+(defn filter-rows
+  "The rows a viewer shows for a filter {:ops #{...} :keys #{...}
+   :changed-only? bool}: commands of these ops (all when nil), only
+   these observation keys (all when nil), and only changed rows when
+   changed-only?. Steps keep their trace index."
+  [rows {:keys [ops keys changed-only?]}]
+  (let [pick (fn [o] (if (and keys (map? o)) (select-keys o keys) o))]
+    (into []
+          (comp (filter #(or (nil? ops) (ops (first (:command %)))))
+                (map #(-> % (update :before pick) (update :after pick)
+                          (update :changed (fn [ks] (if keys (filterv (fn [k] (or (= k ::value) (keys k))) ks) ks)))))
+                (filter #(or (not changed-only?) (seq (:changed %)))))
+          rows)))

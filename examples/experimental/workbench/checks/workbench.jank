@@ -1,7 +1,7 @@
 (ns checks.workbench (:require [workbench.gesture :as g] [workbench.editor :as editor] [workbench.diff :as d]
                                [workbench.goal :as goal] [workbench.capsule :as capsule] [workbench.landscape :as ls] [workbench.why :as why] [workbench.shrink :as shrink] [workbench.lanes :as lanes] [workbench.machine :as machine]
                                [support.replay :as rp] [clojure.string :as string]
-                               [domain.circles :as c] [checks.user :as u] [cljn-qt.core :as qt]))
+                               [domain.circles :as c] [support.user :as su] [cljn-qt.test :as u] [cljn-qt.core :as qt]))
 
 (defn- oracle! [s]
   (doseq [[policy cache] [[:saved :before] [:draft :after]]]
@@ -266,7 +266,7 @@
     (goal-check! s {:event 1 :circle 0 :center [80 80]} {:sy 7}))
   (doseq [n [0 1 5] i (range (inc n))]
     (assert (= i (editor/strip-cursor 300 n (editor/strip-x 300 n i)))))
-  (u/run-check! "Gesture workbench: live patch, scrub and accept"
+  (su/run-check! "Gesture workbench: live patch, scrub and accept"
     (fn [done]
       (let [{:keys [state root ids draft] :as wb} (editor/open!)
             set-rule! (fn [n] (qt/set! (:sx ids) :value n) (qt/set! (:sy ids) :value n))]
