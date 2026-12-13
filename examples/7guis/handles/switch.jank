@@ -1,0 +1,31 @@
+(ns handles.switch
+  "Switchable counters (issue #10), handles: the count lives in the
+   counter's own QLabel and nowhere else. Switching destroys the counter
+   and creates a new one, so it comes back at 0 with no reset code: fresh
+   is what widget-owned state gives. Paused or history would need the
+   count moved out of the widget, which is what mounted.switch does."
+  (:require [cljn-qt.core :as qt]))
+
+(defn- make-counter! [win id]
+  (let [box (qt/make :QWidget {:layout :hbox :object-name (str "counter-" (name id))} win)
+        label (qt/make :QLabel {:object-name (str "count-" (name id)) :text "0"} box)]
+    (qt/add! win box)
+    {:box box :label label}))
+
+(defn open! []
+  (let [win (qt/make :QWidget {:layout :vbox :window-title "Switch (widget state)"})
+        click (qt/make :QPushButton {:object-name "click" :text "Click"} win)
+        toggle (qt/make :QPushButton {:object-name "toggle" :text "Switch A/B"} win)
+        current (atom [:a (make-counter! win :a)])]
+    (qt/on! click :clicked
+      (fn [] (let [label (:label (second @current))]
+                (qt/set! label :text (str (inc (parse-long (qt/get label :text))))))))
+    (qt/on! toggle :clicked
+      (fn [] (let [[id {:keys [box]}] @current
+                    next-id (if (= id :a) :b :a)]
+                (qt/destroy! box)
+                (reset! current [next-id (make-counter! win next-id)]))))
+    (qt/show! win)
+    win))
+
+(defn -main [& _] (qt/run! open!))

@@ -1,0 +1,35 @@
+(ns mounted.switch
+  "Switchable counters (issue #10), mounted: one atom per window and
+   domain.switch's policy decides what a click or a switch does to it.
+   Hiding a counter removes its node, so mount! destroys its widgets; what
+   comes back on switching depends only on what the atom kept."
+  (:require [clojure.string] [domain.switch :as s] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+
+(defn- counter [state id]
+  (let [n (name id)]
+    [:QWidget {:key id :layout :hbox :object-name (str "counter-" n)}
+     [:QLabel {:text (str (clojure.string/upper-case n) ":")}]
+     [:QLabel {:object-name (str "count-" n) :text (str (get-in @state [:counts id]))}]
+     [:QPushButton {:object-name (str "bump-" n) :text "+1"
+                    :on {:clicked #(swap! state s/step [:bump id])}}]]))
+
+(defn view [state]
+  [:QWidget {:layout :vbox :window-title (str "Switch (" (name (:policy @state)) ")")}
+   [:QWidget {:layout :hbox}
+    [:QPushButton {:object-name "click" :text "Click" :on {:clicked #(swap! state s/step [:click])}}]
+    [:QPushButton {:object-name "toggle" :text "Switch A/B" :on {:clicked #(swap! state s/step [:toggle])}}]]
+   (for [id (sort (:shown @state))] (counter state id))])
+
+(defn open!
+  ([] (open! :pause))
+  ([policy]
+   (let [state (atom (s/initial policy))
+         mount (ui/mount! nil #(view state) {:watch [state]})]
+     (qt/assoc-state! (ui/root mount) :switch {:state state :mount mount})
+     (qt/show! (ui/root mount))
+     mount)))
+
+(defn -main [& _]
+  (let [mount (atom nil)]
+    (try (qt/run! #(reset! mount (open!)))
+         (finally (when @mount (ui/unmount! @mount))))))

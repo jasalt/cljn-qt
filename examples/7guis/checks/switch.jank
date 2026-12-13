@@ -1,0 +1,77 @@
+(ns checks.switch
+  "Issue #10, in Winograd-Cort & Hudak's terms. Czaplicki's script (five
+   clicks, switch out, five clicks, switch back) gives reset 0, pause 5,
+   history 10, in the pure domain and through mounted.switch's buttons;
+   handles.switch, with the count in its label, gives 0 too. In the
+   ChimpCheck shape \"the script preserves P\": the hidden counter's
+   widgets are destroyed under every policy, and P(count) holds after
+   switching back. Also: history's state is one number per counter, not
+   a log, and duplicate gives two counters that diverge."
+  (:require [domain.switch :as s] [mounted.switch :as m] [handles.switch :as h]
+            [checks.user :as u] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+
+(def expected {:reset 0 :pause 5 :history 10})
+
+(defn- check-domain []
+  (doseq [[policy n] expected]
+    (assert (= n (get-in (s/run policy s/czaplicki) [:counts :a])) (str policy)))
+  ;; B, shown while A is out, saw five clicks under every policy but
+  ;; reset, where it was itself reset when A came back.
+  (assert (= {:reset 0 :pause 5 :history 10}
+             (into {} (map (fn [p] [p (get-in (s/run p s/czaplicki) [:counts :b])])) (keys expected))))
+  ;; A counter's own button only reaches it while shown.
+  (assert (= 1 (get-in (s/run :history [[:bump :a] [:toggle] [:bump :a] [:toggle]]) [:counts :a])))
+  ;; History's state is a count per counter: 10 000 clicks, still two
+  ;; numbers. A log of occurrences would hold 10 000 entries.
+  (let [st (s/run :history (repeat 10000 [:click]))]
+    (assert (= {:a 10000 :b 10000} (:counts st)))
+    (assert (= 2 (count (:counts st)))))
+  ;; Duplicate: copy A's state into C, then they diverge.
+  (let [st (s/run :pause (concat (repeat 3 [:click]) [[:duplicate :a :c] [:bump :a] [:bump :a] [:bump :c]]))]
+    (assert (= {:a 5 :b 0 :c 4} (:counts st)))))
+
+(defn- text [root name] (qt/get (u/find! root name) :text))
+
+(defn- czaplicki-steps
+  "Clicks and toggles through root's buttons, with a render turn after
+   each, recording A's widgets as it is switched out."
+  [root a-widgets]
+  (concat (repeat 5 #(u/click! (u/find! root "click")))
+          [#(reset! a-widgets [(u/find! root "counter-a") (u/find! root "count-a")])
+           #(u/click! (u/find! root "toggle"))
+           (fn [])]
+          (repeat 5 #(u/click! (u/find! root "click")))
+          [#(u/click! (u/find! root "toggle"))]))
+
+(defn- run-mounted [policies done]
+  (if-let [[policy & more] (seq policies)]
+    (let [mount (m/open! policy)
+          root (ui/root mount)
+          a-widgets (atom nil)]
+      (u/steps! 10
+        (concat (czaplicki-steps root a-widgets)
+                [(fn [])
+                 #(do (cpp/jqt.drain_deletes)
+                      (assert (= (str (expected policy)) (text root "count-a")) (str policy " shows " (text root "count-a")))
+                      ;; The A that comes back is a new widget; the old one
+                      ;; was destroyed when switched out.
+                      (assert (not-any? qt/alive? @a-widgets) (str policy ": hidden counter's widgets destroyed"))
+                      (assert (nil? (qt/find root "counter-b")) "B is out")
+                      (println "  " policy "->" (text root "count-a")))])
+        #(do (ui/unmount! mount) (run-mounted more done))))
+    (done)))
+
+(defn- run-handles [done]
+  (let [win (h/open!) a-widgets (atom nil)]
+    (u/steps! 10
+      (concat (czaplicki-steps win a-widgets)
+              [#(do (cpp/jqt.drain_deletes)
+                    (assert (= "0" (text win "count-a")))
+                    (assert (not-any? qt/alive? @a-widgets))
+                    (println "   handles (widget state) ->" (text win "count-a")))])
+      #(do (qt/destroy! win) (done)))))
+
+(defn -main [& _]
+  (check-domain)
+  (u/run-check! "Switch: reset, pause, history"
+    (fn [done] (run-mounted [:reset :pause :history] #(run-handles done)))))

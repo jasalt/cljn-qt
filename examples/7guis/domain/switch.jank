@@ -1,0 +1,40 @@
+(ns domain.switch
+  "Czaplicki's switching question (issue #10): count five clicks, switch
+   the counter out, click five more, switch it back. Does it show 0, 5 or
+   10? Each answer is a different specification, here a policy of one pure
+   step function. Named after Winograd-Cort & Hudak 2014:
+
+     :reset     the switched-out counter's state is discarded; it comes
+                back fresh (0). Its state lives as long as its instance.
+     :pause     non-interfering choice: the hidden counter keeps its state
+                but receives nothing (5).
+     :history   the switched-out branch keeps running: it counts every
+                click since startup, shown or not (10).
+
+   Events: [:click] is the global stream (Czaplicki's mouse clicks) that
+   every receiving counter counts; [:bump id] is a counter's own button,
+   so only shown counters can get it; [:toggle] swaps A and B;
+   [:duplicate from to] shows a new counter starting from a copy of from's
+   state.")
+
+(defn initial [policy] {:policy policy :shown #{:a} :counts {:a 0 :b 0}})
+
+(defn- receivers [{:keys [policy shown counts]}]
+  (if (= policy :history) (keys counts) shown))
+
+(defn step [{:keys [policy shown] :as st} [kind x y]]
+  (case kind
+    :click (reduce #(update-in %1 [:counts %2] inc) st (receivers st))
+    :bump (cond-> st (shown x) (update-in [:counts x] inc))
+    :toggle (let [[out in] (if (shown :a) [:a :b] [:b :a])]
+              (cond-> (assoc st :shown (conj (disj shown out) in))
+                (= policy :reset) (assoc-in [:counts out] 0)))
+    :duplicate (-> st
+                   (assoc-in [:counts y] (get-in st [:counts x]))
+                   (update :shown conj y))))
+
+(defn run [policy events] (reduce step (initial policy) events))
+
+(def czaplicki
+  "Five clicks, switch out, five clicks, switch back."
+  (concat (repeat 5 [:click]) [[:toggle]] (repeat 5 [:click]) [[:toggle]]))
