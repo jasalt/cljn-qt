@@ -1,0 +1,103 @@
+(ns bench.cells-memo
+  "Four memo entries per cell against one current value (libpqq's
+   Cached<T>, the pull baseline from issue #2), on the same sheets, edits
+   and demands. Reports evaluations, verifications (early cutoffs),
+   historical hits and clean hits separately, then times. Each workload
+   starts from a sheet whose every cell was demanded once, so both
+   configurations start with filled memos. Every final value is compared
+   with domain.cells/recompute-all. A difference counts only when the
+   interquartile ranges are disjoint: single runs of 5-10x the median
+   (garbage collection, likely) make min/max ranges always overlap. Not a
+   check; run it by hand:
+     examples/7guis/run bench.cells-memo"
+  (:require [domain.cells :as c] [domain.cells-pull :as p] [bench.cells :as b]
+            [support.clock :as clock]))
+
+(def runs-per-config 25)
+
+(defn- ms [f]
+  (let [t0 (clock/now-seconds) r (f)]
+    [r (* 1000 (- (clock/now-seconds) t0))]))
+
+(defn- timed
+  "[result sorted-ms] of n runs of (f) after one warm-up run."
+  [n f]
+  (f)
+  (let [rs (vec (repeatedly n #(ms f)))]
+    [(first (first rs)) (vec (sort (map second rs)))]))
+
+(defn- fmt2 [x]
+  (let [h (long (+ 0.5 (* 100 x)))]
+    (str (quot h 100) "." (let [f (mod h 100)] (if (< f 10) (str "0" f) f)))))
+
+(defn- median [ts] (nth ts (quot (count ts) 2)))
+(defn- q1 [ts] (nth ts (quot (count ts) 4)))
+(defn- q3 [ts] (nth ts (quot (* 3 (count ts)) 4)))
+
+(defn- read-all [st cells] (reduce #(first (p/demand %1 %2)) st cells))
+
+(def ^:private chain (into [[[0 0] "1"]] b/chain))
+(def ^:private last-cell [(dec c/columns) (dec c/rows)])
+(def ^:private viewport (vec (for [col (range 3) row (range 26)] [col row])))
+
+(def ^:private diamonds
+  "A0 feeds 25 diamonds: row r has B = A0 + 1, C = 2 A0 and D = B + C."
+  (into [[[0 0] "1"]]
+        (mapcat (fn [r] [[[1 r] "=add(A0, 1)"] [[2 r] "=mul(A0, 2)"] [[3 r] (str "=add(B" r ", C" r ")")]])
+                (range 1 26))))
+
+(def ^:private joins (vec (for [r (range 1 26)] [3 r])))
+
+(def workloads
+  "[label cells work]: work maps a fully demanded state to the next."
+  [["chain: edit A0, read Z99" chain #(-> % (p/edit [0 0] "2") (read-all [last-cell]))]
+   ["viewport: edit A0, read 78 shown" chain #(-> % (p/edit [0 0] "2") (read-all viewport))]
+   ["diamonds: edit A0, read 25 joins" diamonds #(-> % (p/edit [0 0] "2") (read-all joins))]
+   ["edit-revert: A0=2 read Z99, A0=1 read Z99" chain
+    #(-> % (p/edit [0 0] "2") (read-all [last-cell]) (p/edit [0 0] "1") (read-all [last-cell]))]
+   ["edit-revert x5: A0=2,1,2,1,... read Z99 each" chain
+    #(reduce (fn [st v] (-> st (p/edit [0 0] v) (read-all [last-cell]))) % (take 10 (cycle ["2" "1"])))]
+   ["no revert x5: A0=2,3,4,5,... read Z99 each" chain
+    #(reduce (fn [st v] (-> st (p/edit [0 0] v) (read-all [last-cell]))) % (map str (range 2 12)))]
+   ["revert read only: Z99 after A0=2 read, A0=1" chain #(read-all % [last-cell])]
+   ["fresh read only: Z99 after A0=2 read, A0=3" chain #(read-all % [last-cell])]])
+
+(defn- start [cells size]
+  (p/reset-stats (read-all (p/load-cells (p/with-memo-size p/empty-state size) cells) (map first cells))))
+
+(def setups
+  "label -> how a workload's start state is prepared before timing, when
+   it isn't just start. Lets a workload time a read without the edits."
+  {"revert read only: Z99 after A0=2 read, A0=1" 
+   (fn [cells size] (p/reset-stats (-> (start cells size) (p/edit [0 0] "2") (read-all [last-cell]) (p/edit [0 0] "1"))))
+   "fresh read only: Z99 after A0=2 read, A0=3"
+   (fn [cells size] (p/reset-stats (-> (start cells size) (p/edit [0 0] "2") (read-all [last-cell]) (p/edit [0 0] "3"))))})
+
+(defn- check-values! [label st cells]
+  (let [formulas (into {} (map (fn [[k _]] [k (c/formula (:sheet st) k)])) cells)
+        want (c/recompute-all formulas #{})]
+    (doseq [[k _] cells]
+      (assert (= (get want k) (p/value st k)) (str label ": " (c/cell-name k))))))
+
+(defn -main [& _]
+  (println (format "{} timed runs per configuration after one warm-up; ms min / q1 / median / q3 / max" runs-per-config))
+  (println "workload | entries | evaluated | verified | historical | hits | memo entries held | ms")
+  (doseq [[label cells work] workloads]
+    (let [rows (for [size [4 1]]
+                 ;; States are values: every run starts from the same s0,
+                 ;; so only the workload is timed.
+                 (let [s0 ((get setups label start) cells size)
+                       [st ts] (timed runs-per-config #(work s0))
+                       {:keys [evaluated verified historical hits]} (:stats st)]
+                   (check-values! label st cells)
+                   (println (format "{} | {} | {} | {} | {} | {} | {} | {} / {} / {} / {} / {}"
+                                    label size evaluated verified historical hits
+                                    (reduce + (map count (vals (:memo st))))
+                                    (fmt2 (first ts)) (fmt2 (q1 ts)) (fmt2 (median ts)) (fmt2 (q3 ts)) (fmt2 (peek ts))))
+                   {:ts ts :evaluated evaluated}))
+          [four one] rows]
+      (println (format "{} | 1 vs 4: median ratio {}, {}"
+                       label (fmt2 (/ (median (:ts one)) (median (:ts four))))
+                       (cond (< (q3 (:ts four)) (q1 (:ts one))) "1 entry slower (quartiles disjoint)"
+                             (< (q3 (:ts one)) (q1 (:ts four))) "1 entry faster (quartiles disjoint)"
+                             :else "within noise (quartiles overlap)"))))))
