@@ -1,0 +1,26 @@
+(ns reactive.grid (:require [domain.workload :as w] [domain.engine :as e]
+                            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.model :as m]))
+
+(defn open! []
+  (let [st (e/open (w/book 2000 1000 32) :pull) page (atom 0) reads (atom 0)
+        {:keys [root ids]} (ui/build [:QWidget {:layout :vbox :window-title "Grade book"}
+                                      [:QListView {:id :list :object-name "viewport"}]
+                                      [:QPushButton {:id :page :text "Next 16 students"}]
+                                      [:QPushButton {:id :edit :text "Rescore first student"}]])
+        nodes #(vec (w/viewport (:book @st) @page 16))
+        shown (atom (nodes))
+        mdl (m/make {:row-count (fn [_] (count @shown))
+                     :data (fn [_ {:keys [row]} role]
+                             (when (= role :display)
+                               (swap! reads inc)
+                               (let [n (nth @shown row)]
+                                 (str (pr-str n) "  " (pr-str (e/demand! st n))))))} root)]
+    (m/attach! (:list ids) mdl)
+    (qt/on! (:page ids) :clicked #(m/reset! mdl (fn [] (swap! page (fn [x] (mod (+ x 16) 2000))) (reset! shown (nodes)))))
+    (qt/on! (:edit ids) :clicked #(let [s @page a (mod s 1000) raw (get-in @st [:book :scores [s a]])]
+                                    (e/edit! st [:score s a (if (= raw 900) 500 900)])
+                                    (m/changed! mdl 0 (dec (count @shown)) [:display])))
+    (qt/show! root)
+    {:root root :st st :reads reads :ids ids}))
+
+(defn -main [& _] (qt/run! open!))
