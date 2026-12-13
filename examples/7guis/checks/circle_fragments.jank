@@ -1,0 +1,295 @@
+(ns checks.circle-fragments
+  "Identified graphical fragments for Circle Drawer (cljn-qt-cpl.2).
+
+   Pure: the projection is deterministic; picking returns the topmost
+   fragment that contains the point and agrees with paint order;
+   boundaries follow the 7GUIs rule; fragment and domain ids stay stable
+   across create, undo and redo; a vanished target is never replaced by
+   another circle; the raise-on-drag z-order commits and cancels with the
+   position in both drag modes, and undo/redo restore both. The command
+   laws of checks.circles-commands (support.circle-laws) hold for the
+   variant over the same seeded traces, and both drag modes show the same
+   circles. Picking is compared with domain.circles/nearest to count where
+   the two rules disagree.
+
+   Qt: the rendered canvas is sampled at points where two circles
+   overlap; the pixel colour shows which circle is drawn on top (its
+   selection fill), and a press there must pick the same circle. The
+   seeded traces also replay through the GUI against the oracle.
+
+   Negative controls: reversed hit order, hit order out of step with
+   paint order, cancel that keeps the raise, and target resolution by
+   vector position."
+  (:require [domain.circles :as c] [domain.circle-fragments :as f]
+            [reactive.circles :as rc] [reactive.circle-fragments :as rf]
+            [support.circle-laws :as laws] [support.effects :as fx] [support.trace :as tr]
+            [checks.circles-commands :as cc] [checks.user :as u]
+            [cljn-qt.core :as qt])
+  (:include "QImage" "cljn_qt/kernel.hpp"))
+
+(cpp/raw "#ifndef SEVENGUIS_CHECKS_FRAGMENTS
+#define SEVENGUIS_CHECKS_FRAGMENTS
+namespace sevenguis_fragments {
+inline jank::runtime::object_ref pixel(long long id, int x, int y) {
+  auto *w{ jqt::widget(id) };
+  QImage image(w->size(), QImage::Format_ARGB32);
+  image.fill(Qt::transparent);
+  w->render(&image);
+  return jank::runtime::make_box(image.pixelColor(x, y).name().toStdString());
+} }
+#endif
+")
+
+(defn- pixel [id x y]
+  (qt/gui #(str (cpp/sevenguis_fragments.pixel (cpp/cast cpp/long id) (cpp/cast cpp/int x) (cpp/cast cpp/int y)))))
+
+(defn- fold [h commands] (reduce rc/step h commands))
+(defn- order [h] (mapv :id (:present h)))
+(defn- ids [frags] (mapv :fragment/id frags))
+
+(def overlapping
+  "Three circles; 1 overlaps 0 and is above it; 2 stands alone."
+  (fold f/initial [[:press 100 100] [:press 250 100] [:press 110 160]
+                   ;; drag circle 1 (at 250,100) next to 0: 0 and 1 overlap
+                   [:hover 250 100] [:press 250 100] [:hover 115 100] [:release] [:hover 300 250]]))
+
+(defn- paint-follows-fragments!
+  "Painting the projection is painting each fragment in order."
+  [h]
+  (let [frags (f/project h)]
+    (assert (= (f/paint-commands frags) (vec (mapcat #(f/paint-commands [%]) frags)))
+            "paint order follows fragment order")))
+
+(defn- pure-picking! []
+  (let [h overlapping
+        frags (f/project h)]
+    (assert (= [[0 100 100] [1 115 100] [2 110 160]] (mapv (juxt :id :x :y) (:present h))))
+    (assert (= frags (f/project h)) "deterministic")
+    (assert (= (ids frags) [[:background] [:circle 0] [:circle 1] [:circle 2]]))
+    (assert (= [0 1 2 3] (mapv :z frags)) "z is paint order")
+    ;; Overlap at 108,100: inside 0 (distance 8) and 1 (distance 7).
+    ;; Nearest centre: 1. Topmost: 1. They agree here; move the point.
+    (assert (= 1 (f/domain-target (f/fragment-at frags 108 100))))
+    ;; At 106,100: nearest centre is 0 (6 vs 9), topmost is still 1.
+    (assert (= 1 (c/hit h 106 100)) "fragments: the topmost")
+    (assert (= 0 (c/nearest h 106 100)) "nearest: the closest centre, under the other one")
+    (assert (nil? (f/fragment-at frags 300 300)) "empty space")
+    (assert (nil? (c/hit h 300 300)))
+    ;; Boundary: strictly inside, like nearest. Circle 2 at 110,160, r 15.
+    (assert (= 2 (c/hit h 110 174)))
+    (assert (nil? (c/hit h 110 175)) "on the boundary is outside")
+    (assert (= (some? (c/nearest h 110 175)) (some? (c/hit h 110 175))))
+    ;; Paint order agrees with fragments, and painting uses them alone.
+    (paint-follows-fragments! h)
+    (assert (= 7 (count (f/draw h))) "background plus two commands per circle")))
+
+(defn- pure-ids! []
+  ;; Stable ids across create, undo, redo.
+  (let [h0 (fold f/initial [[:press 50 50] [:press 150 50] [:press 250 50]])
+        h1 (rc/step h0 [:undo])
+        h2 (rc/step h1 [:redo])
+        h3 (fold h1 [[:press 250 150]])]
+    (assert (= (ids (f/project h0)) (ids (f/project h2))) "redo restores the same fragments")
+    (assert (= [[:background] [:circle 0] [:circle 1]] (ids (f/project h1))))
+    (assert (= [[:background] [:circle 0] [:circle 1] [:circle 3]] (ids (f/project h3)))
+            "a new circle gets a new id; 2 isn't reused")
+    ;; No retargeting: a menu opened on circle 2, then undo removes 2.
+    ;; The adjust targets id 2, which is gone, so nothing starts; nothing
+    ;; is adjusted in its place.
+    (let [m (rc/step h0 [:menu 250 50])]
+      (assert (= 2 (:target m)) "the menu target is the picked fragment's domain id")
+      (let [gone (-> m (assoc :preview nil) (rc/step [:undo]))]
+        (assert (= gone (rc/step gone [:adjust])) "a vanished target starts nothing")))
+    ;; A target in the menu survives a reorder: raise circle 0 over 1.
+    (let [h (fold f/initial [[:press 100 100] [:press 115 100] [:menu 100 100]])]
+      (assert (= 0 (:target h)))
+      (let [raised (fold (assoc h :target 0) [[:hover 100 100] [:press 100 100] [:release]])]
+        (assert (= [1 0] (order raised)) "the press raised circle 0")
+        (assert (= 0 (:id (:preview (rc/step raised [:adjust])))) "adjust follows the id, not the slot")))))
+
+(defn- pure-z-order! []
+  (doseq [initial [f/initial f/continuous]]
+    (let [mode (if (:drag-mode initial) "continuous" "end-only")
+          h (fold initial [[:press 100 100] [:press 115 100] [:hover 300 300]])
+          under (rc/step h [:hover 100 100])]
+      (assert (= [0 1] (order h)))
+      (assert (= 0 (c/hit h 100 100)) "outside 1's disk, 0 is picked")
+      ;; Zero-length press on the covered circle raises it: one entry.
+      (let [z (fold under [[:press 100 100] [:release]])]
+        (assert (= [1 0] (order z)) mode)
+        (assert (= (inc (count (:past h))) (count (:past z))) (str mode ": the raise is an edit"))
+        (assert (= [0 1] (order (rc/step z [:undo]))) (str mode ": undo lowers it")))
+      ;; On the topmost circle, a zero-length press changes nothing.
+      (let [z (fold h [[:hover 120 100] [:press 120 100] [:release]])]
+        (assert (= (:past h) (:past z)) (str mode ": raising the top circle is no edit")))
+      ;; On a circle nothing overlaps, a press raises nothing either.
+      (let [alone (fold initial [[:press 50 50] [:press 200 50] [:hover 50 50] [:press 50 50] [:release]])]
+        (assert (= 2 (count (:past alone))) (str mode ": no invisible z change")))
+      ;; Drag with raise: commit moves and raises as one undo step.
+      (let [d (fold under [[:press 100 100] [:hover 90 140]])]
+        (assert (= [1 0] (mapv :id (c/circles d))) (str mode ": raised while dragging"))
+        (assert (= [[115 100] [90 140]] (mapv (juxt :x :y) (c/circles d))))
+        (assert (= [0 1] (order (c/committed d))) (str mode ": the raise isn't recorded mid-drag"))
+        (let [done (rc/step d [:release])]
+          (assert (= [1 0] (order done)))
+          (assert (= (inc (count (:past h))) (count (:past done))) "one entry")
+          (let [undone (rc/step done [:undo])]
+            (assert (= [0 1] (order undone)) (str mode ": undo restores the order"))
+            (assert (= [[100 100] [115 100]] (mapv (juxt :x :y) (:present undone))) "and position")
+            (assert (= 1 (c/hit undone 106 100)) "picking follows the restored order")
+            (assert (= 0 (c/hit (rc/step undone [:redo]) 100 140)) "and the redone one")))
+        ;; Cancel restores both, by Escape and by leaving.
+        (doseq [stop [[:cancel] [:leave]]]
+          (let [s (rc/step d stop)]
+            (assert (= (c/committed h) (c/committed s) (select-keys s [:past :present :future]))
+                    (str mode " " (pr-str stop) ": exact history"))
+            (assert (= [0 1] (mapv :id (c/circles s))) (str mode " " (pr-str stop) ": order restored"))))))))
+
+(defn- pure-laws! []
+  (let [traces (cons cc/prefix (map #(into cc/prefix (cc/suffix % cc/suffix-length)) cc/seeds))
+        ;; Overlap-heavy traces: circles placed 10 px apart, so most
+        ;; presses land on covered circles.
+        dense (for [seed cc/seeds]
+                (into [[:press 100 100] [:press 112 100] [:press 124 100] [:press 112 112]]
+                      (tr/generate seed 40 f/initial
+                                   (fn [x h]
+                                     (let [[_ a b] (tr/rng x)
+                                           xs [96 104 110 116 124 130] ys [96 100 106 112 118]]
+                                       (case (tr/pick x (if (:drag h) [:hover :hover :release :cancel :leave :undo]
+                                                            [:press :press :hover :undo :redo :open :finish]))
+                                         :press [:press (tr/pick a xs) (tr/pick b ys)]
+                                         :hover [:hover (tr/pick a xs) (tr/pick b ys)]
+                                         :open [:open (tr/pick a xs) (tr/pick b ys)]
+                                         :release [:release] :cancel [:cancel] :leave [:leave]
+                                         :undo [:undo] :redo [:redo] :finish [:finish])))
+                                   #(second (laws/step %1 %2)))))
+        all (concat traces dense)
+        disagree (atom 0) raises (atom 0)]
+    (doseq [initial [f/initial f/continuous] t all]
+      (when-let [v (laws/check-laws rc/step initial t)]
+        (throw (ex-info "fragment variant breaks a command law" (assoc v :mode (:drag-mode initial))))))
+    ;; Both drag modes show the same circles and record the same history.
+    (doseq [t all]
+      (loop [e f/initial k f/continuous [cmd & more] t]
+        (when cmd
+          (let [[_ e'] (laws/step e cmd) [_ k'] (laws/step k cmd)]
+            (assert (= (c/circles e') (c/circles k')) (pr-str cmd))
+            (assert (= (c/committed e') (c/committed k')) (pr-str cmd))
+            (recur e' k' more)))))
+    ;; Where do the two hit rules disagree, on the states these traces reach?
+    (doseq [t dense h (reductions #(second (laws/step %1 %2)) f/initial t)]
+      (when (some-> (:drag h) :raise) (swap! raises inc))
+      (doseq [x (range 90 140 2) y (range 90 125 2)]
+        (when (not= (c/hit h x y) (c/nearest h x y)) (swap! disagree inc))))
+    (assert (pos? @disagree))
+    (println "   laws hold on" (count all) "traces in both drag modes;" @raises "states mid-drag with a raise;"
+             @disagree "probe points where topmost and nearest differ")))
+
+;; --- negative controls --------------------------------------------------------
+
+(defn- caught? [f] (try (f) false (catch :default _ true)))
+
+(defn- controls! []
+  ;; Hit testing returns the bottom fragment, painting unchanged.
+  (assert (caught? #(with-redefs [f/fragment-at (fn [frags x y]
+                                                  (some (fn [g] (when (and (:target g) (f/contains-point? g x y)) g)) frags))]
+                      (pure-picking!)))
+          "control: bottom-first hit test")
+  ;; Paint order reversed, hit order unchanged: they disagree on top.
+  (assert (caught? #(with-redefs [f/paint-commands (let [pc f/paint-commands]
+                                                     (fn [frags] (pc (into [(first frags)] (reverse (rest frags))))))]
+                      (paint-follows-fragments! overlapping)))
+          "control: paint order out of step with hit order")
+  ;; Cancel restores the position but not the raise.
+  (let [keeps-raise (fn [h [op :as cmd]]
+                      (if (and (#{:cancel :leave} op) (get-in h [:drag :raise]))
+                        (update (rc/step h cmd) :present c/raise (get-in h [:drag :id]))
+                        (rc/step h cmd)))
+        h (fold f/initial [[:press 100 100] [:press 115 100] [:hover 100 100] [:press 100 100] [:hover 90 140]])]
+    (assert (some? (laws/violation keeps-raise h [:cancel])) "control: cancel keeps the raise")
+    (println "   control: cancel keeps the raise ->" (pr-str (first (laws/violation keeps-raise h [:cancel])))))
+  ;; Target by vector position instead of domain id: after the reorder,
+  ;; the menu's slot names another circle.
+  (let [h (fold f/initial [[:press 100 100] [:press 115 100] [:press 200 200]])
+        slot-of (fn [h id] (count (take-while #(not= id (:id %)) (:present h))))
+        slot 0                                    ; menu on circle 0 recorded as slot 0
+        _ (assert (= 0 (slot-of h 0)))
+        raised (fold h [[:hover 100 100] [:press 100 100] [:release]])]
+    (assert (not= 0 (:id (nth (:present raised) slot))) "control: a slot is retargeted by a raise")
+    (assert (= 0 (:id (c/find-circle raised 0))) "the id still names circle 0"))
+  (println "   controls: bottom-first hit, paint/hit order mismatch, cancel keeping the raise, slot targets"))
+
+;; --- Qt -----------------------------------------------------------------------
+
+(def selected-fill "#c0c0c0")
+
+(defn- gui-pixels!
+  "Overlapping circles in the variant: at points inside both, hover
+   selects the topmost, whose selection fill is what is painted there; a
+   press then drags that same circle. The control paints the same opaque
+   fragments but picks with domain.circles/nearest: the closest centre is
+   selected while painted under the other circle, so at some point the
+   fill isn't visible where the pointer is. (reactive.circles draws
+   transparent outlines, where no circle is visibly on top.)"
+  []
+  (let [probe (fn [root x y]
+                (let [canvas (u/find! root "canvas")
+                      history (qt/state root :history)]
+                  (u/mouse! canvas :move x y :none)
+                  (let [sel (:selected @history)
+                        px (pixel canvas x y)]
+                    {:selected sel :pixel px})))
+        points [[106 100] [108 100] [110 100] [112 100]]
+        setup! (fn [root]
+                 (let [canvas (u/find! root "canvas")]
+                   (u/press! canvas 100 100 :left)
+                   (u/press! canvas 115 100 :left)))
+        frag-root (rf/open!)
+        near-root (rc/open! (fx/runner rc/kinds) {:history (atom c/initial) :draw f/draw})]
+    (try
+      (setup! frag-root) (setup! near-root)
+      ;; Hovering changes the selection, not the circles: painting and
+      ;; picking reuse one layout.
+      (let [canvas (u/find! frag-root "canvas")
+            before @f/layouts]
+        (doseq [x (range 80 140 3)] (u/mouse! canvas :move x 100 :none))
+        (assert (<= (- @f/layouts before) 1) (str "layouts while hovering: " (- @f/layouts before)))
+        (println "   layouts computed over 20 hover moves:" (- @f/layouts before)))
+      (let [frag (mapv #(apply probe frag-root %) points)
+            near (mapv #(apply probe near-root %) points)]
+        (doseq [{:keys [selected pixel]} frag]
+          (assert (= 1 selected) "the topmost circle is picked")
+          (assert (= selected-fill pixel) (str "the picked circle is the one painted: " pixel)))
+        (assert (some #(and (= 0 (:selected %)) (not= selected-fill (:pixel %))) near)
+                (str "nearest picks a circle painted underneath: " (pr-str near)))
+        (println "   pixels: fragments" (pr-str frag) "\n   pixels: nearest" (pr-str near)))
+      ;; A press at 106,100 drags circle 1 (topmost) in the variant.
+      (let [canvas (u/find! frag-root "canvas")
+            history (qt/state frag-root :history)]
+        (u/mouse! canvas :press 106 100 :left)
+        (u/mouse! canvas :move 106 160 :left)
+        (u/mouse! canvas :release 106 160 :left)
+        (assert (= [[0 100 100] [1 115 160]] (mapv (juxt :id (comp long :x) (comp long :y)) (:present @history))) (str "the topmost was dragged: " (pr-str [(:present @history) (:drag @history)]))))
+      (finally (qt/destroy! frag-root) (qt/destroy! near-root) (cpp/jqt.drain_deletes)))))
+
+(defn- gui-traces! []
+  (let [systems {"fragments/end-only" [#(rf/open! f/initial) f/initial]
+                 "fragments/continuous" [#(rf/open! f/continuous) f/continuous]}
+        stats (atom {})
+        traces (cons cc/prefix (map #(into cc/prefix (cc/suffix % cc/suffix-length)) (take 4 cc/seeds)))]
+    (doseq [t traces]
+      (when-let [d (cc/run-gui systems t stats)]
+        (throw (ex-info "fragment GUI disagrees with the oracle" d))))
+    (println "   GUI replay:" (pr-str @stats))))
+
+(defn -main [& _]
+  (pure-picking!)
+  (pure-ids!)
+  (pure-z-order!)
+  (pure-laws!)
+  (controls!)
+  (u/run-check! "Circle Drawer: identified fragments"
+    (fn [done]
+      (gui-pixels!)
+      (gui-traces!)
+      (done))))
