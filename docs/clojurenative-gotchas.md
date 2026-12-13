@@ -248,3 +248,18 @@ the first time *after* it, the var reverts to the old code for every caller
 ([issue 6](clojurenative-issues.md#6-calling-a-fn-value-captured-before-a-redefinition-reverts-the-var)).
 For anything meant to survive a reload, register vars (`#'handler`) or
 resolve them at call time, as `examples/7guis/live/timer.jank` does.
+
+## A string literal bound in `let` is a native array
+
+`(let [f "x"] ...)` gives `f` the C++ type `const char[N]`. A closure that
+uses it, including the one `native/with` and `qt/gui` expand to, can't
+capture it: `analyze/invalid-cpp-capture`. Bind the converted value inside
+the body (`(cpp/cast cpp/QString (str "x"))`), or inline the literal.
+
+## Out-parameters and `QVariant` results in the DSL
+
+Pass a native local by reference with `cpp/&`:
+`(let [r (cpp/int 0)] (cpp/.getItemPosition g i (cpp/& r) ...) r)`. The
+local converts to a number when returned; `cpp/box` is only for pointers.
+A `QVariant` result has no implicit conversion back, so wrap it in
+`cpp/jqt.to_jank`.
