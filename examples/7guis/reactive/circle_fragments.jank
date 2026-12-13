@@ -1,0 +1,17 @@
+(ns reactive.circle-fragments
+  "Circle Drawer through identified fragments (cljn-qt-cpl.2). The Qt
+   wiring is reactive.circles' unchanged: the variant is a history that
+   picks through domain.circle-fragments (:pick :fragments) with drags
+   raising their circle (:z-order :raise-on-drag), and a canvas painting
+   the same projection. Press, hover, menu target and selection go
+   through domain.circles/hit, so they use the fragments too."
+  (:require [domain.circle-fragments :as f] [reactive.circles :as rc]
+            [support.effects :as fx] [cljn-qt.core :as qt]))
+
+(defn open!
+  "initial: f/initial (end-only drags) or f/continuous."
+  ([] (open! f/initial))
+  ([initial]
+   (rc/open! (fx/runner rc/kinds) {:history (atom initial) :draw f/draw})))
+
+(defn -main [& _] (qt/run! open!))
