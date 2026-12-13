@@ -1,6 +1,7 @@
 (ns workbench.editor
   (:require [workbench.gesture :as g] [workbench.diff :as d] [workbench.goal :as goal]
-            [workbench.capsule :as capsule] [domain.circles :as c]
+            [workbench.capsule :as capsule] [workbench.landscape :as ls] [domain.circles :as c]
+            [clojure.string :as string]
             [cljn-qt.core :as qt] [cljn-qt.paint :as paint] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
 
 (cpp/raw "#include <QFileDialog>
@@ -74,7 +75,11 @@ inline void warn(long long parent, char const *text) {
             [:QWidget {:id :before :layout :vbox} [:QLabel {:text "Saved"}]]
             [:QWidget {:id :after :layout :vbox} [:QLabel {:text "Draft (input)"}]]]
            [:QWidget {:layout :hbox} [:QLabel {:text "History branch:"}]
-            [:QComboBox {:id :branch :accessible-name "History branch"}]]
+            [:QComboBox {:id :branch :accessible-name "History branch"}]
+            [:QCheckBox {:id :show-landscape :text "Rule landscape"}]
+            [:QPushButton {:id :pin :text "Pin Draft rule" :checkable true :visible false}]]
+           [:QWidget {:id :landscape-box :layout :hbox :visible false}
+            [:QLabel {:id :landscape-labels :alignment #{:align-right :align-top}}]]
            [:QLabel {:id :status}]
            [:QLabel {:id :delta :accessible-name "Difference at this event"}]
            [:QWidget {:id :strip-box :layout :vbox}]
@@ -119,6 +124,20 @@ inline void warn(long long parent, char const *text) {
                            :tool-tip "Bars: Saved and Draft differ. Ticks: press, release; cross: cancel. Box: current event."}
                           (:strip-box ids))
         _ (qt/add! (:strip-box ids) strip)
+        pinned (atom [])
+        land-cache (atom {})
+        land-rules #(ls/rows @pinned (:draft %))
+        land-grid (fn [s] (let [rules (land-rules s) [gr c] (ls/grid @land-cache s rules)]
+                            (reset! land-cache c) [rules gr]))
+        land (paint/make (fn [_ w h] (let [s @state]
+                                       (if (or (empty? (:trace s)) (not (qt/get (:show-landscape ids) :checked)))
+                                         [[:background "#ffffff"]]
+                                         (let [[rules gr] (land-grid s)]
+                                           (ls/commands w h rules gr (count (:trace s)) (max 1 (:cursor s)) @pinned (:draft s))))))
+                         {:minimum-size {:width 260 :height 120} :accessible-name "Rule landscape"
+                          :tool-tip "Rows: rules. Columns: events. Colour: how far from Saved (white same, yellow < 4 px, orange < 16 px, red more). Click a cell: that rule as Draft at that event."}
+                         (:landscape-box ids))
+        _ (qt/add! (:landscape-box ids) land {:stretch 1})
         active? #(some? (get-in @state [:after (:cursor @state) :drag]))
         render! (fn [s]
                   (n/with [box QComboBox (:branch ids)]
@@ -160,7 +179,10 @@ inline void warn(long long parent, char const *text) {
                                    :else (str "Goal: circle " (:circle gl) " at " (pr-str (:center gl)) " after event " (:event gl)
                                               ". " (count groups) " distinct behaviour" (when (> (count groups) 1) "s")
                                               " over the whole trace (" (reduce + (map (comp count :rules) groups)) " rules)."))))
-                  (paint/update! old) (paint/update! draft) (paint/update! strip))]
+                  (qt/set! (:landscape-labels ids) :text
+                           (string/join "\n" (map #(str "x " (:sx %) " y " (:sy %)) (land-rules s))))
+                  (qt/set-quiet! (:pin ids) :checked (boolean (some #{(:draft s)} @pinned)))
+                  (paint/update! old) (paint/update! draft) (paint/update! strip) (paint/update! land))]
     (qt/on-event! draft :mouse-button-press
                   (fn [{:keys [x y button]}]
                     (when (= button :left)
@@ -181,6 +203,20 @@ inline void warn(long long parent, char const *text) {
     (qt/on! (:overlay ids) :toggled
             (fn [on?] (reset! overlay? on?) (qt/set! (:before ids) :visible (not on?)) (paint/update! draft)))
     (qt/on! (:accept ids) :clicked #(swap! state g/accept))
+    (qt/on! (:show-landscape ids) :toggled
+            (fn [on?] (qt/set! (:landscape-box ids) :visible on?) (qt/set! (:pin ids) :visible on?) (render! @state)))
+    (qt/on! (:pin ids) :toggled
+            (fn [on?] (let [r (:draft @state)]
+                        (swap! pinned (fn [p] (if on? (vec (take 3 (distinct (cons r p)))) (filterv #(not= r %) p))))
+                        (render! @state))))
+    (qt/on-event! land :mouse-button-press
+                  (fn [{:keys [x y]}]
+                    (let [s @state rules (land-rules s) n (count (:trace s))]
+                      (when (pos? n)
+                        (let [r (rules (ls/row-at (qt/get land :height) (count rules) y))
+                              i (ls/cursor-at (qt/get land :width) n x)]
+                          ;; Pick the rule at the live end, then look at the event.
+                          (swap! state #(-> % (g/scrub (count (:trace %))) (g/patch r) (g/scrub i)))))) true))
     (doseq [k [:lock-x :lock-y]] (qt/on! (ids k) :toggled (fn [_] (render! @state))))
     (qt/on! (:clear-goal ids) :clicked #(do (reset! goal-state nil) (render! @state)))
     (qt/on! (:use ids) :clicked
@@ -209,6 +245,6 @@ inline void warn(long long parent, char const *text) {
       (add-watch state ::render (fn [_ _ a b] (when-not (identical? a b) (render! b))))
       (render! @state) (qt/show! root)
       {:state state :root root :ids ids :draft draft :strip strip :overlay? overlay? :goal goal-state
-       :index #(index! @state) :load! load-into!})))
+       :index #(index! @state) :load! load-into! :landscape land :pinned pinned :land-grid #(land-grid @state)})))
 
 (defn -main [& _] (qt/run! open!))

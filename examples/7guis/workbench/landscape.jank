@@ -1,0 +1,74 @@
+(ns workbench.landscape
+  "Candidate rules × events: how far each rule's observation is from
+   Saved at every event. Rows are computed lazily and cached by what they
+   depend on."
+  (:require [workbench.gesture :as g] [workbench.diff :as d]))
+
+(def default-rules (mapv #(hash-map :sx % :sy %) [1 2 4 8 16 32 64]))
+
+(defn rows
+  "Rules to show: pinned first, then the defaults and the current Draft,
+   without duplicates."
+  [pinned draft]
+  (vec (distinct (concat pinned default-rules [draft]))))
+
+(defn- displacement
+  "Largest centre or diameter change of a circle present in both."
+  [a b]
+  (let [by-id #(into {} (map (juxt :id identity)) (:circles %))
+        sb (by-id b)]
+    (reduce max 0 (for [p (:circles a) :let [q (sb (:id p))] :when q]
+                    (max (abs (- (:x q) (:x p))) (abs (- (:y q) (:y p))) (abs (- (:d q) (:d p))))))))
+
+(defn level
+  "0 same, 1 changed without moving a shared circle (or by < 4 px),
+   2 by < 16 px, 3 by 16 px or more."
+  [a b]
+  (if (= a b) 0
+    (let [m (displacement a b)]
+      (cond (< m 4) 1 (< m 16) 2 :else 3))))
+
+(defn row
+  "Levels per event (cursor 1..n) for rule against Saved observations."
+  [origin trace saved-obs rule]
+  (mapv level saved-obs (mapv d/observe (rest (reductions #(g/step rule %1 %2) origin trace)))))
+
+(defn grid
+  "{rule levels} for rules, reusing cache entries keyed by
+   [origin trace saved-rule rule]. Returns [grid cache']."
+  [cache {:keys [trace before saved]} rules]
+  (let [origin (first before)
+        saved-obs (delay (mapv d/observe (rest before)))]
+    (reduce (fn [[g c] r]
+              (let [k [origin trace saved r]
+                    v (or (c k) (row origin trace @saved-obs r))]
+                [(assoc g r v) (assoc c k v)]))
+            [{} (select-keys cache (map #(vector origin trace saved %) rules))]
+            rules)))
+
+(def level-colors ["#ffffff" "#ffe082" "#fb8c00" "#b71c1c"])
+
+(defn commands
+  "Heatmap: one row per rule, label strip on the left reserved (drawn by a
+   QLabel elsewhere), cells as thick strokes, cursor column outlined, pinned
+   rows underlined, Draft row boxed."
+  [w h rules levels n cursor pinned draft]
+  (let [left 4 top 2 rh (/ (double (- h top 2)) (max 1 (count rules)))
+        cw (/ (double (- w left 4)) (max 1 n))
+        x (fn [i] (+ left (* cw i)))]
+    (-> [[:background "#ffffff"]]
+        (into (mapcat (fn [[ri r]]
+                        (let [y0 (+ top (* rh ri)) ym (+ y0 (/ rh 2.0))]
+                          (concat
+                            (keep (fn [[i lv]] (when (pos? lv)
+                                                 [:polyline (level-colors lv) (max 1.0 (- rh 2))
+                                                  [[(x i) ym] [(x (inc i)) ym]]]))
+                                  (map-indexed vector (levels r)))
+                            (when (some #{r} pinned) [[:polyline "#000000" 2.0 [[left (+ y0 rh -1)] [(x n) (+ y0 rh -1)]]]])
+                            (when (= r draft) [[:polyline "#1565c0" 1.5 [[left y0] [(x n) y0] [(x n) (+ y0 rh)] [left (+ y0 rh)] [left y0]]]])))))
+              (map-indexed vector rules))
+        (conj [:polyline "#1565c0" 1.0 [[(x (dec cursor)) top] [(x cursor) top] [(x cursor) (- h 2)]
+                                        [(x (dec cursor)) (- h 2)] [(x (dec cursor)) top]]]))))
+
+(defn row-at [h n-rules y] (let [rh (/ (double (- h 4)) (max 1 n-rules))] (max 0 (min (dec n-rules) (long (/ (- y 2) rh))))))
+(defn cursor-at [w n x] (max 1 (min n (inc (long (/ (- x 4) (/ (double (- w 8)) (max 1 n))))))))

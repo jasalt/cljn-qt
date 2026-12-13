@@ -1,5 +1,5 @@
 (ns checks.workbench (:require [workbench.gesture :as g] [workbench.editor :as editor] [workbench.diff :as d]
-                               [workbench.goal :as goal] [workbench.capsule :as capsule]
+                               [workbench.goal :as goal] [workbench.capsule :as capsule] [workbench.landscape :as ls]
                                [support.replay :as rp] [clojure.string :as string]
                                [domain.circles :as c] [checks.user :as u] [cljn-qt.core :as qt]))
 
@@ -71,8 +71,34 @@
       (capsule/save! p s0)
       (assert (= s0 (capsule/load! p))))))
 
+(defn- landscape-check! []
+  (let [s (-> (reduce g/record g/initial [[:press 80 80] [:move 93 86] [:move 140 80] [:release]])
+              (g/patch {:sx 16 :sy 4}))
+        rules (ls/rows [{:sx 3 :sy 3}] (:draft s))
+        [gr cache] (ls/grid {} s rules)
+        fresh-obs (fn [r] (mapv d/observe (rest (reductions #(g/step r %1 %2) (first (:before s)) (:trace s)))))
+        saved (fresh-obs (:saved s))]
+    (assert (= {:sx 3 :sy 3} (first rules)) "pinned first")
+    (assert (= (count rules) (count (distinct rules))))
+    (doseq [r rules]
+      (assert (= (count (:trace s)) (count (gr r))))
+      (doseq [[i lv] (map-indexed vector (gr r))]
+        (assert (= (zero? lv) (= (saved i) ((fresh-obs r) i))) (pr-str [r i lv]))))
+    (assert (every? zero? (gr {:sx 1 :sy 1})) "Saved's own row is blank")
+    ;; Saved is 1 px. Event 2 (93, 86): 3 px gives (92, 87), 1 px off. Event 3
+    ;; (140, 80): 60 and 0 from the anchor are multiples of 3, so equal again.
+    (assert (= [0 1 0 0] (gr {:sx 3 :sy 3})) (pr-str (gr {:sx 3 :sy 3})))
+    (assert (= [0 2 2 2] (gr {:sx 16 :sy 16})) (pr-str (gr {:sx 16 :sy 16})))
+    (let [[gr2 cache2] (ls/grid cache s rules)]
+      (assert (= gr gr2))
+      (assert (every? (fn [r] (identical? (gr r) (gr2 r))) rules) "cache hit reuses rows")
+      (assert (= (count cache) (count cache2))))
+    (let [[_ c3] (ls/grid cache (g/accept s) rules)]
+      (assert (= (count rules) (count c3)) "a new Saved rule drops stale rows"))))
+
 (defn -main [& _]
   (capsule-check!)
+  (landscape-check!)
   (let [trace [[:press 80 80] [:move 93 86] [:release] [:press 93 86] [:move 100 100] [:cancel]]]
     (doseq [n (range (inc (count trace))) spacing [1 2 8 16 64]]
       (let [s (g/patch (reduce g/record g/initial (take n trace)) spacing)
@@ -201,6 +227,20 @@
             (assert (nil? @(:goal wb)))
             (qt/set! (:goal-mode ids) :checked false)
             (set-rule! 16))
+          ;; Landscape: clicking row r, column i makes r Draft and moves to i.
+          (qt/set! (:show-landscape ids) :checked true)
+          (assert (qt/get (:landscape-box ids) :visible))
+          (let [land (:landscape wb) [rules _] ((:land-grid wb))
+                h (qt/get land :height) w (qt/get land :width) n (count (:trace @state))
+                ri (first (keep-indexed #(when (= {:sx 4 :sy 4} %2) %1) rules))]
+            (u/press! land (- w 6) (+ 2 (* (/ (- h 4.0) (count rules)) (+ ri 0.5))) :left)
+            (assert (= {:sx 4 :sy 4} (:draft @state)) (pr-str (:draft @state)))
+            (assert (= n (:cursor @state)))
+            (oracle! @state)
+            (qt/set! (:pin ids) :checked true)
+            (assert (= [{:sx 4 :sy 4}] @(:pinned wb))))
+          (qt/set! (:show-landscape ids) :checked false)
+          (set-rule! 16)
           (u/press! draft 93 86 :left)
           (assert (nil? (:drag (peek (:after @state)))))
           (u/click! (:accept ids))
