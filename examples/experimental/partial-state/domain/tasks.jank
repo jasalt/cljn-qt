@@ -1,0 +1,58 @@
+(ns domain.tasks
+  "The shared source of the partial-state experiment (cljn-qt-cpl.3) and
+   its two projections, after Matsuda, Nguyen & Wang, Lenses for
+   Partially-Specified States (2026), §2.1.
+
+   A source is a sorted map id -> task; the display order is ascending id.
+   A task is {:id :name :done :due-day :note}. Days are integers and today
+   is a fixed day. :note is hidden: no projection shows it, and no view
+   intention can change it, so it must survive every update made through a
+   view.
+
+   Projections are vectors of rows, a row being the task without :note:
+     ongoing    tasks not done
+     due-today  tasks due today, done or not")
+
+(def today 1)
+
+(def fields
+  "Fields a view shows and may update. :id is shown but never updated."
+  #{:name :done :due-day})
+
+(defn valid-task? [t]
+  (and (map? t) (pos-int? (:id t)) (string? (:name t)) (boolean? (:done t))
+       (int? (:due-day t)) (string? (:note t ""))
+       (every? #{:id :name :done :due-day :note} (keys t))))
+
+(defn source
+  "A source from tasks, checking ids are unique and tasks valid."
+  [tasks]
+  (doseq [t tasks] (when-not (valid-task? t) (throw (ex-info "tasks: invalid task" {:task t}))))
+  (when-not (apply distinct? 0 (map :id tasks)) (throw (ex-info "tasks: duplicate id" {:ids (map :id tasks)})))
+  (into (sorted-map) (map (juxt :id identity)) tasks))
+
+(def initial
+  "The paper's three tasks (day 1 = Apr 1) plus a done task due another
+   day, visible in neither view. Every task has a hidden note."
+  (source [{:id 1 :name "Buy milk" :done false :due-day 2 :note "2 litres"}
+           {:id 2 :name "Walk dog" :done true :due-day 1 :note "long route"}
+           {:id 3 :name "Jog" :done false :due-day 1 :note "5 km"}
+           {:id 5 :name "File taxes" :done true :due-day 0 :note "filed online"}]))
+
+(defn row [t] (dissoc t :note))
+
+(def filters
+  {:ongoing (fn [t] (not (:done t)))
+   :today (fn [t] (= today (:due-day t)))})
+
+(def view-names [:ongoing :today])
+
+(defn project [source view] (into [] (comp (map val) (filter (filters view)) (map row)) source))
+(defn ongoing [source] (project source :ongoing))
+(defn due-today [source] (project source :today))
+(defn views [source] {:ongoing (ongoing source) :today (due-today source)})
+
+(defn display
+  "A row as a list item."
+  [{:keys [id name done due-day]}]
+  (str (if done "[x] " "[ ] ") name " (day " due-day ", #" id ")"))

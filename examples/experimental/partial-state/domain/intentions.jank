@@ -1,0 +1,204 @@
+(ns domain.intentions
+  "Update intentions over domain.tasks (cljn-qt-cpl.3). An intention is
+     {:inserts {id task} :updates {id {field value}} :deletes #{id}}
+   Inserts are new tasks: inserting an id the source has is a conflict, not
+   an upsert. Updates set fields of an existing task (only
+   domain.tasks/fields); the hidden :note is kept. Deletes remove a task.
+   Completion and postponement are updates ({:done true}, {:due-day d}),
+   never deletes, although both remove the task from one view.
+
+   One view's actions compose sequentially (then): a later rename of the
+   same task replaces an earlier one, an update of a task inserted in the
+   same batch folds into the insert, a delete drops earlier updates, and
+   deleting a task inserted in the same batch drops the insert.
+
+   The two views' intentions merge (merge-all) without order:
+   - same insert, same field value, same delete: kept once;
+   - different values for one field of one task: conflict :field;
+   - a delete and an update or insert of the same id: conflict :delete;
+   - two different inserts of one id: conflict :insert.
+   Conflicts name the task, field and each view's value.
+   submit validates the merged intention against the source (:exists,
+   :missing, :invalid), then applies it in one step: {:ok source'} or
+   {:error conflicts} and no new source. normalize drops updates to the
+   values a task already has, so a batch of no-ops is empty, and the
+   empty batch returns the identical source.
+
+   Two baselines for the checks: sequential applies each view's actions
+   as immediate commands, in view order; diff infers an intention from a
+   view's rows before and after, as a state-based put would."
+  (:require [domain.tasks :as t]))
+
+(def empty-intention {:inserts {} :updates {} :deletes #{}})
+
+(defn empty-intention? [w] (= w empty-intention))
+
+;; --- one view's actions --------------------------------------------------------
+
+(defn then
+  "Intention w followed by the action intention a, from the same view."
+  [w {:keys [inserts updates deletes]}]
+  (as-> w w
+    (reduce-kv (fn [w id task] (assoc-in w [:inserts id] task)) w inserts)
+    (reduce-kv (fn [w id fs]
+                 (if (contains? (:inserts w) id)
+                   (update-in w [:inserts id] merge fs)
+                   (update-in w [:updates id] merge fs)))
+               w updates)
+    (reduce (fn [w id]
+              (if (contains? (:inserts w) id)
+                (update w :inserts dissoc id)
+                (-> w (update :updates dissoc id) (update :deletes conj id))))
+            w deletes)))
+
+(defn insert [task] (assoc-in empty-intention [:inserts (:id task)] (t/row task)))
+(defn set-fields [id fs] (assoc-in empty-intention [:updates id] fs))
+(defn rename [id name] (set-fields id {:name name}))
+(defn complete [id] (set-fields id {:done true}))
+(defn postpone [id day] (set-fields id {:due-day day}))
+(defn delete [id] (update empty-intention :deletes conj id))
+
+;; --- applying, unchecked (a view's own preview) -----------------------------------
+
+(defn apply-unchecked
+  "source with w applied, without validation: what the view that wrote w
+   shows before the batch."
+  [source {:keys [inserts updates deletes]}]
+  (as-> source s
+    (reduce dissoc s deletes)
+    (reduce-kv (fn [s id task] (assoc s id (merge {:note ""} (get s id) task))) s inserts)
+    (reduce-kv (fn [s id fs] (if (contains? s id) (update s id merge fs) s)) s updates)))
+
+(defn preview [source w view] (t/project (apply-unchecked source w) view))
+
+;; --- merge ---------------------------------------------------------------------
+
+(defn- conflict [kind id field views] {:kind kind :id id :field field :views views})
+
+(defn merge-all
+  "Merge {view intention}. {:ok merged} or {:error [conflict ...]}."
+  [by-view]
+  (let [vs (sort (keys by-view))
+        ins (for [v vs [id task] (:inserts (by-view v))] [id v task])
+        ups (for [v vs [id fs] (:updates (by-view v)) [f x] fs] [[id f] v x])
+        dels (for [v vs id (:deletes (by-view v))] [id v])
+        group (fn [kvs] (reduce (fn [m [k v x]] (update m k (fnil assoc (sorted-map)) v x)) {} kvs))
+        ins-g (group ins) ups-g (group ups)
+        del-g (reduce (fn [m [id v]] (update m id (fnil conj (sorted-set)) v)) {} dels)
+        conflicts (concat
+                    (for [[id per-view] (sort ins-g) :when (< 1 (count (set (vals per-view))))]
+                      (conflict :insert id nil per-view))
+                    (for [[[id f] per-view] (sort-by (fn [[[id f] _]] [id (name f)]) ups-g)
+                          :when (< 1 (count (set (vals per-view))))]
+                      (conflict :field id f per-view))
+                    (for [[id views] (sort del-g)
+                          :let [others (merge (ins-g id)
+                                              (into {} (for [[[i f] pv] ups-g :when (= i id) [v x] pv] [v {f x}])))]
+                          :when (seq others)]
+                      (conflict :delete id nil (merge others (zipmap views (repeat :delete))))))]
+    (if (seq conflicts)
+      {:error (vec conflicts)}
+      {:ok {:inserts (into {} (map (fn [[id pv]] [id (val (first pv))])) ins-g)
+            :updates (reduce (fn [m [[id f] pv]] (assoc-in m [id f] (val (first pv)))) {} ups-g)
+            :deletes (set (keys del-g))}})))
+
+;; --- validation and atomic application ----------------------------------------------
+
+(defn validate
+  "Conflicts of intention w with source, from views (for diagnostics)."
+  [source {:keys [inserts updates deletes]}]
+  (vec (concat
+         (for [[id task] inserts
+               :let [problem (cond (contains? source id) :exists
+                                   (not= id (:id task)) :invalid
+                                   (not (t/valid-task? (assoc task :note ""))) :invalid)]
+               :when problem]
+           (conflict problem id nil {:task task}))
+         (for [[id fs] updates
+               :let [problem (cond (not (contains? source id)) :missing
+                                   (not (every? t/fields (keys fs))) :invalid
+                                   (not (t/valid-task? (merge (source id) fs))) :invalid)]
+               :when problem]
+           (conflict problem id nil {:fields fs}))
+         (for [id deletes :when (not (contains? source id))]
+           (conflict :missing id nil {:delete true})))))
+
+(defn normalize
+  "w without updates to the values source already has."
+  [source w]
+  (update w :updates
+          (fn [ups]
+            (into {} (keep (fn [[id fs]]
+                             (let [fs' (into {} (remove (fn [[f x]] (= x (get-in source [id f])))) fs)]
+                               (when (seq fs') [id fs']))))
+                  ups))))
+
+(defn submit
+  "Merge by-view, validate against source, apply in one step.
+   {:ok source' :merged w} or {:error conflicts}; the source is unchanged
+   on error. An empty merged intention returns the identical source."
+  [source by-view]
+  (let [{:keys [ok error]} (merge-all by-view)]
+    (if error
+      {:error error}
+      (let [problems (validate source ok)
+            w (normalize source ok)]
+        (cond (seq problems) {:error problems}
+              (empty-intention? w) {:ok source :merged w}
+              :else {:ok (apply-unchecked source w) :merged w})))))
+
+;; --- preservation (Matsuda et al. §3.4, as application properties) ---------------
+
+(defn source-preserves?
+  "Every request in w holds in source', and nothing else changed from
+   source: other tasks are equal, hidden notes of updated tasks kept."
+  [source w source']
+  (let [{:keys [inserts updates deletes]} w
+        touched (into (set deletes) (concat (keys inserts) (keys updates)))]
+    (and (every? (fn [[id task]] (= task (t/row (source' id)))) inserts)
+         (every? (fn [[id fs]] (= fs (select-keys (source' id) (keys fs)))) updates)
+         (every? #(not (contains? source' %)) deletes)
+         (every? (fn [[id fs]] (= (:note (source id)) (:note (source' id)))) updates)
+         (= (apply dissoc source touched) (apply dissoc source' touched)))))
+
+(defn view-preserves?
+  "The paper's w ≤ v' read on a view: in the refreshed rows of view, an
+   inserted or updated task is shown with the requested values if it
+   passes the view's filter, absent if it doesn't; a deleted task is
+   absent."
+  [view w source' rows]
+  (let [by-id (into {} (map (juxt :id identity)) rows)
+        keep? (t/filters view)
+        ok? (fn [id want]
+              (if (keep? (source' id))
+                (= want (select-keys (by-id id) (keys want)))
+                (not (contains? by-id id))))]
+    (and (every? (fn [[id task]] (ok? id task)) (:inserts w))
+         (every? (fn [[id fs]] (ok? id fs)) (:updates w))
+         (every? #(not (contains? by-id %)) (:deletes w)))))
+
+;; --- baselines -------------------------------------------------------------------
+
+(defn sequential
+  "Each view's actions applied at once as commands, views in order: a
+   command on a missing task is blocked and skipped. Returns {:source
+   :blocked [[view action] ...]}."
+  [source actions-by-view order]
+  (reduce (fn [{:keys [source] :as acc} [v a]]
+            (if (seq (validate source a))
+              (update acc :blocked conj [v a])
+              (assoc acc :source (apply-unchecked source a))))
+          {:source source :blocked []}
+          (for [v order a (actions-by-view v)] [v a])))
+
+(defn diff
+  "The intention a state-based put infers from a view's rows before and
+   after: a row that appeared is an insert, a row that vanished a delete,
+   a changed row an update of its changed fields."
+  [before after]
+  (let [b (into {} (map (juxt :id identity)) before)
+        a (into {} (map (juxt :id identity)) after)]
+    {:inserts (into {} (for [[id r] a :when (not (b id))] [id r]))
+     :deletes (set (for [[id _] b :when (not (a id))] id))
+     :updates (into {} (for [[id r] a :let [old (b id)] :when (and old (not= old r))]
+                         [id (into {} (remove (fn [[f x]] (= x (old f)))) r)]))}))
