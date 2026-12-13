@@ -1,0 +1,149 @@
+(ns cljn-qt.test
+  "Simulated user input for offscreen tests (docs/qt-api/test.md).
+
+   Each helper takes the path a user's action takes (an event through the
+   widget's event filters, a button's click, a slider drag) rather than
+   writing the property the application reads, so handlers see what they
+   would see from a user. All run on the GUI thread and return nil.
+
+   (t/type! edit \"42\")           (t/keys! edit \"ab\")
+   (t/click! button)              (t/key! canvas :escape)
+   (t/press! canvas 10 20 :left)  (t/mouse! canvas :move 12 20 :left)"
+  (:require [cljn-qt.core :as qt] [cljn-qt.convert :as c])
+  (:include "cljn_qt/test.hpp"))
+
+(defn find!
+  "The descendant of root with this objectName; throws when there is none."
+  [root object-name]
+  (or (qt/find root object-name)
+      (throw (ex-info (str "cljn-qt.test: no object named " (pr-str object-name) " under " root)
+                      {:root root :object-name object-name}))))
+
+(defn- native!
+  "Run f on the GUI thread, turning a C++ error (wrong widget class, dead
+   id) into ex-info."
+  [helper id f]
+  (qt/gui #(try (f)
+                (catch cpp/std.exception e
+                  (throw (ex-info (str (cpp/.what e)) {:helper helper :id id})))))
+  nil)
+
+(defn settle!
+  "Process pending events now (posted events, queued calls), as a user's
+   next action would happen after them."
+  []
+  (qt/gui #(cpp/jqt_test.settle))
+  nil)
+
+(defn type!
+  "Replace the whole text of a QLineEdit in one edit, like a paste over a
+   selection: textEdited fires once. See keys! for per-character typing."
+  [id text]
+  (native! :type! id #(cpp/jqt_test.type_text id (str text))))
+
+(def ^:private modifier-bits {:shift 0x02000000 :control 0x04000000 :alt 0x08000000 :meta 0x10000000})
+
+(defn- modifiers [ms]
+  (reduce (fn [bits m]
+            (bit-or bits (or (modifier-bits m)
+                             (throw (ex-info (str "cljn-qt.test: unknown modifier " m)
+                                             {:modifier m :expected (set (keys modifier-bits))})))))
+          0 ms))
+
+(def ^:private key-codes (atom {}))
+
+(defn- key-code
+  "Qt::Key for a kebab keyword (:return, :page-up, :f1, :a) or an integer."
+  [k]
+  (cond
+    (integer? k) k
+    (keyword? k) (or (clojure.core/get @key-codes k)
+                     (let [n (cpp/jqt_test.key_code (str (cpp/jqt.conv.pascal (name k))))]
+                       (when (neg? n)
+                         (throw (ex-info (str "cljn-qt.test: unknown key " k) {:key k})))
+                       (swap! key-codes assoc k n)
+                       n))
+    :else (throw (ex-info "cljn-qt.test: key must be a keyword or a Qt::Key integer" {:key k}))))
+
+(def ^:private key-press 6)
+(def ^:private key-release 7)
+
+(defn key!
+  "Press and release key k in widget id, then process the events it posted
+   (Qt 6 item delegates commit on Return through a queued call). k is a
+   keyword named after Qt::Key without Key_ (:return, :escape, :page-up,
+   :f1, :a) or a Qt::Key integer. opts: :modifiers #{:shift :control :alt
+   :meta}, :text (the character the key produces, default none)."
+  ([id k] (key! id k {}))
+  ([id k {mods :modifiers text :text}]
+   (let [code (key-code k) bits (modifiers mods) text (str (or text ""))]
+     (native! :key! id #(do (cpp/jqt_test.key id key-press code text bits)
+                            (cpp/jqt_test.key id key-release code text bits)
+                            (cpp/jqt_test.settle))))))
+
+(defn keys!
+  "Type text one key press at a time at the cursor, as a user does: each
+   character goes through the widget's keyPressEvent and emits its own
+   textEdited. (f) runs after each key, e.g. a render."
+  ([id text] (keys! id text (fn [])))
+  ([id text f]
+   (doseq [ch (str text)]
+     (native! :keys! id #(cpp/jqt_test.key id key-press 0 (str ch) 0))
+     (f))
+   nil))
+
+(defn click!
+  "Click a button (any QAbstractButton): pressed, released, clicked and,
+   for checkable buttons, toggled, as from the mouse."
+  [id]
+  (native! :click! id #(cpp/jqt_test.click id)))
+
+(defn drag!
+  "Drag a slider (any QAbstractSlider) to v: valueChanged arrives while the
+   slider is down, then sliderReleased."
+  [id v]
+  (native! :drag! id #(cpp/jqt_test.drag id (cpp/cast cpp/int v))))
+
+(defn choose!
+  "Pick entry index of a QComboBox, as selecting it in the popup does."
+  [id index]
+  (qt/set! id :current-index index)
+  nil)
+
+(def ^:private mouse-types {:press 2 :release 3 :double-click 4 :move 5})
+(def ^:private button-bits {:none 0 :left 1 :right 2 :middle 4})
+
+(defn- button-bit [b]
+  (or (button-bits b)
+      (throw (ex-info (str "cljn-qt.test: unknown mouse button " b) {:button b :expected (set (keys button-bits))}))))
+
+(defn mouse!
+  "Send one mouse event to widget id at x, y (widget coordinates). kind is
+   :press :release :double-click or :move. button is :none :left :right or
+   :middle, and is what handlers read as :button, also for :move (use it
+   for the button held while dragging). opts: :modifiers. As with a real
+   pointer, Qt delivers :move only to widgets with :mouse-tracking on."
+  ([id kind x y button] (mouse! id kind x y button {}))
+  ([id kind x y button {mods :modifiers}]
+   (let [type (or (mouse-types kind)
+                  (throw (ex-info (str "cljn-qt.test: unknown mouse event " kind)
+                                  {:kind kind :expected (set (keys mouse-types))})))
+         b (button-bit button)
+         ;; QMouseEvent::buttons(): b, except on moves, as the 7GUIs checks
+         ;; were written against.
+         held (if (= kind :move) 0 b)]
+     (native! :mouse! id #(cpp/jqt_test.mouse id type (cpp/cast cpp/double x) (cpp/cast cpp/double y)
+                                              b held (modifiers mods))))))
+
+(defn press!
+  "Move to x, y, then press and release button there: a click at a point."
+  ([id x y button] (press! id x y button {}))
+  ([id x y button opts]
+   (mouse! id :move x y :none opts)
+   (mouse! id :press x y button opts)
+   (mouse! id :release x y button opts)))
+
+(defn leave!
+  "The pointer leaves widget id."
+  [id]
+  (native! :leave! id #(cpp/jqt_test.leave id)))

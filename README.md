@@ -81,6 +81,7 @@ API guides in [`docs/qt-api`](docs/qt-api):
 
 - [Core](docs/qt-api/core.md): objects, properties, signals, events, values, threading and error rules
 - [Declarative UI](docs/qt-api/ui.md): `ui/build` and `ui/mount!`
+- [Simulated user input](docs/qt-api/test.md): `cljn-qt.test` for offscreen tests
 - [Threads and tasks](docs/qt-api/threads.md): Qt's threading rules and `cljn-qt.task`
 - [Paint widgets](docs/qt-api/paint.md) and [list models](docs/qt-api/model.md)
 - [Native Qt API](docs/qt-api/native.md) through `cpp/` interop, and [native resources](docs/qt-api/resource.md) (images, byte arrays)

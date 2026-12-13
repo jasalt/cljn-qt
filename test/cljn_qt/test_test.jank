@@ -1,0 +1,110 @@
+(ns cljn-qt.test-test
+  "cljn-qt.test: each input helper reaches handlers the way user input does."
+  (:require [cljn-qt.core :as qt]
+            [cljn-qt.test :as t])
+  (:include "cstdlib"))
+
+(defonce failures (atom []))
+(defn- check [label expected actual]
+  (when-not (= expected actual) (swap! failures conj [label :expected expected :actual actual])))
+(defn- rejects? [f] (try (f) false (catch cpp/jank.runtime.object_ref _ true)))
+
+(defn- tests []
+  (let [w (qt/make :QWidget {:layout :vbox :object-name "root"})
+        edit (qt/make :QLineEdit {:object-name "edit"} w)
+        button (qt/make :QPushButton {:text "b" :checkable true} w)
+        slider (qt/make :QSlider {:maximum 100} w)
+        combo (qt/make :QComboBox {} w)
+        canvas (qt/make :QWidget {:minimum-size {:width 50 :height 50} :mouse-tracking true} w)
+        log (atom [])
+        record #(swap! log conj %)]
+    (qt/on! edit :text-edited #(record [:edited %]))
+    (qt/on! button :toggled #(record [:toggled %]))
+    (qt/on! slider :value-changed #(record [:value % (qt/get slider :slider-down)]))
+    (qt/on! combo :activated #(record [:activated %]))
+    (qt/on! combo :current-index-changed #(record [:index %]))
+    (doseq [k [:mouse-button-press :mouse-button-release :mouse-move :mouse-button-dbl-click :key-press :key-release :leave]]
+      (qt/on-event! canvas k (fn [e] (record (select-keys e [:type :x :y :button :key :text :modifiers])) true)))
+    (qt/show! w)
+
+    (check "find!" edit (t/find! w "edit"))
+    (check "find! missing" true (rejects? #(t/find! w "nope")))
+
+    (t/type! edit "hello")
+    (check "type! is one edit" [[:edited "hello"]] @log)
+    (reset! log [])
+    (t/keys! edit "!?")
+    (check "keys! edits per character" [[:edited "hello!"] [:edited "hello!?"]] @log)
+    (let [renders (atom 0)]
+      (t/keys! edit "ab" #(swap! renders inc))
+      (check "keys! calls f after each key" 2 @renders))
+    (check "type! wrong widget" true (rejects? #(t/type! button "x")))
+
+    (reset! log [])
+    (t/click! button)
+    (check "click! toggles a checkable button" [[:toggled true]] @log)
+    (check "click! wrong widget" true (rejects? #(t/click! edit)))
+
+    (reset! log [])
+    (t/drag! slider 40)
+    (check "drag! changes value while down" [[:value 40 true]] @log)
+    (check "drag! releases" false (qt/get slider :slider-down))
+
+    (qt/set-items! combo ["a" "b" "c"])
+    (reset! log [])
+    (t/choose! combo 2)
+    (check "choose!" [[:index 2]] @log)
+
+    (reset! log [])
+    (t/press! canvas 10 20 :left)
+    (check "press! is move, press, release"
+           [{:type :mouse-move :x 10.0 :y 20.0 :button :none :modifiers #{}}
+            {:type :mouse-button-press :x 10.0 :y 20.0 :button :left :modifiers #{}}
+            {:type :mouse-button-release :x 10.0 :y 20.0 :button :left :modifiers #{}}]
+           @log)
+    (reset! log [])
+    (t/mouse! canvas :move 12 21 :left {:modifiers #{:shift}})
+    (t/mouse! canvas :double-click 1 2 :right)
+    (check "mouse! button and modifiers"
+           [{:type :mouse-move :x 12.0 :y 21.0 :button :left :modifiers #{:shift}}
+            {:type :mouse-button-dbl-click :x 1.0 :y 2.0 :button :right :modifiers #{}}]
+           @log)
+    (check "mouse! bad kind" true (rejects? #(t/mouse! canvas :hover 0 0 :none)))
+    (check "mouse! bad button" true (rejects? #(t/mouse! canvas :press 0 0 :thumb)))
+
+    (reset! log [])
+    (t/key! canvas :escape)
+    (t/key! canvas :page-up {:modifiers #{:control :shift}})
+    (t/key! canvas :a {:text "a"})
+    (check "key! presses and releases by name"
+           [{:type :key-press :key :escape :text "" :modifiers #{}}
+            {:type :key-release :key :escape :text "" :modifiers #{}}
+            {:type :key-press :key :page-up :text "" :modifiers #{:shift :control}}
+            {:type :key-release :key :page-up :text "" :modifiers #{:shift :control}}
+            {:type :key-press :key :a :text "a" :modifiers #{}}
+            {:type :key-release :key :a :text "a" :modifiers #{}}]
+           @log)
+    (check "key! unknown key" true (rejects? #(t/key! canvas :nope)))
+    (check "key! unknown modifier" true (rejects? #(t/key! canvas :a {:modifiers #{:hyper}})))
+    (reset! log [])
+    (t/key! edit :return)
+    (t/key! edit :backspace)
+    (check "key! edits a line edit" [[:edited "hello!?a"]] @log)
+
+    (reset! log [])
+    (t/leave! canvas)
+    (check "leave!" [{:type :leave}] @log)
+
+    (let [ran (atom false)]
+      (qt/later! 0 #(reset! ran true))
+      (t/settle!)
+      (check "settle! runs posted work" true @ran))
+
+    (qt/destroy! w)
+    (qt/later! 0 qt/stop!)))
+
+(defn -main [& _]
+  (qt/run! tests {:on-error :print})
+  (if (seq @failures)
+    (do (println "test helpers failed:" (pr-str @failures)) (cpp/exit 1))
+    (println "simulated user input passed")))
