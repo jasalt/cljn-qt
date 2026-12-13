@@ -1,0 +1,43 @@
+(ns support.user
+  "Simulated input for the partial-state checks: the subset of
+   examples/7guis/checks/user.jank this experiment needs, kept local so
+   the experiment doesn't depend on 7GUIs code."
+  (:require [cljn-qt.core :as qt] [cljn-qt.native :as n])
+  (:include "cljn_qt/kernel.hpp"))
+
+(cpp/raw "#include <QAbstractItemModelTester>
+#ifndef PARTIAL_STATE_USER
+#define PARTIAL_STATE_USER
+namespace partial_state_user {
+inline void attach_tester(long long id) {
+  auto *m{ qobject_cast<QAbstractItemModel *>(jqt::object(id)) };
+  if(!m) throw std::runtime_error{ \"check: not an item model\" };
+  new QAbstractItemModelTester(m, QAbstractItemModelTester::FailureReportingMode::Fatal, m); }
+}
+#endif
+")
+
+(defn find! [root object-name]
+  (or (qt/find root object-name)
+      (throw (ex-info "check: no widget" {:object-name object-name}))))
+
+(defn type!
+  "Replace the whole text in one edit, like a paste over a selection."
+  [id text]
+  (n/with [e QLineEdit id] (cpp/.selectAll e) (cpp/.insert e (str text)))
+  nil)
+
+(defn click! [id] (n/with [b QPushButton id] (cpp/.click b)) nil)
+
+(defn attach-tester!
+  "QAbstractItemModelTester in fatal mode on item model id."
+  [id]
+  (cpp/partial_state_user.attach_tester (cpp/cast cpp/long id))
+  id)
+
+(defn run-check!
+  "Run (setup done) in an offscreen-capable app; any error quits with a
+   failure."
+  [title setup]
+  (qt/run! (fn [] (setup (fn [] (qt/stop!)))) {:on-error :quit})
+  (println title "passed"))

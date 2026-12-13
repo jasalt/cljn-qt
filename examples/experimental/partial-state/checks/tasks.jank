@@ -1,0 +1,198 @@
+(ns checks.tasks
+  "Offscreen Qt check of reactive.tasks (cljn-qt-cpl.3). Both list models
+   run under QAbstractItemModelTester (fatal). After every step the views
+   are compared with the pure oracle: each list shows its panel's preview
+   (source plus its own pending intention) in order and as text, the
+   current row is the selected id, and action buttons are enabled exactly
+   with a selection. Model notifications are logged per view.
+
+   Scenarios: the paper's batch entered through the two panels; completion
+   and postponement against deletion; a conflicting batch that changes
+   nothing and keeps both pending intentions, then its correction; the
+   empty batch emitting no notifications; crossing filter boundaries.
+   Negative controls: an apply that runs each view's intention on its own
+   (one view applied before the conflict is found), and a model update
+   that forgets a row entering its filter."
+  (:require [domain.tasks :as t] [domain.intentions :as i]
+            [reactive.tasks :as r] [support.user :as u]
+            [cljn-qt.core :as qt] [cljn-qt.model :as model] [cljn-qt.native :as n]))
+
+(n/defnative QAbstractItemView)
+
+(defn- items
+  "The display texts a list view's model reports through Qt."
+  [list]
+  (n/with [v QAbstractItemView list]
+    (let [mdl (cpp/.model v)]
+      (mapv (fn [i] (cpp/jqt.str (cpp/.toString (cpp/.data (cpp/.index mdl (cpp/cast cpp/int i) (cpp/cast cpp/int 0))))))
+            (range (cpp/.rowCount mdl))))))
+
+(defn- open [opts]
+  (let [state (atom r/initial)
+        root (r/open! state opts)
+        log (atom [])]
+    (doseq [[v m] (qt/state root :models)]
+      (u/attach-tester! m)
+      (qt/on! m :data-changed (fn [a b] (swap! log conj [v :change (:row a) (:row b)])))
+      (qt/on! m :rows-removed (fn [_ a b] (swap! log conj [v :remove a b])))
+      (qt/on! m :rows-inserted (fn [_ a b] (swap! log conj [v :insert a b])))
+      (qt/on! m :model-reset (fn [] (swap! log conj [v :reset]))))
+    {:state state :root root :log log :w #(u/find! root %)}))
+
+(defn- check-views!
+  "Each list against the pure preview."
+  [{:keys [state root w]} label]
+  (let [s @state]
+    (doseq [v t/view-names
+            :let [target (r/preview s v)
+                  texts (items (w (str (name v) "-list")))
+                  sel (get-in s [:selected v])
+                  current (:row (model/current-index (w (str (name v) "-list"))))]]
+      (assert (= (mapv t/display target) texts) (pr-str {:at label :view v :shown texts :oracle (mapv t/display target)}))
+      (assert (= (when sel (first (keep-indexed #(when (= sel (:id %2)) %1) target))) current)
+              (pr-str {:at label :view v :selected sel :current current}))
+      (doseq [b ["rename" "toggle-done" "postpone" "delete"]]
+        (assert (= (some? sel) (qt/get (w (str (name v) "-" b)) :enabled)) (pr-str {:at label :view v :button b}))))))
+
+(defn- select! [{:keys [w state]} v id]
+  (let [row (first (keep-indexed #(when (= id (:id %2)) %1) (r/preview @state v)))]
+    (assert row (pr-str {:select id :view v}))
+    (model/set-current! (w (str (name v) "-list")) row)
+    (assert (= id (get-in @state [:selected v])) "selection through the view")))
+
+(defn- act! [{:keys [w] :as app} v op & [text]]
+  (when text (u/type! (w (str (name v) "-name")) text))
+  (u/click! (w (str (name v) "-" (name op))))
+  (check-views! app [v op text]))
+
+(defn- apply! [{:keys [w log] :as app}]
+  (reset! log [])
+  (u/click! (w "apply"))
+  (check-views! app :apply)
+  @log)
+
+(defn- paper! []
+  (let [{:keys [state root w log] :as app} (open {})]
+    (try
+      (check-views! app :open)
+      (assert (= [1 3] (mapv :id (r/preview @state :ongoing))))
+      ;; Ongoing adds "Buy egg" (gets id 6, due today); Today deletes 2 and
+      ;; renames 3. Each panel shows only its own edits before the batch.
+      (act! app :ongoing :add "Buy egg")
+      (select! app :today 2) (act! app :today :delete)
+      (select! app :today 3) (act! app :today :rename "Stretch")
+      (assert (= [1 3 6] (mapv :id (r/preview @state :ongoing))))
+      (assert (= "Jog" (:name (second (r/preview @state :ongoing)))) "Ongoing doesn't see Today's rename yet")
+      (assert (= [3] (mapv :id (r/preview @state :today))) "Today doesn't see the insert yet")
+      (assert (= t/initial (:source @state)) "nothing reached the source")
+      (let [notes (apply! app)
+            s @state]
+        (assert (= [1 3 5 6] (keys (:source s))))
+        (assert (= "5 km" (get-in s [:source 3 :note])))
+        (assert (= {:ongoing [[1 "Buy milk"] [3 "Stretch"] [6 "Buy egg"]] :today [[3 "Stretch"] [6 "Buy egg"]]}
+                   (update-vals (t/views (:source s)) #(mapv (juxt :id :name) %))))
+        (assert (every? i/empty-intention? (vals (:pending s))) "applied intentions are cleared")
+        (assert (= "Applied batch 1." (qt/get (w "status") :text)))
+        ;; Precise notifications, relative to what each panel already
+        ;; showed: Ongoing gets Today's rename of row 1; Today, which
+        ;; showed [3 "Stretch"] in its preview, gets the insert of 6 only.
+        (assert (= [[:ongoing :change 1 1] [:today :insert 1 1]] notes) (pr-str notes))
+        (assert (not-any? #(= :reset (second %)) notes))
+        ;; The empty batch: nothing changes, no notification.
+        (let [notes (apply! app)]
+          (assert (identical? (:source s) (:source @state)))
+          (assert (= [] notes) (pr-str notes))
+          (assert (= "Nothing to apply." (qt/get (w "status") :text))))
+        (println "   paper batch: notifications" (pr-str notes)))
+      (finally (qt/destroy! root)))))
+
+(defn- filters! []
+  (let [{:keys [state root w log] :as app} (open {})]
+    (try
+      ;; Complete 3 in Ongoing: leaves Ongoing's preview, not deleted.
+      (select! app :ongoing 3) (act! app :ongoing :toggle-done)
+      (assert (= [1] (mapv :id (r/preview @state :ongoing))))
+      (assert (nil? (get-in @state [:selected :ongoing])) "the hidden row is deselected")
+      ;; Postpone 1? It's not in Today. Postpone 3 in Today instead:
+      ;; a disjoint field of the same task.
+      (reset! log [])
+      (select! app :today 3) (act! app :today :postpone)
+      (assert (= [[:today :remove 1 1]] @log) "Today's preview drops 3 at once")
+      (let [notes (apply! app) src (:source @state)]
+        (assert (= {:done true :due-day 2} (select-keys (src 3) [:done :due-day])) "both survive")
+        (assert (= "5 km" (:note (src 3))))
+        (assert (= [[1] [2]] [(mapv :id (t/ongoing src)) (mapv :id (t/due-today src))]))
+        (assert (= [] notes) (str "each panel already showed its accepted intention: " (pr-str notes))))
+      ;; Un-complete 2 in Today: it enters Ongoing on apply.
+      (select! app :today 2) (act! app :today :toggle-done)
+      (let [notes (apply! app)]
+        (assert (= [1 2] (mapv :id (r/preview @state :ongoing))))
+        (assert (= [[:ongoing :insert 1 1]] notes) (str "only the other panel is notified: " (pr-str notes))))
+      ;; Delete 1 in Ongoing: gone from the source.
+      (select! app :ongoing 1) (act! app :ongoing :delete)
+      (apply! app)
+      (assert (not (contains? (:source @state) 1)))
+      (finally (qt/destroy! root)))))
+
+(defn- conflict! []
+  (let [{:keys [state root w] :as app} (open {})]
+    (try
+      (act! app :ongoing :add "Buy egg")
+      (select! app :ongoing 3) (act! app :ongoing :rename "Run")
+      (select! app :today 3) (act! app :today :rename "Stretch")
+      (let [before @state
+            notes (apply! app)
+            after @state]
+        (assert (identical? (:source before) (:source after)) "the source is unchanged")
+        (assert (= (:pending before) (:pending after)) "both pending intentions stay for correction")
+        (assert (= (:selected before) (:selected after)))
+        (assert (= [] notes) (pr-str notes))
+        (assert (re-find #"Rejected: field #3 name" (qt/get (w "status") :text)) (qt/get (w "status") :text))
+        (assert (:conflicts (peek (:log after)))))
+      ;; Correct: Today discards its pending edits; the batch applies.
+      (act! app :today :discard)
+      (apply! app)
+      (assert (= "Run" (get-in @state [:source 3 :name])))
+      (assert (contains? (:source @state) 6))
+      (println "   conflict: status, log" (pr-str (mapv #(dissoc % :pending) (:log @state))))
+      (finally (qt/destroy! root)))))
+
+(defn- caught? [f] (try (f) false (catch :default _ true)))
+
+(defn- controls! []
+  ;; Applying each view's intention on its own: Ongoing's insert and
+  ;; rename reach the source before Today's conflict is found.
+  (let [per-view (fn [s]
+                   (reduce (fn [s v]
+                             (let [res (i/submit (:source s) {v (get-in s [:pending v])})]
+                               (if (:ok res)
+                                 (-> s (assoc :source (:ok res)) (assoc-in [:pending v] i/empty-intention))
+                                 (reduced (assoc s :status "Rejected")))))
+                           s t/view-names))
+        {:keys [state root] :as app} (open {:apply per-view})]
+    (try
+      (act! app :ongoing :add "Buy egg")
+      (select! app :ongoing 3) (act! app :ongoing :rename "Run")
+      (select! app :today 3) (act! app :today :rename "Stretch")
+      (let [before (:source @state)]
+        (apply! app)
+        (assert (not= before (:source @state)) "control: one view applied before the conflict")
+        (println "   control: per-view apply leaves" (pr-str (mapv (juxt :id :name) (vals (:source @state))))))
+      (finally (qt/destroy! root))))
+  ;; A model update that skips rows entering the view: the oracle sees it.
+  (assert (caught? #(with-redefs [r/update-rows! (let [f r/update-rows!]
+                                                   (fn [m rows target]
+                                                     (f m rows (filterv (set @rows) target))))]
+                      (filters!)))
+          "control: a view not notified of a row entering its filter")
+  (println "   controls: per-view apply, missing insert notification"))
+
+(defn -main [& _]
+  (u/run-check! "Partial state: two Qt views, one batch"
+    (fn [done]
+      (paper!)
+      (filters!)
+      (conflict!)
+      (controls!)
+      (cpp/jqt.drain_deletes)
+      (done))))
