@@ -1,0 +1,130 @@
+(ns checks.cells-view
+  "pull.cells through a QTableView: the editor opens on the formula (edit
+   role), Escape keeps the value, Return commits, dependents repaint.
+   Then Qt's real data() access pattern: which cells a paint demands, and
+   that an edit whose dependents are scrolled out of view evaluates none
+   of them until they are shown."
+  (:require [pull.cells :as pc] [checks.user :as u] [domain.cells :as cells]
+            [support.table-model :as tm] [cljn-qt.core :as qt] [cljn-qt.native :as n]))
+
+(n/defnative QAbstractItemView)
+(n/defnative QTableView)
+
+(cpp/raw "#include <QTableView>
+#include <QAbstractItemModel>
+#include <QScrollBar>
+#include <QApplication>
+#ifndef SEVENGUIS_CELLS_VIEW
+#define SEVENGUIS_CELLS_VIEW
+namespace sevenguis_cells_view {
+inline QTableView *view(long long id) { return qobject_cast<QTableView *>(jqt::object(id)); }
+inline jqt::object_ref shown(long long id, int row, int col) {
+  auto *m{ view(id)->model() };
+  return jqt::str(m->data(m->index(row, col), Qt::DisplayRole).toString());
+}
+inline long long open_editor(long long id, int row, int col) {
+  auto *v{ view(id) };
+  auto const i{ v->model()->index(row, col) };
+  v->setCurrentIndex(i);
+  v->edit(i);
+  auto *w{ v->indexWidget(i) };
+  return w ? jqt::id_of(w) : 0;
+}
+// Paint the viewport now, as an exposed window would.
+inline void paint(long long id) {
+  auto *v{ view(id) };
+  v->viewport()->repaint();
+  QApplication::processEvents();
+}
+inline void scroll_to(long long id, int row, int col) {
+  auto *v{ view(id) };
+  v->scrollTo(v->model()->index(row, col), QAbstractItemView::PositionAtTop);
+  QApplication::processEvents();
+}
+inline bool visible(long long id, int row, int col) {
+  auto *v{ view(id) };
+  auto const r{ v->visualRect(v->model()->index(row, col)) };
+  return r.isValid() && v->viewport()->rect().intersects(r);
+}
+}
+#endif
+")
+
+(defn- shown [view [col row]]
+  (qt/gui #(cpp/sevenguis_cells_view.shown (cpp/cast cpp/long view) (cpp/cast cpp/int row) (cpp/cast cpp/int col))))
+
+(defn- open-editor! [view [col row]]
+  (let [id (qt/gui #(cpp/sevenguis_cells_view.open_editor (cpp/cast cpp/long view) (cpp/cast cpp/int row) (cpp/cast cpp/int col)))]
+    (when (zero? id) (throw (ex-info "check: no editor" {:cell [col row]})))
+    id))
+
+(defn- edit! [view cell text]
+  (let [editor (open-editor! view cell)]
+    (u/type! editor text)
+    (u/key! editor :return)))
+
+(defn- paint! [view] (qt/gui #(cpp/sevenguis_cells_view.paint (cpp/cast cpp/long view))))
+(defn- scroll-to! [view [col row]]
+  (qt/gui #(cpp/sevenguis_cells_view.scroll_to (cpp/cast cpp/long view) (cpp/cast cpp/int row) (cpp/cast cpp/int col))))
+(defn- visible? [view [col row]]
+  (qt/gui #(cpp/sevenguis_cells_view.visible (cpp/cast cpp/long view) (cpp/cast cpp/int row) (cpp/cast cpp/int col))))
+
+(defn- evaluations [st cell] (get-in @st [:stats :evaluations cell] 0))
+
+(defn -main [& _]
+  (u/run-check! "Cells: pull-based table model"
+    (fn [done]
+      (let [win (pc/open!)
+            view (u/find! win "cells")
+            {:keys [state model]} (qt/state win :pull)]
+        (u/attach-tester! model)
+        (try
+          (assert (= ["Price" "2.5" "10" "Total" "40"] (mapv #(shown view %) [[0 0] [0 1] [0 2] [2 0] [2 3]])))
+          ;; The editor opens on the formula; Escape leaves the value shown.
+          (let [editor (open-editor! view [2 3])]
+            (assert (= "=sum(C1:C2)" (qt/get editor :text)))
+            (u/key! editor :escape))
+          (assert (= "40" (shown view [2 3])))
+          (edit! view [0 1] "5")
+          (assert (= ["5" "20" "50"] (mapv #(shown view %) [[0 1] [2 1] [2 3]])))
+          ;; Diamond, errors, cycle and recovery, as in checks.cells.
+          (edit! view [0 0] "1")
+          (edit! view [3 0] "=mul(A0, 2)")
+          (edit! view [3 1] "=add(A0, 1)")
+          (edit! view [3 2] "=add(D0, D1)")
+          (edit! view [0 0] "3")
+          (assert (= ["6" "4" "10"] (mapv #(shown view %) [[3 0] [3 1] [3 2]])))
+          (edit! view [3 1] "=D2")
+          (assert (= "#cycle" (shown view [3 1])))
+          (edit! view [3 1] "=add(A0, 1)")
+          (assert (= ["4" "10"] (mapv #(shown view %) [[3 1] [3 2]])))
+          ;; Qt's access pattern. A paint reads the display role of the
+          ;; visible cells only: far fewer than the 2600 in the sheet.
+          (tm/reset-reads! model)
+          (paint! view)
+          (let [{:keys [display edit]} (tm/reads model)]
+            (assert (< 0 display 2600) (str "display reads per paint: " display))
+            (assert (nil? edit) "a paint reads no formulas")
+            (println "   display reads per paint:" display))
+          ;; Switching: Z99 reads A0 and is out of view. Editing A0 marks it
+          ;; dirty and repaints the visible part; Z99 isn't evaluated until
+          ;; it is scrolled into view.
+          ;; Editing Z99 scrolls the view to it; scroll back first.
+          (edit! view [25 99] "=add(A0, 1000)")
+          (scroll-to! view [0 0])
+          (paint! view)
+          (assert (not (visible? view [25 99])))
+          (assert (visible? view [0 0]))
+          (let [before (evaluations state [25 99])]
+            (edit! view [0 0] "7")
+            (paint! view)
+            (assert (visible? view [0 0]) "editing A0 keeps Z99 out of view")
+            (assert (= before (evaluations state [25 99])) "hidden dependent not evaluated")
+            (scroll-to! view [25 99])
+            (paint! view)
+            (assert (visible? view [25 99]))
+            (assert (= (inc before) (evaluations state [25 99])) "evaluated once when shown")
+            (assert (= "1007" (shown view [25 99])))
+            (println "   stats:" (pr-str (dissoc (:stats @state) :evaluations))))
+          (finally (qt/destroy! win))))
+      (done))))

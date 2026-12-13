@@ -4,7 +4,7 @@
    Reports counts (cells evaluated, formulas parsed) next to milliseconds:
    counts don't depend on the machine. Not a check; run it by hand:
      examples/7guis/run bench.cells"
-  (:require [domain.cells :as c] [support.clock :as clock]))
+  (:require [domain.cells :as c] [domain.cells-pull :as p] [support.clock :as clock]))
 
 (def chain
   (vec (for [col (range c/columns) row (range c/rows)
@@ -36,4 +36,24 @@
         (println (format "{} A0: {} ms, {} evaluated, {} changed, {} parsed"
                          label (long t) (count (:evaluated r)) (count (:changed r)) @parses))))
     (let [[r t] (best-of 3 #(c/recompute-all (:formulas base) #{}))]
-      (println (format "recompute-all: {} ms, {} values, {} parsed" (long t) (count r) (count (:formulas base)))))))
+      (println (format "recompute-all: {} ms, {} values, {} parsed" (long t) (count r) (count (:formulas base)))))
+    ;; Pull (domain.cells-pull): an edit marks dirty; a read evaluates. The
+    ;; viewport is the 78 cells a QTableView paint reads (checks.cells-view),
+    ;; taken here as A0..C25.
+    (let [pull (first (p/demand (p/load-cells (p/edit p/empty-state [0 0] "1") chain) [(dec c/columns) (dec c/rows)]))
+          viewport (vec (for [col (range 3) row (range 26)] [col row]))
+          read! (fn [st cells] (reduce #(first (p/demand %1 %2)) st cells))
+          last-cell [(dec c/columns) (dec c/rows)]]
+      (let [[st t] (best-of 3 #(p/edit pull [0 0] "2"))]
+        (println (format "pull edit A0: {} ms, {} dirty, 0 evaluated" (long t) (count (:last-dirty st)))))
+      (let [edited (p/reset-stats (p/edit pull [0 0] "2"))
+            [st t] (best-of 3 #(read! edited viewport))]
+        (println (format "pull read viewport ({} cells) after edit: {} ms, {} evaluated"
+                         (count viewport) (long t) (get-in st [:stats :evaluated]))))
+      (let [edited (p/reset-stats (p/edit pull [0 0] "2"))
+            [st t] (best-of 3 #(read! edited [last-cell]))]
+        (println (format "pull read Z99 after edit: {} ms, {} evaluated" (long t) (get-in st [:stats :evaluated]))))
+      (let [edited (p/reset-stats (p/edit (first (p/demand (p/edit pull [0 0] "2") last-cell)) [0 0] "1"))
+            [st t] (best-of 3 #(read! edited [last-cell]))]
+        (println (format "pull read Z99 after edit-then-revert: {} ms, {} evaluated, {} historical, {} verified"
+                         (long t) (get-in st [:stats :evaluated]) (get-in st [:stats :historical]) (get-in st [:stats :verified])))))))

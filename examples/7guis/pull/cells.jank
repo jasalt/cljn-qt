@@ -1,0 +1,49 @@
+(ns pull.cells
+  "Cells, pull-based (issue #2 step 3): a QTableView over a table model
+   (support.table-model) whose data() demands cells from
+   domain.cells-pull. An edit only rewires the graph and marks cells dirty;
+   Qt then asks for what it paints, and only those cells, and the inputs
+   they need, are evaluated. Display and edit are two roles of the model,
+   so the editor opens on the formula and Escape needs no restore: there
+   is no item swapping and no delegate.
+
+   After an edit, dataChanged covers the dirty cells' bounding box, so the
+   view repaints them; Qt reads back only those it shows."
+  (:require [domain.cells :as cells] [domain.cells-pull :as p] [support.table-model :as tm]
+            [cljn-qt.core :as qt] [cljn-qt.native :as n]))
+
+(n/defnative QTableView)
+(n/defctor QTableView [QWidget*])
+
+(defn- bounds [cells]
+  (let [cs (map first cells) rs (map second cells)]
+    [[(apply min cs) (apply min rs)] [(apply max cs) (apply max rs)]]))
+
+(defn open! []
+  (let [win (qt/make :QWidget {:layout :vbox :window-title "Cells"})
+        st (atom (p/load-cells p/empty-state cells/example))
+        model-id (atom nil)
+        demand! (fn [cell] (let [[s v] (p/demand @st cell)] (reset! st s) v))
+        model (tm/make {:rows cells/rows :columns cells/columns
+                        :data (fn [row col role]
+                                (if (= role :edit)
+                                  (cells/formula (:sheet @st) [col row])
+                                  (let [v (demand! [col row])] (when (some? v) (cells/display v)))))
+                        :set-data (fn [row col text]
+                                    (let [s (swap! st p/edit [col row] text)
+                                          [from to] (bounds (:last-dirty s))]
+                                      (tm/changed! @model-id from to)
+                                      true))
+                        :header (fn [o section] (if (= o :horizontal) (cells/col-name section) (str section)))}
+                       win)
+        view (n/make QTableView win)]
+    (reset! model-id model)
+    (qt/set! view :object-name "cells")
+    (tm/attach! view model)
+    (qt/add! win view {:stretch 1})
+    (qt/assoc-state! win :pull {:state st :model model})
+    (qt/set! win :minimum-size {:width 640 :height 420})
+    (qt/show! win)
+    win))
+
+(defn -main [& _] (qt/run! open!))

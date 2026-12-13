@@ -212,11 +212,11 @@
                   [(set-value s c v) (conj changed c) trace]))))
           [sheet (set roots) []] (users-in-order sheet roots)))
 
-(defn- edit-one
-  "Set cell's formula text and propagate. A formula that would close a
-   reference cycle is stored as [:error \"cycle\"] with no dependencies, and
-   the cell joins :cyclic."
-  [propagate! sheet cell text]
+(defn rewire
+  "Set cell's formula text and its dependency edges, without evaluating
+   anything. A formula that would close a reference cycle is stored as
+   [:error \"cycle\"] with no dependencies, and the cell joins :cyclic."
+  [sheet cell text]
   (let [e (parse text)
         old-deps (get-in sheet [:deps cell] #{})
         new-deps (references e)
@@ -229,14 +229,20 @@
                   (assoc-in [:parsed cell] e)
                   (assoc-in [:deps cell] new-deps))
         sheet (reduce (fn [s d] (update-in s [:users d] disj cell)) sheet old-deps)
-        sheet (reduce (fn [s d] (update-in s [:users d] (fnil conj #{}) cell)) sheet new-deps)
-        new (evaluate e #(get-in sheet [:values %]))]
+        sheet (reduce (fn [s d] (update-in s [:users d] (fnil conj #{}) cell)) sheet new-deps)]
+    sheet))
+
+(defn- edit-one
+  "rewire, then evaluate cell and propagate."
+  [propagate! sheet cell text]
+  (let [sheet (rewire sheet cell text)
+        new (evaluate (get-in sheet [:parsed cell]) #(get-in sheet [:values %]))]
     (if (= new (get-in sheet [:values cell]))
       {:sheet sheet :changed #{} :evaluated [cell]}
       (let [[sheet changed evaluated] (propagate! (set-value sheet cell new) [cell])]
         {:sheet sheet :changed changed :evaluated (into [cell] evaluated)}))))
 
-(defn- breaks-free
+(defn breaks-free
   "A cell marked cyclic whose formula no longer closes a cycle, or nil."
   [sheet]
   (first (filter (fn [c] (not-any? #(or (= % c) (reaches? sheet % c))

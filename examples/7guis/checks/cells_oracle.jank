@@ -15,7 +15,7 @@
 (def length 30)
 
 (def ^:private refs ["A0" "A1" "A2" "B0" "B1" "B2" "C0" "C1" "C2"])
-(def ^:private cells (vec (for [col (range 3) row (range 3)] [col row])))
+(def cells "The 3x3 corner edits stay in." (vec (for [col (range 3) row (range 3)] [col row])))
 
 (defn- formula [x]
   (let [[x1 x2 x3] (tr/rng x)
@@ -31,7 +31,7 @@
       :mod (str "=mod(" (r x1) ", " (tr/pick x3 ["0" "2" (r x2)]) ")")
       :junk "=add(A0,")))
 
-(defn- command [x _]
+(defn command [x _]
   (let [[_ x1] (tr/rng x)]
     [(tr/pick (tr/next-seed (tr/next-seed (tr/next-seed x1))) cells) (formula x1)]))
 
