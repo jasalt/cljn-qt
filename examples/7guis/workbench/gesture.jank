@@ -20,12 +20,15 @@
         (update :parked dissoc id) (merge timeline) (assoc :branch id))
     s))
 
-(defn- fork-if-past [{:keys [branch cursor trace] :as s}]
-  (if (= cursor (count trace)) s
-    (-> s (assoc-in [:parked branch] (select-keys s timeline-keys))
+(defn fork
+  "Park the active branch and start a new one at the cursor."
+  [{:keys [branch cursor] :as s}]
+  (-> s (assoc-in [:parked branch] (select-keys s timeline-keys))
         (assoc :branch (count (:lineage s))) (update :lineage conj [branch cursor])
         (update :trace subvec 0 cursor)
-        (update :before subvec 0 (inc cursor)) (update :after subvec 0 (inc cursor)))))
+        (update :before subvec 0 (inc cursor)) (update :after subvec 0 (inc cursor))))
+
+(defn- fork-if-past [s] (if (= (:cursor s) (count (:trace s))) s (fork s)))
 
 (defn- snap [anchor x spacing]
   (+ anchor (* spacing (long (cpp/std.round (/ (double (- x anchor)) spacing))))))

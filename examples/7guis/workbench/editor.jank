@@ -1,6 +1,6 @@
 (ns workbench.editor
   (:require [workbench.gesture :as g] [workbench.diff :as d] [workbench.goal :as goal]
-            [workbench.capsule :as capsule] [workbench.landscape :as ls] [workbench.why :as why] [domain.circles :as c]
+            [workbench.capsule :as capsule] [workbench.landscape :as ls] [workbench.why :as why] [workbench.shrink :as shrink] [domain.circles :as c]
             [clojure.string :as string]
             [cljn-qt.core :as qt] [cljn-qt.paint :as paint] [cljn-qt.ui :as ui] [cljn-qt.native :as n]))
 
@@ -82,6 +82,12 @@ inline void warn(long long parent, char const *text) {
             [:QLabel {:id :landscape-labels :alignment #{:align-right :align-top}}]]
            [:QLabel {:id :status}]
            [:QLabel {:id :delta :accessible-name "Difference at this event"}]
+           [:QWidget {:layout :hbox}
+            [:QLabel {:text "Shrink keeping:"}]
+            [:QComboBox {:id :shrink-kind :accessible-name "Shrink predicate"}]
+            [:QPushButton {:id :shrink :text "Shrink"}]
+            [:QPushButton {:id :shrink-save :text "Save as branch" :enabled false}]]
+           [:QLabel {:id :shrink-preview :word-wrap true :text-format :rich-text :visible false}]
            [:QCheckBox {:id :show-why :text "Why?" :tool-tip "Explain the selected (or first changed) circle at this event"}]
            [:QLabel {:id :why :visible false :word-wrap true :accessible-name "Explanation"
                      :text-interaction-flags #{:text-selectable-by-mouse}}]
@@ -221,6 +227,31 @@ inline void warn(long long parent, char const *text) {
     (qt/on! (:accept ids) :clicked #(swap! state g/accept))
     (qt/on! (:show-landscape ids) :toggled
             (fn [on?] (qt/set! (:landscape-box ids) :visible on?) (qt/set! (:pin ids) :visible on?) (render! @state)))
+    (let [kinds [[:keys "same first changed keys"] [:final "final state differs"] [:any "any divergence"]]
+          result (atom nil)]
+      (n/with [box QComboBox (:shrink-kind ids)] (cpp/.addItems box (mapv second kinds)))
+      (qt/on! (:shrink ids) :clicked
+              #(let [s @state kind (first (kinds (qt/get (:shrink-kind ids) :current-index)))
+                     ctx {:saved (:saved s) :draft (:draft s) :origin (first (:before s)) :trace (:trace s)}
+                     keep? (shrink/predicate kind ctx)]
+                 (if-not (and (seq (:trace s)) (keep? (:trace s)))
+                   (do (reset! result nil)
+                       (qt/set! (:shrink-preview ids) :text "This branch does not show that property; nothing to shrink."))
+                   (let [r (shrink/shrink keep? (:trace s)) gone (set (shrink/removed-marks (:trace s) (:trace r)))]
+                     (reset! result [s r])
+                     (qt/set! (:shrink-preview ids) :text
+                              (str (count (:trace s)) " → " (count (:trace r)) " events. Removed in grey: "
+                                   (string/join " " (map-indexed (fn [i cmd] (if (gone i) (str "<s style='color:gray'>" (pr-str cmd) "</s>") (pr-str cmd)))
+                                                                 (:trace s)))
+                                   "<br>Shrunk: " (string/join " " (map pr-str (:trace r)))))))
+                 (qt/set! (:shrink-preview ids) :visible true)
+                 (qt/set! (:shrink-save ids) :enabled (some? @result))))
+      (qt/on! (:shrink-save ids) :clicked
+              #(when-let [[s r] @result]
+                 (when (= (:trace s) (:trace @state))
+                   (swap! state (fn [s] (reduce g/record (g/fork (g/scrub s 0)) (:trace r)))))
+                 (reset! result nil)
+                 (qt/set! (:shrink-save ids) :enabled false))))
     (qt/on! (:show-why ids) :toggled (fn [on?] (qt/set! (:why ids) :visible on?) (render! @state)))
     (qt/on! (:pin ids) :toggled
             (fn [on?] (let [r (:draft @state)]

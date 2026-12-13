@@ -1,0 +1,96 @@
+(ns workbench.shrink
+  "Domain-aware reproduction shrinking. A trace is cut into gestures; a
+   predicate on [saved-rule draft-rule origin trace] says whether the
+   reproduction still shows the property of interest. Reductions, tried
+   until none applies (a fixed point, hence 1-minimal over them):
+     1. drop a whole gesture
+     2. drop one move from a gesture
+     3. move a coordinate halfway toward its gesture's press point
+   Every candidate is a valid trace: press first, moves only inside or
+   between gestures, release/cancel only after a press."
+  (:require [workbench.gesture :as g] [workbench.diff :as d] [support.replay :as rp]))
+
+(defn gestures
+  "Trace split into units: [:press ...moves... :release|:cancel] while a
+   drag can run, and single hover moves outside one."
+  [trace]
+  (loop [[cmd & more :as cmds] (seq trace) cur nil acc []]
+    (if-not cmds
+      (cond-> acc cur (conj cur))
+      (let [[op] cmd]
+        (cond
+          (= op :press) (recur more [cmd] (cond-> acc cur (conj cur)))
+          (and cur (#{:release :cancel} op)) (recur more nil (conj acc (conj cur cmd)))
+          cur (recur more (conj cur cmd) acc)
+          :else (recur more nil (conj acc [cmd])))))))
+
+(defn valid?
+  "Every release/cancel follows a press in its gesture."
+  [trace]
+  (every? (fn [unit] (or (= :press (ffirst unit)) (every? #(= :move (first %)) unit)))
+          (gestures trace)))
+
+(defn- observations [rule origin trace]
+  (mapv d/observe (rest (reductions #(g/step rule %1 %2) origin trace))))
+
+(defn rows [saved draft origin trace]
+  (let [run #(mapv (fn [i cmd o] {:step i :command cmd :observation o}) (range) trace (observations % origin trace))]
+    (rp/compare-runs (run saved) (run draft))))
+
+(defn predicate
+  "A shrink predicate of kind:
+     :keys   some event changes exactly these observation keys first
+     :final  the final observations differ
+     :any    some event differs"
+  [kind {:keys [saved draft origin trace]}]
+  (let [first-keys #(:changed (rp/first-divergence (rows saved draft origin %)))
+        want (first-keys trace)]
+    (case kind
+      :keys (fn [t] (= want (first-keys t)))
+      :final (fn [t] (let [r (rows saved draft origin t)] (boolean (and (seq r) (seq (:changed (peek r)))))))
+      :any (fn [t] (some? (first-keys t))))))
+
+(defn- drop-at [v i] (into (subvec v 0 i) (subvec v (inc i))))
+
+(defn- candidates
+  "Smaller traces in order: whole gestures, single moves, then coordinates."
+  [trace]
+  (let [units (gestures trace)
+        join #(vec (apply concat %))]
+    (concat
+      (for [i (range (count units))] (join (drop-at units i)))
+      (for [i (range (count units)) :let [u (units i)]
+            j (range (count u)) :when (= :move (first (u j)))
+            :when (or (> (count units) 1) (> (count u) 1))]
+        (join (assoc units i (drop-at u j))))
+      (for [i (range (count units)) :let [u (units i) [op px py] (first u)] :when (= :press op)
+            j (range 1 (count u)) :let [[mop mx my] (u j)] :when (= :move mop)
+            [nx ny] [[(+ px (quot (- mx px) 2)) my] [mx (+ py (quot (- my py) 2))]]
+            :when (not= [nx ny] [mx my])]
+        (join (assoc-in units [i j] [:move nx ny]))))))
+
+(defn shrink
+  "Smallest trace reachable by the reductions that keeps (keep? trace).
+   Returns {:trace t :removed n :steps k}. keep? must hold for trace."
+  [keep? trace]
+  (assert (keep? trace) "the predicate must hold for the original trace")
+  (loop [t trace steps 0]
+    (if-let [t' (first (filter #(and (valid? %) (keep? %)) (candidates t)))]
+      (recur t' (inc steps))
+      {:trace t :removed (- (count trace) (count t)) :steps steps})))
+
+(defn minimal?
+  "No single reduction applies: the predicate fails on every candidate."
+  [keep? trace]
+  (not-any? #(and (valid? %) (keep? %)) (candidates trace)))
+
+(defn removed-marks
+  "Indices (0-based) of trace events that are not in shrunk, matching
+   greedily from the left; coordinate changes count as kept."
+  [trace shrunk]
+  (loop [i 0 j 0 acc []]
+    (cond (= i (count trace)) acc
+          (and (< j (count shrunk)) (= (first (trace i)) (first (shrunk j)))
+               (or (not= :press (first (trace i))) (= (trace i) (shrunk j))))
+          (recur (inc i) (inc j) acc)
+          :else (recur (inc i) j (conj acc i)))))
