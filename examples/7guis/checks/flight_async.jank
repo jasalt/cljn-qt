@@ -1,0 +1,112 @@
+(ns checks.flight-async
+  "Async Flight booking through support.effects: request lifecycle as data,
+   a slow reply, a refused double click, a stale reply after an edit,
+   replay that doesn't send a booking again, and no delivery after the
+   window closes."
+  (:require [reactive.flight-async :as a] [support.effects :as fx] [checks.user :as u]
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+
+(defn- pure-check! []
+  (let [s1 (a/step a/initial [:book])
+        s2 (a/step s1 [:book])]
+    (assert (= {:status :requesting :n 1 :message "You have booked a one-way flight on 27.03.2014."}
+               (:request s1)))
+    (assert (= s1 s2) "Book while requesting is refused")
+    (assert (= [:book nil 1] (get-in (a/effects s1) [:booking :external])))
+    (let [edited (a/step s1 [:edit :start "28.03.2014"])
+          rebooked (a/step edited [:book])]
+      (assert (nil? (a/effects edited)) "editing abandons the request")
+      (assert (= edited (a/step edited [:booked 1 "late"])) "a stale reply is ignored")
+      (assert (= [:book nil 2] (get-in (a/effects rebooked) [:booking :external])))
+      (assert (= rebooked (a/step rebooked [:booked 1 "late"])) "an older request's reply is ignored")
+      (assert (= "x" (:booked (a/step rebooked [:booked 2 "x"])))))
+    (assert (= {:status :failed :reason "full"} (:request (a/step s1 [:failed 1 "full"]))))))
+
+(def ^:private step* a/step)
+
+(defn- isolation-steps
+  "Two windows on one runner book at once; closing one must not affect the
+   other's reply. The closed one's reply still arrives from the service
+   (it can't be recalled) and is dropped."
+  [done]
+  (let [runner (fx/runner {:request (a/simulated-request 300)})
+        [x y] [(a/open! runner) (a/open! runner)]
+        text #(qt/get (u/find! (ui/root (:mount %)) "message") :text)
+        x-root (ui/root (:mount x))]
+    [#(do ((:send! x) [:book]) ((:send! y) [:book])
+          (ui/unmount! (:mount x))
+          (cpp/jqt.drain_deletes))
+     #(do (ui/render! (:mount y))
+          (assert (= "You have booked a one-way flight on 27.03.2014." (text y)) "the other owner completes")
+          (assert (= {:status :requesting :n 1} (dissoc (:request @(:state x)) :message)) "nothing reached the closed owner")
+          (assert (empty? (fx/running runner x-root)))
+          (assert (= {:delivered 1 :dropped 1} (select-keys (fx/stats runner) [:delivered :dropped])))
+          (ui/unmount! (:mount y))
+          (done))]))
+
+(defn- gui-steps
+  "A live window whose service answers after 300 ms; requests counts calls."
+  [requests]
+  (let [kind (fn [owner spec deliver!]
+               (swap! requests conj (:external spec))
+               ((a/simulated-request 300) owner spec deliver!))
+        journal (atom #{})
+        app (a/open! (fx/runner {:request kind} journal))
+        root (ui/root (:mount app))
+        w #(u/find! root %)
+        text #(qt/get (w "message") :text)
+        render! #(ui/render! (:mount app))
+        send! (:send! app)]
+    [;; Book; a second click while requesting is refused (button disabled).
+     #(do (u/click! (w "book")) (render!)
+          (assert (= "Booking..." (text)))
+          (assert (not (qt/get (w "book") :enabled)) "Book disabled while requesting")
+          (u/click! (w "book"))
+          (assert (= [1] (map last @requests))))
+     ;; The reply arrives.
+     #(do (render!)
+          (assert (= "You have booked a one-way flight on 27.03.2014." (text)))
+          (assert (qt/get (w "book") :enabled)))
+     ;; Book again, then edit before the reply: the reply is stale.
+     #(do (send! [:book]) (send! [:edit :start "28.03.2014"]) (render!)
+          (assert (= [1 2] (map last @requests)))
+          (assert (= "You have booked a one-way flight on 27.03.2014." (text))))
+     #(do (render!)
+          (assert (= "You have booked a one-way flight on 27.03.2014." (text)) "stale reply ignored")
+          (assert (pos? (:dropped (fx/stats (:runner app))))))
+     ;; Replay the command log (replies included) through a fresh window
+     ;; sharing the journal: state is rebuilt, nothing is re-sent.
+     ;; The second replay goes through a redefined step (another message
+     ;; text): the state follows the new step, the journal still holds.
+     #(let [replay! (fn []
+                      (let [again (a/open! (fx/runner {:request kind} journal) (:session app))]
+                        (doseq [c @(:log app)] ((:send! again) c))
+                        (ui/unmount! (:mount again))
+                        again))
+            again (replay!)
+            redefined (with-redefs [a/step (fn [s c] (cond-> (step* s c)
+                                                         (= :booked (first c)) (update :booked str "!")))]
+                        (replay!))]
+        (assert (= @(:state app) @(:state again)))
+        (assert (= "You have booked a one-way flight on 27.03.2014.!" (:booked @(:state redefined))))
+        (assert (= [1 2] (map last @requests)) "replay doesn't re-send a booking")
+        (assert (= 2 (:skipped (fx/stats (:runner again))) (:skipped (fx/stats (:runner redefined))))))
+     ;; Book, then close the window before the reply: nothing is delivered.
+     #(let [runner (:runner app)
+            delivered (:delivered (fx/stats runner))]
+        (send! [:book])
+        (assert (= 3 (count @requests)))
+        (ui/unmount! (:mount app))
+        (cpp/jqt.drain_deletes)
+        (assert (not (qt/alive? root)))
+        (assert (empty? (fx/running runner root)))
+        (swap! requests conj [:delivered-before delivered]))
+     #(let [[_ delivered] (last @requests)]
+        (assert (= delivered (:delivered (fx/stats (:runner app)))) "no reply after the window closed"))]))
+
+(defn -main [& _]
+  (pure-check!)
+  (u/run-check! "Flight Booker: async booking effects"
+    (fn [done]
+      ;; The last step calls done itself, after waiting for its replies.
+      (u/steps! 400 (concat (gui-steps (atom [])) (isolation-steps done)) (fn [])))))

@@ -723,7 +723,22 @@ namespace jqt
     if(!qApp) return false;
     return QMetaObject::invokeMethod(qApp, [job, delay] {
       auto run{ [job] { guard([job] { call_var("run-job!", make_box(job)); }, "job", 0, "call"); } };
-      if(delay > 0) QTimer::singleShot(delay, qApp, run); else run();
+      if(delay <= 0)
+      {
+        run();
+        return;
+      }
+      /* Not QTimer::singleShot: its timer is a child of the event dispatcher,
+       * so one still pending (or not yet deleted) at exit is destroyed in
+       * thread cleanup, after the JIT code of its slot is gone: a segfault.
+       * An unparented timer that is still alive at exit is just leaked. */
+      auto *t{ new QTimer };
+      t->setSingleShot(true);
+      QObject::connect(t, &QTimer::timeout, qApp, [t, run] {
+        t->deleteLater();
+        run();
+      });
+      t->start(delay);
     }, Qt::QueuedConnection);
   }
   inline void drain_deletes() { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }

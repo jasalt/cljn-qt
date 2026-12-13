@@ -1,5 +1,6 @@
 (ns checks.circles
   (:require [handles.circles :as h] [reactive.circles :as r] [checks.user :as u] [domain.circles :as circles]
+            [support.effects :as fx]
             [cljn-qt.core :as qt] [cljn-qt.native :as n]))
 
 
@@ -52,7 +53,41 @@
       (u/mouse! canvas :release 320 220 :left)
       (assert (= [300 200] (peek (xs))) "a drag can't start from empty space"))))
 
+(defn- dialog-effect-check!
+  "reactive.circles opens the dialog as an effect of state: one dialog per
+   preview, and destroying the window while it is open stops it without
+   committing."
+  []
+  (let [root (r/open!)
+        w #(u/find! root %)
+        canvas (w "canvas")
+        history (qt/state root :history)
+        runner (qt/state root :runner)
+        dialogs #(filter (fn [c] (and (= "adjust" (qt/get c :object-name)) (qt/get c :visible)))
+                         (qt/children root))]
+    (u/press! canvas 50 50 :left)
+    (u/press! canvas 50 50 :right)
+    (n/with [a QAction (w "adjust-action")] (cpp/.trigger a))
+    (assert (= 1 (count (dialogs))))
+    (u/drag! (u/find! (first (dialogs)) "diameter") 70)
+    (u/drag! (u/find! (first (dialogs)) "diameter") 90)
+    (assert (= 1 (count (dialogs))) "slider moves don't reopen the dialog")
+    (assert (= 1 (:started (fx/stats runner))))
+    (let [past (:past @history)
+          delivered (:delivered (fx/stats runner))]
+      (qt/destroy! root)
+      (cpp/jqt.drain_deletes)
+      (assert (empty? (fx/running runner root)) "the dialog stops with the window")
+      (assert (= delivered (:delivered (fx/stats runner))) "no :finish after the window closed")
+      (assert (= past (:past @history)) "closing the window commits nothing"))))
+
 (defn -main [& _]
+  ;; Dialog lifetime as data: open exactly while a diameter is previewed.
+  (let [h (reduce r/step circles/initial [[:press 50 50] [:menu 50 50] [:adjust]])
+        hs (reductions r/step h [[:preview 60] [:preview 80] [:finish]])]
+    (assert (nil? (r/effects circles/initial)))
+    (assert (= [{:dialog {:kind :adjust-dialog :circle {:id 0 :x 50 :y 50 :d 30}}}] (distinct (map r/effects (butlast hs)))))
+    (assert (nil? (r/effects (last hs)))))
   ;; The gesture as data: the same commands without Qt.
   (let [h (reduce r/step circles/initial [[:press 50 50] [:press 150 50] [:hover 52 50]
                                           [:press 52 50] [:hover 62 60] [:hover 82 90]])
@@ -133,4 +168,5 @@
       (doseq [open! [h/open! r/open!]]
         (let [root (open!)]
           (try (drag-check! root) (finally (qt/destroy! root)))))
+      (dialog-effect-check!)
       (done))))

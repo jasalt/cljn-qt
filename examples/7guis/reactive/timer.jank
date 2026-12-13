@@ -3,9 +3,11 @@
    only on timeouts. Here, every input (tick, reset, duration) carries a
    clock reading, and a pure step first charges the time since the previous
    input under the old settings. The clock is a parameter, so a check can
-   replay inputs without sleeping. No history and no signal runtime."
+   replay inputs without sleeping. No history and no signal runtime.
+   The ticker is an effect derived from state (support.effects): it runs
+   only while the gauge isn't full, and dies with the window."
   (:require [domain.timer :as timer] [support.clock :refer [now-seconds]]
-            [cljn-qt.ui :as ui] [cljn-qt.core :as qt] [cljn-qt.native :as n]))
+            [support.effects :as fx] [cljn-qt.ui :as ui] [cljn-qt.core :as qt]))
 
 (defn initial [at] (assoc timer/initial :at at))
 
@@ -14,9 +16,17 @@
   (let [s (assoc (timer/tick state (- at (:at state))) :at at)]
     (case kind :tick s :reset (timer/reset s) :duration (timer/set-duration s value))))
 
+(defn effects
+  "Tick while there is time left to count. Charging is by timestamp, so a
+   ticker that was off while full loses nothing when the duration rises."
+  [{:keys [elapsed duration]}]
+  (when (< elapsed duration)
+    {:ticker {:kind :timer :interval timer/tick-ms :command :tick}}))
+
 (defn open!
   ([] (open! now-seconds))
-  ([clock]
+  ([clock] (open! clock (fx/runner {:timer fx/timer})))
+  ([clock runner]
    (let [state (atom (initial (clock)))
          send! (fn [kind value] (swap! state step [(clock) kind value]))
          mount (ui/mount! nil
@@ -32,12 +42,10 @@
                                  :on {:value-changed #(send! :duration (timer/<-slider %))}}]
                       [:QPushButton {:object-name "reset" :text "Reset" :on {:clicked #(send! :reset nil)}}]]))
                  {:watch [state]})
-         ticker (qt/make :QTimer {:interval timer/tick-ms} (ui/root mount))
          wake! #(send! :tick nil)]
-     (qt/on! ticker :timeout wake!)
-     (n/with [t QTimer ticker] (cpp/.start t))
+     (fx/bind! runner (ui/root mount) state effects (fn [_] (wake!)))
      (qt/show! (ui/root mount))
-     {:mount mount :wake! wake!})))
+     {:mount mount :wake! wake! :state state :runner runner})))
 
 (defn -main [& _]
   (let [app (atom nil)]

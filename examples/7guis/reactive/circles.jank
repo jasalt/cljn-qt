@@ -5,8 +5,11 @@
    step folds them into the history, so a command trace replays without Qt.
    One watch repaints and updates Undo/Redo after any change. The menu target
    is part of the state, captured as a circle id when the menu opens. Reuses
-   the layout and diameter dialog of handles.circles."
+   the layout and diameter dialog of handles.circles. The dialog is an
+   effect derived from state (support.effects): it is open exactly while a
+   diameter is previewed, so a trace without Qt also covers its lifetime."
   (:require [domain.circles :as c] [handles.circles :as widgets]
+            [support.effects :as fx]
             [cljn-qt.core :as qt] [cljn-qt.native :as n] [cljn-qt.ui :as ui]
             [cljn-qt.paint :as paint]))
 
@@ -30,7 +33,29 @@
     :undo (c/undo h)
     :redo (c/redo h)))
 
-(defn open! []
+(defn effects
+  "The adjust dialog, while a diameter is previewed. Its spec names the
+   circle only, so slider moves don't reopen it."
+  [h]
+  (when-let [{:keys [id]} (:preview h)]
+    {:dialog {:kind :adjust-dialog :circle (c/find-circle (assoc h :preview nil) id)}}))
+
+(defn- adjust-dialog
+  "Kind: the diameter dialog of handles.circles. Delivers [:preview d] and,
+   when the user closes it, [:finish]. Stopping it (the preview ended some
+   other way, or the window closed) closes it without a command."
+  [owner {:keys [circle]} deliver!]
+  (let [closing (atom false)
+        dialog (widgets/adjust-dialog! owner circle #(deliver! [:preview %])
+                                       #(when-not @closing (deliver! [:finish])))]
+    #(do (reset! closing true)
+         (when (qt/alive? dialog) (qt/destroy! dialog)))))
+
+(def kinds {:adjust-dialog adjust-dialog})
+
+(defn open!
+  ([] (open! (fx/runner kinds)))
+  ([runner]
   (let [history (atom c/initial)
         {:keys [root ids]} (ui/build widgets/layout)
         canvas (paint/make (fn [_ _ _] (c/draw-commands @history))
@@ -62,14 +87,13 @@
       (fn [{:keys [button]}] (when (= :left button) (send! [:release])) nil))
     (qt/on-event! canvas :key-press
       (fn [{:keys [key]}] (when (= :escape key) (send! [:cancel])) nil))
-    (qt/on! action :triggered
-      (fn [] (let [s (send! [:adjust])]
-               (when-let [circle (c/find-circle s (:target s))]
-                 (widgets/adjust-dialog! root circle #(send! [:preview %]) #(send! [:finish]))))))
+    (qt/on! action :triggered (fn [] (send! [:adjust])))
     (doseq [op [:undo :redo]] (qt/on! (ids op) :clicked #(send! [op])))
     (qt/assoc-state! root :history history)
+    (qt/assoc-state! root :runner runner)
     (render! @history)
+    (fx/bind! runner root history effects send!)
     (qt/show! root)
-    root))
+    root)))
 
 (defn -main [& _] (qt/run! open!))
