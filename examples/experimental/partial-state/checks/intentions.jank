@@ -138,7 +138,13 @@
   (let [{:keys [source blocked]} (i/sequential s0 {:ongoing [(i/complete 3)] :today [(i/delete 3)]}
                                                [:today :ongoing])]
     (assert (not (contains? source 3)))
-    (assert (= 1 (count blocked)) "sequential: the completion is blocked after the delete")))
+    (assert (= 1 (count blocked)) "sequential: the completion is blocked after the delete"))
+  ;; Baseline: diff turns the completion into a delete, so the conflict
+  ;; disappears and both views' "deletes" merge.
+  (let [d-og (i/diff (t/ongoing s0) (i/preview s0 (i/complete 3) :ongoing))
+        d-dt (i/diff (t/due-today s0) (i/preview s0 (i/delete 3) :today))
+        s' (ok! (i/submit s0 {:ongoing d-og :today d-dt}))]
+    (assert (not (contains? s' 3)) "diff: the completion vanished into a delete")))
 
 (defn- within-view! []
   ;; then: later actions of one view replace earlier ones.
