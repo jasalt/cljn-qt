@@ -149,6 +149,18 @@ namespace jqt_widget
       beginRemoveRows({}, first, last);
     }
     void end_remove() { endRemoveRows(); }
+    /* Rows [first,last] move so they sit before row `to` of the old order
+     * (Qt's destinationChild). Returns false for a no-op move, which Qt
+     * refuses: `to` inside [first, last+1]. */
+    bool begin_move(int first, int last, int to)
+    {
+      if(first < 0 || last < first || last >= rowCount() || to < 0 || to > rowCount())
+        throw std::runtime_error{ "cljn-qt: invalid move range" };
+      if(to >= first && to <= last + 1)
+        return false;
+      return beginMoveRows({}, first, last, {}, to);
+    }
+    void end_move() { endMoveRows(); }
     void changed(int first, int last, object_ref roles)
     {
       if(first < 0 || last < first || last >= rowCount())

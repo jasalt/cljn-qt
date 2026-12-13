@@ -60,12 +60,13 @@
 ;; --------------------------------------------------------------- traces
 
 ;; Duplicate surnames, removal of a preceding row, a deleted target (blocked,
-;; not retargeted to its successor) and a surname crossing the filter.
+;; not retargeted to its successor), a surname crossing the filter and a
+;; surname edit that moves the row in the sorted list.
 (def prefix
-  [[:create "Erika" "Mustermann"]        ; id 3, same surname as id 1
+  [[:create "Erika" "Mustermann"]        ; id 3, same surname as id 1, sorts before it
    [:filter "mu"]
-   [:select 3]                           ; row 1 under the filter
-   [:update "Erik" "Mustermann"]
+   [:select 1]                           ; row 1 under the filter
+   [:update "Maxi" "Mustermann"]
    [:filter ""]
    [:select 0]
    [:delete]                             ; removes the row before id 3
@@ -76,7 +77,9 @@
    [:select 1]
    [:update "Max" "Smith"]               ; leaves the filter: deselected
    [:update "X" "Y"]                     ; blocked: nothing selected
-   [:filter ""]])
+   [:filter ""]
+   [:select 2]                           ; Tisch, after Smith
+   [:update "Roman" "Adler"]])           ; sorts first: the row moves
 
 (def seeds [1 2 3 5 8 13 21 34])
 (def suffix-length 40)
@@ -121,6 +124,7 @@
   (qt/on! mdl :data-changed ::trace (fn [from to] (swap! log conj [:change (:row from) (:row to)])))
   (qt/on! mdl :rows-removed ::trace (fn [_ a b] (swap! log conj [:remove a b])))
   (qt/on! mdl :rows-inserted ::trace (fn [_ a b] (swap! log conj [:insert a b])))
+  (qt/on! mdl :rows-moved ::trace (fn [_ a b _ to] (swap! log conj [:move a b to])))
   (qt/on! mdl :model-reset ::trace (fn [] (swap! log conj [:reset]))))
 
 (defn- mounted-system [label open! opts]
@@ -170,32 +174,55 @@
                 :blocked)
       :delete (if (qt/get (w "delete") :enabled) (do (u/click! (w "delete")) :ok) :blocked))))
 
-(defn- changed-rows
-  "Rows a notification must cover when the ids listed are unchanged."
-  [old new]
-  (set (keep-indexed (fn [i [o nw]] (when (not= o nw) i)) (map vector old new))))
+(defn- replay-notes
+  "Apply notes to the old rows as a view would: entries {:id :changed?},
+   where inserted rows have :id nil and a change marks the rows it names.
+   Returns the entries, or :invalid when a note doesn't fit."
+  [old notes]
+  (let [splice (fn [v i n items] (into (into (subvec v 0 i) items) (subvec v (+ i n))))]
+    (reduce (fn [v [op a b to]]
+              (if (or (= v :invalid) (neg? a) (< b a)) :invalid
+                  (case op
+                    :insert (if (<= a (count v)) (splice v a 0 (repeat (inc (- b a)) {:id nil})) :invalid)
+                    :remove (if (< b (count v)) (splice v a (inc (- b a)) []) :invalid)
+                    :change (if (< b (count v))
+                              (reduce #(assoc-in %1 [%2 :changed?] true) v (range a (inc b)))
+                              :invalid)
+                    :move (if (and (< b (count v)) (or (< to a) (> to (inc b))))
+                            (let [block (subvec v a (inc b))
+                                  v' (splice v a (count block) [])]
+                              (splice v' (if (> to b) (- to (count block)) to) 0 block))
+                            :invalid))))
+            (mapv (fn [[id]] {:id id}) old) notes)))
 
 (defn- notification-problem
-  "nil when notes validly cover the projection change old -> new. Also
-   returns the number of redundant notifications."
+  "nil when notes validly turn old into new. A reset is valid unless
+   no-reset?. Otherwise the notes, replayed on the old rows, must leave the
+   new rows' ids in order (inserted rows where new people are), and every
+   surviving row whose display changed must be marked by a change. Also
+   returns the number of redundant notifications: changes marking only
+   rows whose display didn't change."
   [old new notes no-reset?]
   (let [reset? (some #(= :reset (first %)) notes)
-        changes (filter #(= :change (first %)) notes)
-        covers? (fn [i] (some (fn [[_ a b]] (<= a i b)) changes))
-        same-ids? (= (map first old) (map first new))
-        survivors (set (map first new))
-        changed-survivors (count (filter (fn [[id d]] (and (survivors id) (some #(and (= id (first %)) (not= d (second %))) new)))
-                                         old))
+        old-display (into {} old)
+        result (when-not reset? (replay-notes old notes))
         redundant (cond (= old new) (count notes)
-                        (and same-ids? (not reset?)) (count (remove (fn [[_ a b]] (some #(<= a % b) (changed-rows old new))) changes))
-                        :else 0)]
+                        (or reset? (= :invalid result)) 0
+                        :else (count (filter (fn [[op a b]]
+                                               (and (= :change op)
+                                                    ;; positions are those after the change; good enough when
+                                                    ;; changes come last, as update-rows! emits them
+                                                    (every? #(let [[id d] (get new %)] (= d (old-display id ::none)))
+                                                            (range a (inc b)))))
+                                             notes)))]
     [(cond
        (and reset? no-reset?) :unexpected-reset
-       (= old new) nil
        reset? nil
-       same-ids? (when-not (every? covers? (changed-rows old new)) :missing-change)
-       (not-any? #(#{:insert :remove} (first %)) notes) :missing-insert-or-remove
-       (< (count changes) changed-survivors) :missing-change)
+       (= :invalid result) :invalid-notification
+       (not= (map #(when (contains? old-display %) %) (map first new)) (map :id result)) :wrong-rows
+       (some (fn [[{:keys [changed?]} [id d]]] (and (contains? old-display id) (not= d (old-display id)) (not changed?)))
+             (map vector result new))
+       :missing-change)
      redundant]))
 
 (defn run-trace
@@ -222,7 +249,8 @@
                                                      [nil 0])]
                            (swap! stats update-in [label gui-outcome] (fnil inc 0))
                            (swap! stats update-in [label :redundant] (fnil + 0) redundant)
-                           (when log (swap! stats update-in [label :notifications] (fnil + 0) (count @log)))
+                           (when log (swap! stats update-in [label :notifications] (fnil + 0) (count @log))
+                                     (swap! stats update-in [label :moves] (fnil + 0) (count (filter #(= :move (first %)) @log))))
                            (cond
                              (not= outcome gui-outcome)
                              {:step i :command cmd :system label :outcome {:oracle outcome :gui gui-outcome}}
@@ -265,6 +293,14 @@
     (do (reset! rows target) (model/changed! mdl 0 0))
     (r/update-rows! mdl rows target)))
 
+(defn- missing-move
+  "Mutant: when the same people are listed in another order, replace the
+   rows announcing only changes, no move."
+  [mdl rows target]
+  (if (and (not= (map first @rows) (map first target)) (= (set (map first @rows)) (set (map first target))))
+    (do (reset! rows target) (model/changed! mdl 0 (dec (count target))))
+    (r/update-rows! mdl rows target)))
+
 (defn- assert-caught [mutant problem length]
   (let [r (check-trace :mutant prefix (atom {}) mutant)]
     (assert r "mutant passed")
@@ -276,9 +312,11 @@
     (fn [done]
       ;; The check must be able to fail. Each mutant is caught on the
       ;; prefix, and the trace shrinks to the commands that show it:
-      ;; one create; or create, select, update of a row other than 0.
-      (assert-caught missing-notifications :missing-insert-or-remove 1)
+      ;; one create; create, select, update of a row other than 0; or
+      ;; select and a surname edit that moves the row.
+      (assert-caught missing-notifications :wrong-rows 1)
       (assert-caught wrong-row :missing-change 3)
+      (assert-caught missing-move :wrong-rows 2)
       (let [stats (atom {})]
         (doseq [seed seeds]
           (when-let [rep (check-trace seed (into prefix (suffix seed suffix-length)) stats nil)]
@@ -286,5 +324,6 @@
             (throw (ex-info "CRUD trace failed" rep))))
         (println "  " (count seeds) "seeds x" (+ (count prefix) suffix-length) "commands; per system:" (pr-str @stats))
         (doseq [[label {:keys [blocked ok]}] @stats]
-          (assert (and (pos? (or blocked 0)) (pos? (or ok 0))) (str label ": traces must include blocked and done commands"))))
+          (assert (and (pos? (or blocked 0)) (pos? (or ok 0))) (str label ": traces must include blocked and done commands")))
+        (assert (pos? (get-in @stats ["reactive" :moves])) "traces must include row moves"))
       (done))))

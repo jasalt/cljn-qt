@@ -78,6 +78,45 @@ inline void click(long long id) { qobject_cast<QAbstractButton *>(jqt::object(id
     (assert (thrown (fn [] (model/insert! m 9 9 #(identity nil)))))
     (qt/destroy! m)))
 
+(defn- move-tests []
+  (let [values (atom ["a" "b" "c" "d"])
+        moves (atom [])
+        m (model/make {:row-count (fn [_] (count @values))
+                       :data (fn [_ index role] (when (= role :display) (nth @values (:row index))))})
+        view (qt/make :QListView {})
+        move (fn [first last to]
+               (model/move! m first last to
+                            #(swap! values (fn [v]
+                                             (let [block (subvec v first (inc last))
+                                                   rest (into (subvec v 0 first) (subvec v (inc last)))
+                                                   at (if (> to last) (- to (count block)) to)]
+                                               (vec (concat (subvec rest 0 at) block (subvec rest at))))))))]
+    (model/attach! view m)
+    (qt/on! m :rows-moved (fn [_ start end _ row] (swap! moves conj [start end row])))
+    (model/set-current! view 0)
+    ;; Row 0 below row 2: destination 3 in the old order.
+    (move 0 0 3)
+    (assert (= ["b" "c" "a" "d"] @values))
+    (assert (= 2 (:row (model/current-index view))) "the current row follows the moved row")
+    ;; Rows 1..2 to the top.
+    (move 1 2 0)
+    (assert (= ["c" "a" "b" "d"] @values))
+    (assert (= 1 (:row (model/current-index view))))
+    ;; To the end.
+    (move 0 0 4)
+    (assert (= ["a" "b" "d" "c"] @values))
+    (assert (= [[0 0 3] [1 2 0] [0 0 4]] @moves))
+    ;; A move onto itself runs f without a notification.
+    (let [ran (atom false)]
+      (model/move! m 1 1 2 #(reset! ran true))
+      (assert @ran)
+      (assert (= 3 (count @moves))))
+    (assert (thrown (fn [] (model/move! m 0 9 0 #(identity nil)))))
+    (assert (thrown (fn [] (model/move! m 0 0 9 #(identity nil)))))
+    (assert (thrown (fn [] (model/move! m 0 0 -1 #(identity nil)))))
+    (qt/destroy! view)
+    (qt/destroy! m)))
+
 ;; E2: ClojureNative values Qt can't represent (functions, atoms) pass through a
 ;; QVariant unchanged and stay alive while only Qt holds them.
 (defn- opaque-value-tests []
@@ -139,7 +178,7 @@ inline void click(long long id) { qobject_cast<QAbstractButton *>(jqt::object(id
 
 (defn -main [& _]
   (let [passed (atom false)]
-    (qt/run! (fn [] (checked (fn [] (println "model: API tests") (api-tests)
+    (qt/run! (fn [] (checked (fn [] (println "model: API tests") (api-tests) (move-tests)
     (opaque-value-tests) (println "model: demo tests") (demo-tests passed)))) {:on-error :quit})
     (assert (zero? @failures))
     (assert @passed)

@@ -10,12 +10,21 @@
 
 (defn display [{:keys [name surname]}] (str surname ", " name))
 
+(defn sort-key
+  "Rows are listed as displayed, \"Surname, Name\", ignoring case; the id
+   breaks ties. So a surname edit can move a row (#4)."
+  [[id {:keys [name surname]}]]
+  [(str/lower-case surname) (str/lower-case name) id])
+
 (defn filtered
-  "[[id person] ...] whose surname starts with prefix, ignoring case."
+  "[[id person] ...] whose surname starts with prefix, ignoring case, in
+   sort-key order."
   [db prefix]
   (let [p (str/lower-case (or prefix ""))]
-    (filterv (fn [[_ {:keys [surname]}]] (str/starts-with? (str/lower-case surname) p))
-             (:people db))))
+    (->> (:people db)
+         (filter (fn [[_ {:keys [surname]}]] (str/starts-with? (str/lower-case surname) p)))
+         (sort-by sort-key)
+         vec)))
 
 (defn valid-person? [{:keys [name surname]}]
   (and (seq (str/trim (or name ""))) (seq (str/trim (or surname "")))))

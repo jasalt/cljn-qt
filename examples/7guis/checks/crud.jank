@@ -29,23 +29,24 @@
         (qt/on! mdl :data-changed (fn [from to] (swap! notifications conj [:change (:row from) (:row to)])))
         (qt/on! mdl :rows-removed (fn [_ a b] (swap! notifications conj [:remove a b])))
         (qt/on! mdl :rows-inserted (fn [_ a b] (swap! notifications conj [:insert a b])))
+        (qt/on! mdl :rows-moved (fn [_ a _ _ to] (swap! notifications conj [:move a to])))
         (qt/on! mdl :model-reset (fn [] (swap! notifications conj [:reset])))))
     (assert (= ["Emil, Hans" "Mustermann, Max" "Tisch, Roman"] (items (w "people"))))
     (assert (not (enabled? "update")))
     ;; Two people with the same surname, then filter to them.
     (step! #(do (u/type! (w "name") "Erika") (u/type! (w "surname") "Mustermann")
                 (u/click! (w "create"))))
-    (when incremental? (assert (= [[:insert 3 3]] @notifications)))
+    (when incremental? (assert (= [[:insert 1 1]] @notifications) "sorted: Erika before Max"))
     (step! #(u/type! (w "prefix") "mu"))
-    (assert (= ["Mustermann, Max" "Mustermann, Erika"] (items (w "people"))))
+    (assert (= ["Mustermann, Erika" "Mustermann, Max"] (items (w "people"))))
     ;; Select the second row: the person with that id, not row 1 of the
-    ;; unfiltered list.
+    ;; unfiltered list (Erika).
     (step! #(select-row! (w "people") 1))
-    (assert (= ["Erika" "Mustermann"] [(text "name") (text "surname")]))
+    (assert (= ["Max" "Mustermann"] [(text "name") (text "surname")]))
     (assert (enabled? "update"))
     (reset! notifications [])
-    (step! #(do (u/type! (w "name") "Erik") (u/click! (w "update"))))
-    (assert (= ["Mustermann, Max" "Mustermann, Erik"] (items (w "people"))))
+    (step! #(do (u/type! (w "name") "Maxi") (u/click! (w "update"))))
+    (assert (= ["Mustermann, Erika" "Mustermann, Maxi"] (items (w "people"))))
     (when incremental?
       (assert (= [[:change 1 1]] @notifications))
       (assert (= 1 (:row (model/current-index (w "people")))))
@@ -60,15 +61,26 @@
     (step! #(u/type! (w "prefix") ""))
     (step! #(select-row! (w "people") 0))
     (step! #(u/click! (w "delete")))
-    (assert (= ["Mustermann, Max" "Tisch, Roman" (if incremental? "Smith, Erik" "Mustermann, Erik")] (items (w "people"))))
+    (assert (= ["Mustermann, Erika" (if incremental? "Smith, Maxi" "Mustermann, Maxi") "Tisch, Roman"] (items (w "people"))))
     (assert (not (enabled? "delete")))
+    ;; A surname edit moves the selected row in the sorted list. The
+    ;; incremental list announces a move and keeps the person current.
+    (step! #(select-row! (w "people") 2))
+    (reset! notifications [])
+    (step! #(do (u/type! (w "surname") "Adler") (u/click! (w "update"))))
+    (assert (= "Adler, Roman" (first (items (w "people")))))
+    (assert (= 0 (:row (model/current-index (w "people")))))
+    (assert (enabled? "delete") "still selected after the move")
+    (when incremental?
+      (assert (= [[:move 2 0] [:change 0 0]] @notifications) (pr-str @notifications)))
     ;; Blank names are refused.
     (step! #(do (u/type! (w "name") " ") (u/click! (w "create"))))
     (assert (= 3 (count (items (w "people")))))))
 
 (defn- row-diff-check!
   "update-rows! against a model directly: the backing rows end equal to the
-   target, and only a reorder of surviving people resets the model."
+   target, a reorder of surviving people moves rows, and nothing resets
+   the model."
   []
   (let [rows (atom [])
         log (atom [])
@@ -80,6 +92,7 @@
     (qt/on! m :data-changed (fn [_ _] (swap! log conj [:change])))
     (qt/on! m :rows-removed (fn [_ a _] (swap! log conj [:remove a])))
     (qt/on! m :rows-inserted (fn [_ a _] (swap! log conj [:insert a])))
+    (qt/on! m :rows-moved (fn [_ a _ _ to] (swap! log conj [:move a to])))
     (qt/on! m :model-reset (fn [] (swap! log conj [:reset])))
     (to! [[5 :a] [2 :b] [9 :c]])                       ; not sorted by id
     (assert (= [[:insert 0] [:insert 1] [:insert 2]] @log))
@@ -92,7 +105,18 @@
     (to! @rows)
     (assert (= [] @log) (pr-str @log))
     (to! [[9 :c2] [5 :a] [1 :y]])                      ; survivors 5 and 9 swap
-    (assert (= [[:reset]] @log))
+    (assert (= [:remove :move] (map first @log)) (pr-str @log))
+    ;; Reverse five rows: four moves, the fewest possible.
+    (to! [[1 :a] [2 :b] [3 :c] [4 :d] [5 :e]])
+    (reset! log [])
+    (to! [[5 :e] [4 :d] [3 :c] [2 :b] [1 :a]])
+    (assert (= 4 (count @log)) (pr-str @log))
+    (assert (= #{:move} (kinds)))
+    ;; Moves, an insert, a removal and a change at once.
+    (to! [[2 :b2] [6 :f] [5 :e] [3 :c]])
+    (assert (not (contains? (kinds) :reset)) (pr-str @log))
+    (assert (= [0 1 2 3 4 5 6] (r/longest-increasing [1 2 3 4 5 6 7])) "in order: all stay")
+    (assert (= 3 (count (r/longest-increasing [3 1 4 2 5]))))
     (to! [])
     (assert (= #{:remove} (kinds)))
     (qt/destroy! m)))

@@ -41,8 +41,15 @@ are released on destruction. Reserve `:model-handlers` in that state.
   changes in Qt's inclusive row-range notifications.
 - `(model/changed! id first last)` notifies all roles after data changes;
   optionally pass a vector of role keywords/numbers.
+- `(model/move! id first last to f)` moves rows `[first,last]` before row
+  `to` of the order before the move (Qt's `destinationChild`), so moving row
+  0 below row 2 is `(model/move! id 0 0 3)`. Views keep the selection,
+  current index and persistent indexes on the moved rows. A `to` inside
+  `[first, last+1]` is no move: `f` runs without a notification.
 - `layout-changed!` currently uses a reset, invalidating selection. It does
-  **not** implement persistent-index remapping.
+  **not** implement persistent-index remapping. For a reorder, prefer one
+  `move!` per out-of-place row; `examples/7guis/reactive/crud.jank` computes
+  the fewest moves from old and new row ids.
 
 Mutation callbacks must succeed and change exactly the announced rows.
 `finally` balances notification pairs, but cannot roll back external data

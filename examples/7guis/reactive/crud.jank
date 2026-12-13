@@ -1,42 +1,77 @@
 (ns reactive.crud
   "CRUD with incremental list updates. This is mounted.crud with one change:
    instead of resetting the list model when the listed rows change, it emits
-   row insert, remove and change notifications computed from the old and new
-   rows. Views keep their state, and a person stays selected while visible."
+   row insert, remove, move and change notifications computed from the old
+   and new rows. Views keep their state, and a person stays selected while
+   visible, also when an edit moves their row in the sorted list."
   (:require [mounted.crud :as form] [cljn-qt.model :as model]
             [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
 (defn- splice [v i n items]
   (into (into (subvec v 0 i) items) (subvec v (+ i n))))
 
+(defn- index-of [v id] (first (keep-indexed #(when (= id (first %2)) %1) v)))
+
+(defn longest-increasing
+  "Indexes into xs (distinct numbers) of one longest increasing subsequence.
+   Patience sorting with back-pointers."
+  [xs]
+  (let [xs (vec xs)
+        lower-bound (fn [tails x] ; first pile whose top is >= x
+                      (loop [lo 0 hi (count tails)]
+                        (if (< lo hi)
+                          (let [mid (quot (+ lo hi) 2)]
+                            (if (< (xs (tails mid)) x) (recur (inc mid) hi) (recur lo mid)))
+                          lo)))
+        [tails prev] (reduce (fn [[tails prev] i]
+                               (let [k (lower-bound tails (xs i))]
+                                 [(assoc tails k i) (assoc prev i (when (pos? k) (tails (dec k))))]))
+                             [[] {}] (range (count xs)))]
+    (loop [i (peek tails) acc ()]
+      (if i (recur (prev i) (conj acc i)) (vec acc)))))
+
 (defn update-rows!
   "Turn the listed rows into target with row notifications. Rows are matched
-   by person id, so no particular order is assumed. If the people present in
-   both keep their relative order, every step is an insert, remove or change.
-   Otherwise it resets the model, the one case notifications can't express
-   without row moves. Mutates the backing vector inside each begin/end pair,
-   as Qt requires. Each step copies the vector: this preserves view state
-   (selection, scroll), it doesn't save work over a reset."
+   by person id, so no particular order is assumed. Three passes: remove the
+   people who left; move the survivors that are out of order, keeping a
+   longest run that is already in order, so the fewest rows move; then
+   insert newcomers and announce changed rows. Mutates the backing vector
+   inside each begin/end pair, as Qt requires. Each step copies the vector:
+   this preserves view state (selection, scroll), it doesn't save work over
+   a reset."
   [m rows target]
-  (let [ids (fn [v] (set (map first v)))
-        survivors (fn [v keep] (filterv keep (map first v)))
-        old-ids (ids @rows) new-ids (ids target)]
-    (if (not= (survivors @rows new-ids) (survivors target old-ids))
-      (model/reset! m #(reset! rows target))
-      (loop [i 0]
-        (let [[old-id :as old] (get @rows i)
-              [new-id :as new] (get target i)]
-          (cond
-            (and (nil? old) (nil? new)) nil
-            (and old (not (new-ids old-id)))
-            (do (model/remove! m i i #(swap! rows splice i 1 [])) (recur i))
-            (and new (not (old-ids new-id)))
-            (do (model/insert! m i i #(swap! rows splice i 0 [new])) (recur (inc i)))
-            :else ; same id: survivors are in the same order
-            (do (when (not= old new)
-                  (swap! rows assoc i new)
-                  (model/changed! m i i [:display]))
-                (recur (inc i)))))))))
+  (let [new-ids (set (map first target))
+        old-ids (set (map first @rows))
+        target-survivors (filterv old-ids (map first target))
+        rank (zipmap target-survivors (range))]
+    ;; 1. Removals, from the end so earlier indexes stay valid.
+    (doseq [i (reverse (range (count @rows)))
+            :when (not (new-ids (first (@rows i))))]
+      (model/remove! m i i #(swap! rows splice i 1 [])))
+    ;; 2. Moves. Each out-of-order survivor, in target order, goes right
+    ;; after its target predecessor, which is already in place.
+    (let [stay (set (map (mapv first @rows) (longest-increasing (map (comp rank first) @rows))))]
+      (doseq [[k id] (map-indexed vector target-survivors)
+              :when (not (stay id))]
+        (let [j (index-of @rows id)
+              to (if (zero? k) 0 (inc (index-of @rows (target-survivors (dec k)))))]
+          (model/move! m j j to
+                       #(swap! rows (fn [v] (let [row (v j) v' (splice v j 1 [])]
+                                              (splice v' (if (> to j) (dec to) to) 0 [row]))))))))
+    ;; 3. Survivors are now in target order: insert and change.
+    (loop [i 0]
+      (let [[old-id :as old] (get @rows i)
+            [new-id :as new] (get target i)]
+        (cond
+          (nil? new) nil
+          (not (old-ids new-id))
+          (do (model/insert! m i i #(swap! rows splice i 0 [new])) (recur (inc i)))
+          :else
+          (do (assert (= old-id new-id) "survivors in target order")
+              (when (not= old new)
+                (swap! rows assoc i new)
+                (model/changed! m i i [:display]))
+              (recur (inc i))))))))
 
 (defn open! [] (form/open-with! update-rows!))
 

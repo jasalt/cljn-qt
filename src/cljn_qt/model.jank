@@ -139,6 +139,24 @@
             (try (f) (finally (cpp/jqt_model.end_remove id)))))
   nil)
 
+(defn move!
+  "Move rows [first,last] so they come before row `to`, counted in the order
+   before the move (Qt's destinationChild): moving row 0 below row 2 is
+   (move! id 0 0 3). Change the backing data inside f, between Qt's
+   beginMoveRows/endMoveRows calls. Views keep selection and persistent
+   indexes on the moved rows. When `to` is inside [first, last+1] the rows
+   wouldn't move: f still runs, with no notification."
+  [id first last to f]
+  (range! first last)
+  (when-not (and (integer? to) (<= 0 to))
+    (throw (ex-info "cljn-qt: invalid move destination" {:to to})))
+  (qt/gui (fn []
+            (if (cpp/jqt_model.begin_move id (cpp/cast cpp/int first) (cpp/cast cpp/int last)
+                                          (cpp/cast cpp/int to))
+              (try (f) (finally (cpp/jqt_model.end_move id)))
+              (f))))
+  nil)
+
 (defn changed!
   "Notify views that rows [first,last] changed. Optional roles limits the
    notification, e.g. [:display :edit]."
