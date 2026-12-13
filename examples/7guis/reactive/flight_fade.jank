@@ -9,16 +9,10 @@
    animation and clears the style. A check drives it through its writable
    currentTime instead of waiting for real time."
   (:require [domain.flight :as flight] [mounted.flight :as m] [support.effects :as fx]
-            [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+            [cljn-qt.core :as qt] [cljn-qt.native :as n] [cljn-qt.ui :as ui]))
 
-(cpp/raw "#include <QVariantAnimation>
-#ifndef SEVENGUIS_FADE
-#define SEVENGUIS_FADE
-namespace sevenguis_fade {
-inline bool registered{ jqt::register_class(\"QVariantAnimation\", [] { return static_cast<QObject *>(new QVariantAnimation); }) };
-}
-#endif
-")
+;; QVariantAnimation isn't in the qt/make class list: construct it typed.
+(n/defctor QVariantAnimation [QObject*])
 
 (def fade-ms 300)
 
@@ -38,8 +32,9 @@ inline bool registered{ jqt::register_class(\"QVariantAnimation\", [] { return s
 (defn- fade
   [owner {:keys [field]} _deliver! clock]
   (let [target (qt/find owner (name field))
-        a (qt/make :QVariantAnimation {:object-name (str "fade-" (name field)) :duration fade-ms
-                                       :start-value 0 :end-value 255} owner)]
+        a (n/make QVariantAnimation owner)]
+    (qt/set! a {:object-name (str "fade-" (name field)) :duration fade-ms
+                :start-value 0 :end-value 255})
     (qt/set! target :style-sheet (style 0))
     (qt/on! a :value-changed (fn [t] (when (qt/alive? target) (qt/set! target :style-sheet (style t)))))
     (when (= clock :real) (qt/invoke! a :start))

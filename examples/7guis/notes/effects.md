@@ -54,5 +54,5 @@ Code: [`reactive.flight-fade`](../reactive/flight_fade.jank), [`checks.flight-fa
 Each invalid date field derives a `{:kind :fade}` effect: a `QVariantAnimation` whose value sets the background alpha. A valid date or a closed window destroys it and clears the style. The check drives it through `currentTime` with a manual clock, because a running animation overrides `setCurrentTime` on its next frame. Another invalid edit keeps the same effect and alpha, since `mount!` writes only changed props.
 
 Two library findings:
-- `QVariantAnimation` isn't in the class list, so the example registers it.
+- `QVariantAnimation` isn't in the `qt/make` class list, so the example constructs it with `native/defctor` and `native/make`.
 - Integer variants used to become `qlonglong`, which `QVariantAnimation` can't interpolate, so the animation silently didn't run. `jqt::to_variant` now gives `int` when the value fits, as PySide does.
