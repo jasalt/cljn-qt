@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Run a namespace of the grade-grid experiment in JIT mode, inside the
+# repository's devenv shell:
+#   examples/experimental/grade-grid/run reactive.grid
+#   examples/experimental/grade-grid/run checks.engines     # pure, no window
+#   examples/experimental/grade-grid/run bench.grades       # timings, by hand
+#   examples/experimental/grade-grid/run checks              # every check, offscreen
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here/../../.."
+
+flags=()
+for f in $(pkg-config --cflags --libs Qt6Widgets Qt6Test); do
+  case $f in
+    -I*|-D*|-L*) flags+=("${f:0:2}" "${f:2}") ;;
+    -l*) flags+=("$f") ;;
+  esac
+done
+run() { "${JANK:-jank}" "${flags[@]}" -I src --module-path "src:$here" run-main "$1"; }
+
+case ${1:-} in
+  checks)
+    export QT_QPA_PLATFORM=offscreen
+    for f in "$here"/checks/*.jank; do
+      ns=$(basename "$f" .jank)
+      run "checks.${ns//_/-}"
+    done ;;
+  [a-z]*.[a-z]*)
+    [ -f "$here/$(echo "${1//-/_}" | tr . /).jank" ] || { echo "no such namespace: $1" >&2; exit 2; }
+    run "$1" ;;
+  *)
+    echo "usage: $0 <namespace> | checks" >&2
+    (cd "$here" && ls -1 */*.jank | sed 's/\.jank$//; s|/|.|; s/_/-/g' | grep -v '^domain\.\|^support\.' | column) >&2
+    exit 2 ;;
+esac

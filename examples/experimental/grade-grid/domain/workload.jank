@@ -1,0 +1,13 @@
+(ns domain.workload (:require [domain.grades :as g]))
+
+(defn book [students assignments cost]
+  (let [apply-cmd (fn [b cmd] (:book (g/edit b cmd)))]
+    (reduce apply-cmd (assoc g/empty-book :cost cost)
+            (concat (for [a (range assignments)] [:add-assignment a (str "Assignment " a) (inc (mod a 3)) 1000])
+                    (for [s (range students)] [:add-student s (str "Student " s)])
+                    (for [s (range students) k (range (min 4 assignments))]
+                      [:score s (mod (+ s k) assignments) (+ 510 (mod (+ (* 13 s) (* 43 k)) 490))])))))
+
+(defn viewport [book offset width]
+  (concat (map #(vector :row %) (take width (drop offset (:students book))))
+          (map #(vector :col-mean %) (take width (g/assignment-ids book)))))

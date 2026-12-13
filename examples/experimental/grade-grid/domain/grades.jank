@@ -1,0 +1,204 @@
+(ns domain.grades
+  "A sparse grade book (cljn-qt-cpl.5) as inputs plus derived nodes.
+
+   Inputs (the book): students in id order, assignments {id {:name
+   :weight :max}}, sparse raw scores {[s a] raw}, the indices :scored {s
+   #{a}} and :columns {a #{s}}, and a grading :mode per student (:graded
+   or :pass-fail). An edit returns the book and the input nodes it
+   changed, so engines never diff books.
+
+   Derived nodes, each a vector naming its kind and owners:
+     [:grade s a]   round(100 raw / max), clamped to 0..100. Extra
+                    credit above max and a rescore inside one rounding
+                    step change nothing downstream (early cutoff).
+     [:avg s]       weighted mean of s's grades in tenths, or, for a
+                    :pass-fail student, the share of grades >= 50 without
+                    reading any weight: a conditional dependency.
+     [:letter s]    A-F thresholds on avg: most avg changes keep it.
+     [:row s]       [avg letter], what the per-student list shows; reads
+                    avg and letter, so avg is shared.
+     [:col-mean a]  mean grade of a's column in tenths, per-assignment.
+     [:dist]        letter histogram over all students.
+
+   compute evaluates one derived node given get, a function that reads
+   any node (input or derived); engines decide what get does. :cost is a
+   knob: avg and col-mean repeat their arithmetic cost times without
+   changing the value, so an evaluation can be made to cost something.")
+
+;; ------------------------------------------------------------------ book
+
+(def empty-book
+  {:students [] :assignments (sorted-map) :scores {} :scored {} :columns {} :mode {} :names {} :cost 1})
+
+(defn student-row
+  "Index of s in the student list (sorted ids, binary search), or -1."
+  [book s]
+  (let [v (:students book)]
+    (loop [lo 0 hi (dec (count v))]
+      (if (> lo hi)
+        -1
+        (let [mid (quot (+ lo hi) 2) x (nth v mid)]
+          (cond (= x s) mid (< x s) (recur (inc mid) hi) :else (recur lo (dec mid))))))))
+
+(defn assignment-ids [book] (vec (keys (:assignments book))))
+
+(defn input
+  "The value of input node k."
+  [book [kind x y :as k]]
+  (case kind
+    :students (:students book)
+    :assignments (assignment-ids book)
+    :assignment (get-in book [:assignments x])
+    :score (get-in book [:scores [x y]])
+    :scored (get-in book [:scored x] #{})
+    :column (get-in book [:columns x] #{})
+    :mode (get-in book [:mode x])
+    (throw (ex-info "not an input node" {:node k}))))
+
+(def input-kinds #{:students :assignments :assignment :score :scored :column :mode})
+(defn input? [[kind]] (contains? input-kinds kind))
+
+;; ----------------------------------------------------------------- edits
+
+(defn- set-score [book s a raw]
+  (if (some? raw)
+    (-> book (assoc-in [:scores [s a]] raw)
+        (update-in [:scored s] (fnil conj #{}) a)
+        (update-in [:columns a] (fnil conj #{}) s))
+    (-> book (update :scores dissoc [s a])
+        (update-in [:scored s] disj a)
+        (update-in [:columns a] disj s))))
+
+(defn edit
+  "{:book book' :changed #{input nodes} :retired #{[:student s] or
+   [:assignment a]}} for one command:
+     [:score s a raw]       set (raw nil: remove) a score
+     [:weight a w]          an assignment's weight
+     [:mode s m]            :graded or :pass-fail
+     [:add-student s name]  s above every id so far
+     [:remove-student s]
+     [:add-assignment a name weight max]
+     [:remove-assignment a]
+   A command that doesn't apply (unknown student, existing id) returns
+   the book unchanged with nothing changed."
+  [book [op x y z w :as cmd]]
+  (let [student? #(<= 0 (student-row book %))
+        assignment? #(contains? (:assignments book) %)
+        none {:book book :changed #{} :retired #{}}]
+    (case op
+      :score (if (and (student? x) (assignment? y))
+               (let [old (get-in book [:scores [x y]])]
+                 (if (= old z)
+                   none
+                   {:book (set-score book x y z)
+                    :changed (cond-> #{[:score x y]}
+                               (not= (nil? old) (nil? z)) (conj [:scored x] [:column y]))
+                    :retired (if (nil? z) #{[:score x y]} #{})}))
+               none)
+      :weight (if (and (assignment? x) (not= y (get-in book [:assignments x :weight])))
+                {:book (assoc-in book [:assignments x :weight] y) :changed #{[:assignment x]} :retired #{}}
+                none)
+      :mode (if (and (student? x) (not= y (get-in book [:mode x])))
+              {:book (assoc-in book [:mode x] y) :changed #{[:mode x]} :retired #{}}
+              none)
+      :add-student (if (or (student? x) (and (seq (:students book)) (<= x (peek (:students book)))))
+                     none
+                     {:book (-> book (update :students conj x) (assoc-in [:mode x] :graded) (assoc-in [:names x] y)
+                                (assoc-in [:scored x] #{}))
+                      :changed #{[:students] [:mode x] [:scored x]} :retired #{}})
+      :remove-student (if (student? x)
+                        (let [as (get-in book [:scored x])
+                              i (student-row book x)
+                              v (:students book)
+                              b (reduce #(set-score %1 x %2 nil) book as)]
+                          {:book (-> b (assoc :students (into (subvec v 0 i) (subvec v (inc i))))
+                                     (update :mode dissoc x) (update :names dissoc x) (update :scored dissoc x))
+                           :changed (into #{[:students] [:mode x] [:scored x]}
+                                          (mapcat (fn [a] [[:score x a] [:column a]]) as))
+                           :retired #{[:student x]}})
+                        none)
+      :add-assignment (if (assignment? x)
+                        none
+                        {:book (-> book (assoc-in [:assignments x] {:name y :weight z :max w})
+                                   (assoc-in [:columns x] #{}))
+                         :changed #{[:assignments] [:assignment x] [:column x]} :retired #{}})
+      :remove-assignment (if (assignment? x)
+                           (let [ss (get-in book [:columns x])
+                                 b (reduce #(set-score %1 %2 x nil) book ss)]
+                             {:book (-> b (update :assignments dissoc x) (update :columns dissoc x))
+                              :changed (into #{[:assignments] [:assignment x] [:column x]}
+                                             (mapcat (fn [s] [[:score s x] [:scored s]]) ss))
+                              :retired #{[:assignment x]}})
+                           none))))
+
+(defn retired?
+  "Does derived node n belong to a retired student or assignment?"
+  [retired [kind x y]]
+  (and (seq retired)
+       (case kind
+         :grade (or (contains? retired [:score x y]) (contains? retired [:student x]) (contains? retired [:assignment y]))
+         (:avg :letter :row) (contains? retired [:student x])
+         :col-mean (contains? retired [:assignment x])
+         false)))
+
+;; ------------------------------------------------------------- formulas
+
+(defn- burn
+  "Repeat a little arithmetic cost - 1 times; x is returned unchanged."
+  [cost x]
+  (loop [i 1 acc 0]
+    (if (< i cost) (recur (inc i) (+ acc (mod (* i 7919) 104729))) (if (neg? acc) acc x))))
+
+(defn- tenths [num den] (if (zero? den) nil (quot (+ (* 20 num) den) (* 2 den))))
+
+(def thresholds [[900 "A"] [800 "B"] [700 "C"] [600 "D"]])
+
+(defn letter-of [avg]
+  (if (nil? avg) "-" (or (some (fn [[t l]] (when (>= avg t) l)) thresholds) "F")))
+
+(def rank
+  "Every derived node reads only nodes of lower rank (inputs are 0)."
+  {:grade 1 :avg 2 :col-mean 2 :letter 3 :row 4 :dist 4})
+
+(defn compute
+  "The value of derived node n, reading other nodes through get."
+  [cost get [kind x y :as n]]
+  (case kind
+    :grade (let [raw (get [:score x y]) {mx :max} (get [:assignment y])]
+             (when (some? raw) (max 0 (min 100 (quot (+ (* 200 raw) mx) (* 2 mx))))))
+    :avg (let [mode (get [:mode x]) as (sort (get [:scored x]))]
+           (burn cost
+                 (if (= :pass-fail mode)
+                   (let [gs (mapv #(get [:grade x %]) as)]
+                     (tenths (* 100 (count (filter #(>= % 50) gs))) (count gs)))
+                   (let [ws (mapv #(:weight (get [:assignment %])) as)
+                         gs (mapv #(get [:grade x %]) as)]
+                     (tenths (reduce + (map * ws gs)) (reduce + ws))))))
+    :letter (letter-of (get [:avg x]))
+    :row [(get [:avg x]) (get [:letter x])]
+    :col-mean (let [ss (sort (get [:column x]))
+                    gs (mapv #(get [:grade % x]) ss)]
+                (burn cost (tenths (reduce + gs) (count gs))))
+    :dist (frequencies (map #(get [:letter %]) (get [:students])))))
+
+(defn fresh
+  "Full recomputation of node n from book alone, sharing within the call
+   (memo is an atom of computed values)."
+  ([book n] (fresh book n (atom {})))
+  ([book n memo]
+   (if (input? n)
+     (input book n)
+     (if-let [[_ v] (find @memo n)]
+       v
+       (let [v (compute (:cost book) #(fresh book % memo) n)]
+         (swap! memo assoc n v)
+         v)))))
+
+(defn outputs
+  "Every output node of book: rows, column means and the distribution."
+  [book]
+  (concat (map #(vector :row %) (:students book))
+          (map #(vector :col-mean %) (assignment-ids book))
+          [[:dist]]))
+
+(defn owner [[kind x y]] (case kind (:avg :letter :row) [:student x] :col-mean [:assignment x] nil))

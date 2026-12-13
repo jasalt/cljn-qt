@@ -1,0 +1,72 @@
+(ns domain.engine
+  "Example-local full, eager and viewport-driven projection engines.
+   A memo holds one value and the direct reads that produced it. A reverse
+   index propagates dirtiness, not values. Branch changes replace edges."
+  (:require [domain.grades :as g]))
+
+(defn start [book policy]
+  {:book book :policy policy :memo {} :users {} :dirty #{} :counts {}})
+
+(defn- count! [st k] (swap! st update-in [:counts k] (fnil inc 0)))
+
+(defn- unlink [users dep n]
+  (let [left (disj (users dep) n)]
+    (if (seq left) (assoc users dep left) (dissoc users dep))))
+
+(defn demand! [st n]
+  (let [{:keys [book memo dirty]} @st]
+    (if (g/input? n)
+      (g/input book n)
+      (let [{:keys [value deps] :as old} (memo n)]
+        (if (and old (not (dirty n))) value
+          (if (and old (every? (fn [[d v]]
+                                  ;; A retired derived dependency no longer has a memo.
+                                  ;; Recompute the branch instead of resurrecting it.
+                                  (and (or (g/input? d) (contains? (:memo @st) d))
+                                       (= v (demand! st d)))) deps))
+            (do (count! st :verified) (swap! st update :dirty disj n) value)
+            (let [reads (atom {})
+                  read-node (fn [d] (let [v (demand! st d)] (swap! reads assoc d v) v))
+                  v (g/compute (:cost book) read-node n)]
+              (count! st :evaluated)
+              (swap! st (fn [s] (-> s
+                                    (update :users (fn [users]
+                                                     (reduce #(update %1 %2 (fnil conj #{}) n)
+                                                             (reduce #(unlink %1 %2 n) users (keys deps))
+                                                             (keys @reads))))
+                                    (assoc-in [:memo n] {:value v :deps @reads})
+                                    (update :dirty disj n))))
+              v)))))))
+
+(defn materialize! [st] (doseq [n (g/outputs (:book @st))] (demand! st n)))
+
+(defn open [book policy]
+  (let [st (atom (start book policy))]
+    (when (not= policy :pull) (materialize! st)) st))
+
+(defn- affected [users changed]
+  (loop [todo (vec changed) seen #{}]
+    (if (empty? todo) seen
+      (let [new (remove seen (users (peek todo)))]
+        (recur (into (pop todo) new) (into seen new))))))
+
+(defn edit! [st cmd]
+  (let [{:keys [book policy users]} @st
+        {b :book :keys [changed retired]} (g/edit book cmd)]
+    (when (seq changed)
+      (if (= :full policy)
+        (do (swap! st assoc :book b :memo {} :users {} :dirty #{}) (materialize! st))
+        (let [dirty (affected users changed)
+              gone (filter #(g/retired? retired %) dirty)]
+          (swap! st assoc :book b)
+          (swap! st update :dirty into dirty)
+          (doseq [n gone]
+            (let [deps (get-in @st [:memo n :deps])]
+              (swap! st (fn [s] (-> s (update :memo dissoc n) (update :dirty disj n)
+                                    (update :users #(reduce (fn [u d] (unlink u d n)) (dissoc % n) (keys deps))))))))
+          (when (= :eager policy)
+            (doseq [n (:dirty @st)] (demand! st n))
+            ;; Newly added outputs have no old dependencies to invalidate.
+            (case (first cmd)
+              :add-student (demand! st [:row (second cmd)])
+              :add-assignment (demand! st [:col-mean (second cmd)]) nil)))))))

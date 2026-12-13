@@ -1,0 +1,28 @@
+(ns checks.engines (:require [domain.grades :as g] [domain.engine :as e] [domain.workload :as w]))
+
+(def commands [[:score 0 0 1001] [:score 0 0 1010] [:mode 1 :pass-fail] [:weight 1 4]
+               [:score 1 1 310] [:mode 1 :graded] [:score 2 3 nil] [:remove-student 2]
+               [:add-student 31 "New"] [:score 31 1 700] [:remove-assignment 1]
+               [:add-assignment 1 "Replacement" 5 400] [:score 31 1 180]])
+
+(defn -main [& _]
+  (let [book (w/book 30 8 4)]
+    (doseq [policy [:full :eager :pull]]
+      (let [st (e/open book policy)]
+        (doseq [cmd commands]
+          (e/edit! st cmd)
+          (let [b (:book @st) memo (atom {})]
+            (doseq [n (g/outputs b)]
+              (assert (= (g/fresh b n memo) (e/demand! st n)) (pr-str [policy cmd n])))
+            (assert (= (set (keys @memo)) (set (keys (:memo @st)))) (pr-str [policy cmd :stale-entries]))))))
+    (let [st (e/open book :pull)]
+      (assert (= [579 "F"] (e/demand! st [:row 0])))
+      (assert (= 7 (get-in @st [:counts :evaluated])) "four grades, one shared avg, letter, row")
+      (e/edit! st [:score 0 0 511])
+      (e/demand! st [:row 0])
+      (assert (= {:evaluated 8 :verified 3} (:counts @st)) "rounded grade cuts off avg and both dependents")
+      (let [before (:counts @st)]
+        (e/edit! st [:score 20 4 200])
+        (e/demand! st [:row 0])
+        (assert (= before (:counts @st)) "hidden row stays unevaluated"))))
+  (println "Grade grid: engines agree after structural and sparse edits"))
