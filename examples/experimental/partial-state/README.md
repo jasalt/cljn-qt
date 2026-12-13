@@ -2,7 +2,7 @@
 
 Beads `cljn-qt-cpl.3`, after Matsuda, Nguyen & Wang, *Lenses for Partially-Specified States* (2026, [arXiv:2601.04573](https://arxiv.org/abs/2601.04573)).
 
-## The question
+## Question
 
 Two filtered, editable views of one task list are open at once. The question has three parts:
 - Can both views submit explicit update intentions against one immutable source?
@@ -10,6 +10,8 @@ Two filtered, editable views of one task list are open at once. The question has
 - Can both views then be refreshed with valid Qt model notifications?
 
 This is outside 7GUIs: CRUD has one view and applies each command immediately, so simultaneous edits to several projections never occur. The example isn't a lens framework either. It uses no `dup`, no `filter` lens and no partial orders, only maps and functions.
+
+## Run
 
 ```sh
 devenv shell
@@ -28,7 +30,9 @@ examples/experimental/partial-state/run checks               # both
 | [`checks.tasks`](checks/tasks.jank) | 198 | offscreen Qt check |
 | [`support.user`](support/user.jank) | 43 | input helpers, a local copy of a subset of `examples/7guis/checks/user.jank` |
 
-## Schemas
+## Design
+
+### Schemas
 
 **Source.** A sorted map `id → {:id :name :done :due-day :note}`, displayed in ascending id. `today` is day 1. The initial source has the paper's three tasks plus task 5 (done, due day 0), which neither view shows. Every task has a `:note`.
 
@@ -38,7 +42,7 @@ examples/experimental/partial-state/run checks               # both
 - Inserts are new tasks.
 - Updates change `:name`, `:done` or `:due-day` of an existing task. Completion is `{:done true}` and postponement is `{:due-day d}`: both are updates and never deletes, even though each removes the task from one view.
 
-## Policies
+### Policies
 
 **Within one view** (`then`), a later action replaces an earlier one:
 - A second rename of the same task replaces the first.
@@ -70,7 +74,7 @@ examples/experimental/partial-state/run checks               # both
 - A selected row that leaves its panel's preview is deselected.
 - New ids come from one shared counter, so two panels' inserts can't collide by accident.
 
-## Worked batches
+### Worked batches
 
 **Simultaneous (§2.3).** Ongoing adds "Buy egg" (id 6, due today). Today deletes 2 and renames 3 to "Stretch".
 - Before the batch, Ongoing shows `1 3 6` with "Jog", and Today shows `3` as "Stretch".
@@ -83,7 +87,9 @@ examples/experimental/partial-state/run checks               # both
 - The source is identical, both pending intentions and selections are kept, and there are no model notifications.
 - After Discard in Today, the batch applies "Run" and "Buy egg".
 
-## Explicit intentions against the two baselines
+## Result
+
+### Explicit intentions against the two baselines
 
 | Scenario | Explicit intentions | Sequential commands | Diff of projected states |
 |---|---|---|---|
@@ -95,7 +101,7 @@ examples/experimental/partial-state/run checks               # both
 
 `diff` infers an intention from a view's rows before and after, as a state-based `put` would; its intentions then go through the same merge. It turns a row that left the view into a delete. That is the paper's §2.4 ambiguity, and the checks show it losing task 3. Sequential commands keep that distinction, but they resolve conflicts by arrival order without telling either user.
 
-## Results
+### Checks
 
 **Pure checks** (`checks.intentions`):
 - The paper batch, with every request preserved in the source and in each view (`source-preserves?`, `view-preserves?`, the paper's w ≤ v′ read on rows).
@@ -123,12 +129,12 @@ examples/experimental/partial-state/run checks               # both
 - an Apply that submits each view on its own. In Qt, Ongoing's insert and "Run" reached the source before Today's conflict, and the source ended with "Stretch";
 - a list update that skips rows entering its filter.
 
-## Observations and limits
+## Decision
 
-- **Notifications are relative to the preview.** Since each panel shows its own pending edits, a batch only notifies a panel about the *other* panel's accepted edits. A design without previews (rows change only on Apply) would notify both panels of everything. It would also make pending edits invisible, so the user couldn't see what they are about to submit.
-- **Most of the code is policy, not mechanism.** The merge is about 30 lines. Conflict reporting, validation and within-view sequencing make up the rest of `domain.intentions`. No lens abstraction would have shortened it at this size. The UI needed pending-intention state, previews, Discard and a log, which is real complexity compared with immediate CRUD commands. It pays off only when two people (or two panes) edit truly at once.
-- Not covered:
-  - Batching is synchronous and local: no CRDT, replicas or network semantics.
-  - There is no general partial-state lens, no `dup`/`filter` composition, and no incremental view maintenance; previews are recomputed from the source on every action.
-  - There is no undo.
-  - A conflict is resolved by the user (Discard, then re-enter). There is no per-conflict resolution UI.
+Most of the code is policy, not mechanism. The merge is about 30 lines; conflict reporting, validation and within-view sequencing make up the rest. No lens abstraction would shorten it at this size. Previews, pending intentions, Discard and a log are real UI complexity compared with immediate CRUD commands, and they pay off only when two people or panes really edit at once. A batch notifies each panel only about the *other* panel's accepted edits, because each panel already shows its own.
+
+## Limits
+
+- Batching is synchronous and local: no CRDT, replicas or network.
+- No general partial-state lens, no `dup`/`filter` composition, no incremental view maintenance; previews are recomputed on every action.
+- No undo, and no per-conflict resolution UI (Discard, then re-enter).

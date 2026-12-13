@@ -1,6 +1,12 @@
 # Read-only replay pilot
 
-A fault's trace replayed before and after its fix, with the first changed observation and both observations of any step (beads `cljn-qt-cpl.4`). Its fault corpus comes from 7GUIs: Circle Drawer, CRUD, Cells and Flight mutants replayed through the 7GUIs domains and windows. The `run` script therefore puts `examples/7guis` on the module path instead of copying about 1,700 lines of tasks and checks.
+Beads `cljn-qt-cpl.4`; rationale in [suggestions §4](../suggestions.md).
+
+## Question
+
+A fault's trace is replayed before and after its fix. Does a viewer showing the first changed observation find a fault faster than the existing check reports plus the REPL?
+
+## Run
 
 ```sh
 devenv shell
@@ -8,33 +14,25 @@ examples/experimental/replay/run replay.viewer
 examples/experimental/replay/run checks          # offscreen
 ```
 
-The [editable gesture workbench](../workbench/README.md) is the follow-up, with its own copy of `support.replay`.
+The fault corpus replays the 7GUIs tasks, so `run` puts `examples/7guis` on the module path rather than copying them.
 
-Beads `cljn-qt-cpl.4`; [suggested supplemental examples §4](../suggestions.md). [`support.replay`](support/replay.jank) (63 lines) replays one trace through two systems, before and after a fix. Each run gives one observation per command, and the comparison reports the first changed observation. Filters by command and observation key are views over the compared rows: the recorders aren't changed, and filtering never replays. [`support.replay-faults`](support/replay_faults.jank) (165 lines) holds 10 faults the checks already catch:
-- the six Circle Drawer command mutants (bounded undo and Escape-commits-preview get their own short traces, since the prefix doesn't reach them);
-- two CRUD notification mutants, replayed through `mounted.crud` windows;
-- the `cells-pull` shallow-dirty control;
-- a Flight reply applied without its request number.
+Code: [`support.replay`](support/replay.jank) (63 lines) replays one trace through two systems and reports the first changed observation; filters are views and never replay. [`support.replay-faults`](support/replay_faults.jank) holds 10 faults that the checks already catch: six Circle Drawer mutants, two CRUD notification mutants, the Cells shallow-dirty control and a stale Flight reply. [`replay.viewer`](replay/viewer.jank) (104 lines) shows the marked rows and both observations of the selected one. [`checks.replay`](checks/replay.jank) checks that every fault diverges where recorded, that fixed against fixed never diverges, and that filters keep trace indices.
 
-[`replay.viewer`](replay/viewer.jank) (104 lines) shows the rows with changes marked, the first changed observation and both observations of the selected row. [`checks.replay`](checks/replay.jank) checks the comparison:
-- every fault diverges, first at its recorded observation;
-- fixed against fixed never diverges, and the Qt CRUD runs included replay identically twice;
-- filters keep trace indices and never replay.
+## Result
 
-**Predicted first divergence against observed.** Each fault's first divergent observation was written down from the mutant's code before anything was replayed (`:predicted`). For 6 of 10 the prediction was exact. One had the right step but the wrong keys, and three were wrong:
-- every slider move commits: predicted at the second preview, but the first already commits;
-- undo forgets redo: predicted at the undo during a drag, which is refused;
-- shallow dirty: predicted at a direct user, but the stale cell was two levels down.
+Each first divergence was predicted from the mutant's code before replay. Predictions were exact for 6 of 10, had the right step but wrong keys for 1, and were wrong for 3. Knowing the code doesn't give the answer.
 
-The recorded value is the observed one.
+| 10 faults, seeded order | Correct first divergence | Steps |
+|---|---|---|
+| Existing check reports + REPL | 7 | 41 |
+| Viewer | 10 | 10 |
 
-**Viewer against the existing reports (logs + REPL).** The 10 faults were presented in a seeded random order. For logs, "steps" counts running the check, plus, when the check's report isn't the first changed observation, replaying both systems and reading rows up to it.
+The law checks report the first *state* where a violating command can be built, which precedes the first divergence a replay can show. Both answers are useful, but they're different answers.
 
-| | correct first divergence | steps (sum) | wrong reports |
-|---|---|---|---|
-| Existing check reports | 7 of 10 | 41 | bounded undo: the restoration law reports step 4, observation 8; undo forgets redo: the law reports step 0, observation 9; stale reply: the Flight check asserts on a scripted state, no step |
-| Viewer | 10 of 10 | 10 | — |
+## Decision
 
-The law checks report the first *state* where a violating command can be constructed, which precedes the first divergence a replay can show. Both answers are useful, but they are different answers.
+Keep `support.replay` and the check, and leave the viewer as is. The win comes from `first-divergence`, and calling it from the REPL gives the same answer in one step. The before/after comparison beats the logs, not the window. The [workbench](../workbench/README.md) is the follow-up.
 
-**Decision: keep `support.replay` and the check; leave the viewer as is, and keep the workbench parked.** The viewer's 10/10 comes from `support.replay/first-divergence`. Calling the same function from the REPL gives the same answer in one step. So what beats the logs is the before/after comparison, not the window. Timings are machine time (1–1,500 ms per fault, dominated by Qt CRUD windows) and say nothing about people. No person debugged with either method, so the planned human measurement of steps and time is still open. It needs participants who don't know the faults, and the predictions above show that knowing the code doesn't give the answer. Not attempted: source editing, patch reconciliation, live revisions, effect or constraint panels.
+## Limits
+
+Timings are machine time, not people. A human study needs participants who don't know the faults. Not attempted: source editing, patch reconciliation, live revisions.

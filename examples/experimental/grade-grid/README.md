@@ -1,23 +1,38 @@
-# Sparse grade book (cljn-qt-cpl.5)
+# Sparse grade book
 
-Inside `devenv shell`, use `examples/experimental/grade-grid/run reactive.grid` to page through student averages and compare the first 16 assignment means. Rescore toggles the first visible student's score on one assignment. `run checks` exercises the three computation policies and reads both projections through Qt after an edit and page change.
+Beads `cljn-qt-cpl.5`.
 
-The workload has 2,000 students × 1,000 assignments but only 8,000 scores. It maintains membership indices on both axes. Derived nodes share rounded, clamped grades; pass/fail averages stop reading assignment weights. The cost knob increases arithmetic per average without changing results. The engine check compares every output to a fresh memoized traversal after score, weight and mode edits, deletions, and insertion (including assignment-id reuse). A rounding-only edit reevaluates one grade and verifies three downstream nodes without running their formulas.
+## Question
 
-## Measurement
+The grade book has 2,000 students × 1,000 assignments but only 8,000 scores, shown through a small viewport. Which computation policy keeps derived averages cheap: full recomputation, eager incremental, or demand-driven pull?
 
-In the devenv shell, run each policy in a fresh JIT process:
+## Run
 
 ```sh
+devenv shell
+examples/experimental/grade-grid/run reactive.grid     # page through averages; Rescore edits one score
+examples/experimental/grade-grid/run checks            # offscreen
 for p in full eager pull; do GRADE_POLICY=$p examples/experimental/grade-grid/run bench.grades; done
 ```
 
-Nine sparse edits to student 0, each followed by demands for 16 students and 16 columns; warmed viewport, cost 32. Counts exclude startup. Peak RSS includes runtime, compiler and startup, not just live data. Cache cardinalities complement it.
+## Result
 
-| policy | edit + demands ms, Q1 / median / Q3 | evaluations / verifications | retained values / dependency edges | process peak KiB |
+The engine keeps membership indices on both axes. Derived nodes share rounded, clamped grades, and pass/fail averages stop reading weights. The check compares every output to a fresh memoized traversal after score, weight and mode edits, deletions and inserts (including id reuse). A rounding-only edit re-evaluates one grade and verifies three downstream nodes without running them.
+
+Nine sparse edits to one student, each followed by demands for 16 students and 16 columns (warmed, cost knob 32). Each policy ran in a fresh process:
+
+| Policy | Median ms (Q1–Q3) | Evaluations / verifications | Retained values / edges | Peak RSS KiB |
 |---|---:|---:|---:|---:|
-| full | 115.62 / 116.74 / 123.48 | 135009 / 0 | 15001 / 0 | 451808 |
-| eager | 4.14 / 4.22 / 4.46 | 25 / 29 | 15001 / 53001 | 464756 |
-| pull | 0.11 / 0.18 / 0.18 | 25 / 20 | 198 / 620 | 419348 |
+| full | 116.7 (115.6–123.5) | 135009 / 0 | 15001 / 0 | 451808 |
+| eager | 4.22 (4.14–4.46) | 25 / 29 | 15001 / 53001 | 464756 |
+| pull | 0.18 (0.11–0.18) | 25 / 20 | 198 / 620 | 419348 |
 
-Qt reads were measured separately: the offscreen check observed five display-role requests across two row/column pairs and the first student on the next page. This isn't a paint-throughput benchmark. At this scale full recomputation is outside the incremental policies' timing ranges. For this viewport, pull retains fewer values and avoids verifying the unobserved histogram. These runs do not establish that historical caching, parallelism or native lowering would help.
+Over an edit and a page change, Qt asked for five display-role values.
+
+## Decision
+
+At this scale, full recomputation is far outside both incremental policies. Pull also retains far fewer values and skips the unobserved histogram.
+
+## Limits
+
+This is not a paint-throughput benchmark. Peak RSS includes runtime and compiler. Nothing here shows that historical caching, parallelism or native lowering would help.
