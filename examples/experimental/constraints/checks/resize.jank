@@ -6,7 +6,7 @@
    unrelated valueChanged listener as the observer."
   (:require [domain.constraints :as k] [domain.resize :as r] [handles.resize :as h] [mounted.resize :as m]
             [cljn-qt.ui :as ui]
-            [support.trace :as tr] [checks.user :as u] [cljn-qt.core :as qt]))
+            [support.trace :as tr] [support.user :as su] [cljn-qt.test :as u] [cljn-qt.core :as qt]))
 
 ;; --- domain -----------------------------------------------------------------
 
@@ -150,7 +150,7 @@
         vals #(mapv (fn [n] (value (ui/root mount) n)) %)]
     (qt/on! (u/find! win "absolute-height") :value-changed #(swap! seen conj %))
     (add-watch state ::count (fn [_ _ _ _] (swap! edits inc)))
-    (u/steps! 20
+    (su/steps! 20
       [#(spin! win "absolute-width" 320)
        (fn [])
        #(do (swap! r assoc :values (vals ["relative-width" "relative-height" "absolute-width" "absolute-height"])
@@ -167,7 +167,7 @@
   (doseq [f [false true]] (check-planner f))
   (check-traces)
   (check-fudging)
-  (u/run-check! "Resize: constraints and provenance"
+  (su/run-check! "Resize: constraints and provenance"
     (fn [done]
       (let [runs (into {} (map (fn [m] [m (gui-run m)])) [:naive :quiet :provenance])]
         (doseq [[m r] runs] (println "  " m (pr-str r)))

@@ -22,7 +22,7 @@
    picking."
   (:require [domain.agenda :as a] [domain.agenda-view :as v]
             [reactive.agenda-fragments :as r]
-            [support.trace :as tr] [checks.user :as u] [cljn-qt.core :as qt])
+            [support.trace :as tr] [support.user :as su] [cljn-qt.test :as u] [cljn-qt.core :as qt])
   (:include "QImage" "cljn_qt/kernel.hpp"))
 
 (cpp/raw "#ifndef SEVENGUIS_CHECKS_AGENDA_FRAGMENTS
@@ -315,5 +315,5 @@ inline jank::runtime::object_ref pixel(long long id, int x, int y) {
   (pure-policy!)
   (traces!)
   (controls!)
-  (u/run-check! "Agenda: identified fragments"
+  (su/run-check! "Agenda: identified fragments"
     (fn [done] (gui!) (done))))
