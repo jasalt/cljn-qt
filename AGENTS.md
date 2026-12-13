@@ -8,6 +8,8 @@ Do not refer anything "hand-written" or other way in which can be mixed up as co
 
 Never report anything upstream (no issues, PRs or comments on ClojureNative or other external projects). Bugs found go only as local drafts in `docs/clojurenative-issues.md`.
 
+GitHub issues of this repository are sunset (archived in `docs/github-issues/`). Track tasks only in beads (`bd`); don't open or comment on GitHub issues.
+
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:1105d646 -->
 ## Beads Issue Tracker
 

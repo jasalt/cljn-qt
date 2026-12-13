@@ -1,3 +1,5 @@
+> **Tracked in beads:** epic `cljn-qt-cpl` (children `.1`–`.8`; parked ones deferred with their gates). This document keeps the rationale; status lives in `bd`.
+
 The most valuable new examples are ones that introduce a **new experimental variable** missing from 7GUIs: overlapping asynchronous work, multiple editable projections, rich graphical identity, debugging across revisions, or enough scale to make incremental/native designs measurable.
 
 Another Counter, Timer, or binding variant would add little.
