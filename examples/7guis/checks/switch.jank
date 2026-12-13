@@ -6,7 +6,11 @@
    ChimpCheck shape \"the script preserves P\": the hidden counter's
    widgets are destroyed under every policy, and P(count) holds after
    switching back. Also: history's state is one number per counter, not
-   a log, and duplicate gives two counters that diverge."
+   a log, and duplicate gives two counters that diverge.
+   support.trace/preserves also runs over a seeded 40-event domain run,
+   counting states where switching out and back (with or without clicks
+   in between) changes A's count. Domain only: the GUIs run Czaplicki's
+   fixed script, not the seeded run."
   (:require [domain.switch :as s] [mounted.switch :as m] [handles.switch :as h]
             [checks.user :as u] [support.trace :as tr] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 

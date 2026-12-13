@@ -39,6 +39,12 @@
 ;; applied the move. The cancel law requires Escape and leave to restore
 ;; the recorded circles exactly.
 
+;; Interrupts (ChimpCheck's *>>, #1): every trace also runs with Escape or
+;; leave inserted after about one command in four, through the laws, the
+;; mode comparison and all four GUI systems. The interrupt law requires
+;; both to preserve the recorded history in every state. Only those two
+;; interrupts, at a uniform rate; see support.circle-laws/interrupts.
+
 ;; ---------------------------------------------------------------- oracle
 ;; The laws are in support.circle-laws, shared with live.circles.r2.
 

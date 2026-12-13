@@ -46,7 +46,10 @@
    After each command, one time in every (chosen by seed), one of
    interrupts follows it. The commands themselves are kept in order, so
    the result still reaches what trace reached, now interrupted; shrink
-   can drop the inserted interrupts like any other command."
+   can drop the inserted interrupts like any other command.
+   Limitation: the rate is uniform. Nothing biases interrupts towards
+   states mid-interaction, where they matter most; a law that tries every
+   interrupt at every state (as support.circle-laws does) covers that."
   [seed trace interrupts every]
   (loop [x (next-seed seed) [c & more :as cs] (seq trace) out []]
     (if-not cs
@@ -59,7 +62,10 @@
 (defn preserves
   "ChimpCheck's G preserves P, at one state: nil when (p s) = (p (g s)),
    else [label (p s) (p (g s))]. A failure value, so it composes with
-   other laws in a cond or some."
+   other laws in a cond or some.
+   Limitation: one state per call. Running it over a trace is the
+   caller's loop (checks.switch, support.circle-laws); there is no
+   trace-level combinator, as two users don't need one."
   [label p g s]
   (let [before (p s) after (p (g s))]
     (when (not= before after) [label before after])))

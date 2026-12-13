@@ -30,7 +30,11 @@
 
 (def interrupts
   "Desktop interrupts (ChimpCheck's *>>): Escape and the pointer leaving
-   the canvas. Either can arrive in any state."
+   the canvas. Either can arrive in any state. Not included: focus loss
+   (the canvas doesn't react to it, so it would be a no-op) and
+   close/reopen (a new window starts from a fresh history, so the only
+   property would be that nothing persists; window destruction is
+   covered by the effect checks)."
   [[:cancel] [:leave]])
 
 (defn restoration
