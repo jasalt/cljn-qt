@@ -224,10 +224,9 @@ conversion's checking matters.
 `(cpp/new cpp/QToolBar)` returns memory from Boehm's heap
 (`GC_is_heap_ptr` is true). Freeing it with `cpp/delete` works, but anything
 Qt owns is freed with plain `delete`: parented children, `deleteLater`,
-`qt/destroy!`. That aborts with `free(): invalid size`. Create Qt objects
-that Qt will own in C++ instead (`cpp/raw` with
-`inline long long make() { return jqt::id_of(new QToolBar); }`), or use
-`qt/make`.
+`qt/destroy!`. That aborts with `free(): invalid size`. Construct objects
+that Qt will own with `native/defctor` and `native/make`, which allocate
+with C++ `new` on the GUI thread, or use `qt/make`.
 
 ## Enums need one `convert<T>` specialization each
 

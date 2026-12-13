@@ -24,7 +24,7 @@ Policies: **latest only**, where an edit abandons other queries and only a newer
 |---|---|---|
 | [`search.direct`](search/direct.jank) | 23 | never: `task/start!` per request; the domain drops stale replies |
 | [`search.latest`](search/latest.jank) | 25 | one `task/latest` slot; `run!` cancels the previous task |
-| [`search.effects`](search/effects.jank) | 42 | `support.effects` derives debounce and searches; an abandoned request stops its task |
+| [`search.effects`](search/effects.jank) | 41 | `support.effects` derives debounce and searches; an abandoned request stops its task |
 
 ## Result
 

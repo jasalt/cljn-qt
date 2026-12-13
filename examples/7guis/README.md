@@ -37,7 +37,7 @@ The runner uses JIT and adds this directory to the module path; it doesn't affec
 | [`live/`](live) | Live-revision hosts for Timer and Circle Drawer, with their revisions. |
 | [`support/`](support) | Shared by styles so no style imports another: steady clock, owned effect runner, table model, trace generation and shrinking, Circle Drawer laws. |
 | [`bench/`](bench) | Measurements run by hand: Cells edit cost and memo policy. |
-| [`checks/`](checks) | Offscreen checks. [`checks.user`](checks/user.jank) re-exports [`cljn-qt.test`](../../docs/qt-api/test.md) and adds the item-model tester. |
+| [`checks/`](checks) | Offscreen checks. [`checks.user`](checks/user.jank) re-exports [`cljn-qt.test`](../../docs/qt-api/test.md) and [`cljn-qt.model-tester`](../../docs/qt-api/test.md#item-model-contract-cljn-qtmodel-tester). |
 
 | Task | `handles/` | `mounted/` | Variants |
 |---|---|---|---|
@@ -80,13 +80,14 @@ Added or fixed in the library because a task needed it:
 | Repopulating a list needed `blockSignals` around several native calls. | `(qt/quietly id f)` (`cljn-qt-sas.2`). |
 | Starting a `QTimer` needed `native/with`: reflection reached properties and signals, not slots. | `qt/invoke!` for public slots and `Q_INVOKABLE`s (`cljn-qt-sas.1`). |
 | Every check reimplemented user input. | [`cljn-qt.test`](../../docs/qt-api/test.md) (`cljn-qt-sas.3`). |
+| Four checks copied a C++ helper to sample rendered pixels, and two copied the item-model tester. | `t/pixel` and [`cljn-qt.model-tester`](../../docs/qt-api/test.md#item-model-contract-cljn-qtmodel-tester). |
 | Event maps cost about 0.3 ms per event, against about 3 µs of Circle Drawer domain work ([handler cost](notes/effects.md#handler-cost-on-high-frequency-input)). | Cached type and key keywords: a no-op handler costs about 7 µs (`cljn-qt-sas.4`). |
 | A `qt/later!` still pending when the loop stopped crashed at exit ([owned effects](notes/effects.md#owned-effects)). | Delayed jobs use a self-deleting, unparented `QTimer`. |
 | CRUD needed to move rows, not reset the model (#4). | `model/move!`. |
 
 Open gaps, each waiting for a second user:
 
-- **Tables.** `QTableWidgetItem` isn't a `QObject`, so Cells needs about 20 lines of C++ for cell text. A table model avoids items: the example-local [`support.table-model`](support/table_model.jank) (about 60 lines) is enough for `pull.cells`, but `cljn-qt.model` is list-only.
+- **Tables.** `QTableWidgetItem` isn't a `QObject`, so Cells reads and writes cell text through the table's model inside `native/with`. A table model avoids items: the example-local [`support.table-model`](support/table_model.jank) (about 60 lines) is enough for `pull.cells`, but `cljn-qt.model` is list-only.
 - **Effects beside a mount.** Mounted Timer and CRUD attach a `QTimer` or model to `ui/root` outside the view. The example-local [`support.effects`](support/effects.jank) makes three lifetimes checkable but doesn't shorten them.
 - **Provenance.** Spin boxes, sliders and check boxes have no user-only signal, and `qt/set-quiet!` hides writes from every listener. Comparing each signal with the rendered value works in mounted views ([constraints](../experimental/constraints/README.md)).
 - **Painting.** No ellipses or fills; Circle Drawer approximates them with polylines.

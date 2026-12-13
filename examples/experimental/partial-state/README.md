@@ -26,9 +26,9 @@ examples/experimental/partial-state/run checks               # both
 | [`domain.tasks`](domain/tasks.jank) | 58 | source, projections |
 | [`domain.intentions`](domain/intentions.jank) | 204 | intentions, merge, validation, atomic submit, preservation predicates, two baselines |
 | [`reactive.tasks`](reactive/tasks.jank) | 184 | pure panel state (`act`, `apply-batch`, `discard`) and the Qt window |
-| [`checks.intentions`](checks/intentions.jank) | 221 | pure checks |
+| [`checks.intentions`](checks/intentions.jank) | 227 | pure checks |
 | [`checks.tasks`](checks/tasks.jank) | 198 | offscreen Qt check |
-| [`support.user`](support/user.jank) | 43 | input helpers, a local copy of a subset of `examples/7guis/checks/user.jank` |
+| [`support.user`](support/user.jank) | 26 | input helpers and the item-model tester (`cljn-qt.model-tester`), a local subset of `examples/7guis/checks/user.jank` |
 
 ## Design
 
