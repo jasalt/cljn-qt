@@ -1,7 +1,7 @@
 (ns support.circle-laws
   "Interacto's command properties for Circle Drawer (#1), as pure
    functions over domain.circles histories: blocked, cannot-do, can-do,
-   undo/redo and do. checks.circles-commands documents and runs them over
+   undo/redo, do and cancel. checks.circles-commands documents and runs them over
    seeded traces; live.circles.r2 runs them on a migrated copy before an
    upgrade (#6)."
   (:require [domain.circles :as c] [reactive.circles :as r]))
@@ -22,7 +22,9 @@
      (:preview :finish) (if (:preview h) [:ok (fold h cmd)] [:blocked h])
      [:ok (fold h cmd)])))
 
-(defn- committed [h] (select-keys h [:past :present :future]))
+;; History as recorded, so a continuous drag (domain.circles) applying
+;; moves to :present doesn't count as a commit until release.
+(def ^:private committed c/committed)
 
 (def ^:private committing #{:press :release :finish})
 
@@ -34,7 +36,7 @@
         undo #(fold % [:undo])
         redo #(fold % [:redo])
         [_ h'] (step fold h cmd)
-        changed? (not= (:present h') (:present h))]
+        changed? (not= (:present (committed h')) (:present (committed h)))]
     (cond
       (and (busy? h) (or (c/can-undo? h) (c/can-redo? h)))
       [:blocked-offered (select-keys h [:preview :drag])]
@@ -49,11 +51,16 @@
       (and (c/can-undo? h) (not= C (committed (redo (undo h))))) [:redo-after-undo]
       (and (c/can-redo? h) (not= C (committed (undo (redo h))))) [:undo-after-redo]
       (#{:undo :redo} (first cmd)) nil
+      ;; Cancel: Escape or leaving mid-drag shows exactly the recorded
+      ;; circles again (pre-drag positions) and leaves history alone.
+      (and (:drag h) (#{:cancel :leave} (first cmd))
+           (or (not= C (committed h')) (not= (:present C) (c/circles h')) (not= (:present C) (:present h'))))
+      [:cancel-restores (first cmd)]
       (and changed? (not (committing (first cmd)))) [:commit-by (first cmd)]
-      (and changed? (not= (committed h') {:past (conj (:past h) (:present h)) :present (:present h')
+      (and changed? (not= (committed h') {:past (conj (:past h) (:present C)) :present (:present h')
                                           :future []}))
       [:do-effect]
-      (and (not changed?) (not= (select-keys h' [:past :future]) (select-keys h [:past :future])))
+      (and (not changed?) (not= (dissoc (committed h') :present) (dissoc (committed h) :present)))
       [:history-without-change]
       (and changed? (not= C (assoc (committed (undo h')) :future (:future h))))
       [:undo-after-do]
@@ -61,9 +68,10 @@
 
 (defn check-laws
   "nil, or {:step i :command cmd :law law} for the first violation."
-  [fold trace]
-  (loop [h c/initial [cmd & more :as cmds] (seq trace) i 0]
+  ([fold trace] (check-laws fold c/initial trace))
+  ([fold initial trace]
+  (loop [h initial [cmd & more :as cmds] (seq trace) i 0]
     (when cmds
       (if-let [v (violation fold h cmd)]
         {:step i :command cmd :law v}
-        (recur (second (step fold h cmd)) more (inc i))))))
+        (recur (second (step fold h cmd)) more (inc i)))))))

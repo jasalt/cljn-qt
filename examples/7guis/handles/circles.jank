@@ -34,8 +34,12 @@
     (qt/show! root)
     root))
 
-(defn open! []
-  (let [history (atom circles/initial)
+(defn open!
+  "initial: the history to start from, e.g. circles/continuous for
+   continuous drags (#9)."
+  ([] (open! circles/initial))
+  ([initial]
+  (let [history (atom initial)
         {:keys [root ids]} (ui/build layout)
         canvas (paint/make (fn [_ _ _] (circles/draw-commands @history))
                            {:object-name "canvas" :mouse-tracking true :focus-policy :click-focus
@@ -81,6 +85,6 @@
     (qt/assoc-state! root :history history)
     (refresh!)
     (qt/show! root)
-    root))
+    root)))
 
 (defn -main [& _] (qt/run! open!))

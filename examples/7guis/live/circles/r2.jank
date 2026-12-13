@@ -31,7 +31,7 @@
   [before after]
   (let [ids (set (map :id (mapcat identity (concat (:past before) [(:present before)] (:future before)))))]
     (concat
-      (when-not (= (select-keys before [:past :present :future]) (select-keys after [:past :present :future]))
+      (when-not (= (c/committed before) (c/committed after))
         [[:history-changed]])
       (when-not (= (c/circles after) (:present after)) [[:shown-not-committed]])
       (when (some #(>= % (:next-id after)) ids) [[:id-reissued (:next-id after) (apply max ids)]])
