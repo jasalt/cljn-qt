@@ -1,0 +1,65 @@
+(ns support.native-work
+  "Native work for cljn-qt.task checks (#3). The worker runs in
+   task/start!'s future (a ClojureNative thread, not QThreadPool: see
+   docs/qt-api/threads.md), and its work is one C++ call that ignores
+   cancellation: it blocks until its gate opens (or for a delay), then
+   returns a value or throws std::runtime_error. A gate lets a check
+   cancel first and let the worker finish afterwards, deterministically."
+  (:require [cljn-qt.task :as task]))
+
+(cpp/raw "#include <atomic>
+#include <chrono>
+#include <stdexcept>
+#include <thread>
+#ifndef SEVENGUIS_NATIVE_WORK
+#define SEVENGUIS_NATIVE_WORK
+namespace sevenguis_native_work {
+inline std::atomic<bool> gates[256];
+inline std::atomic<int> next_gate{ 0 };
+inline std::atomic<int> finished{ 0 };
+inline int new_gate() { int g{ next_gate++ % 256 }; gates[g] = false; return g; }
+inline void open_gate(int g) { gates[g] = true; }
+inline int finished_count() { return finished.load(); }
+// Doesn't look at any cancellation flag. Gives up waiting after 10 s so a
+// broken check can't hang the process.
+inline long long work(int gate, int delay_ms, bool fail) {
+  using namespace std::chrono;
+  auto const deadline{ steady_clock::now() + seconds{ 10 } };
+  if(gate >= 0)
+    while(!gates[gate] && steady_clock::now() < deadline) std::this_thread::sleep_for(milliseconds{ 1 });
+  else
+    std::this_thread::sleep_for(milliseconds{ delay_ms });
+  ++finished;
+  if(fail) throw std::runtime_error{ \"native work failed\" };
+  return 42;
+}
+}
+#endif
+")
+
+(defn new-gate [] (cpp/sevenguis_native_work.new_gate))
+(defn open-gate! [g] (cpp/sevenguis_native_work.open_gate (cpp/cast cpp/int g)) nil)
+(defn finished-count
+  "How many native work calls have returned or thrown, in this process."
+  []
+  (cpp/sevenguis_native_work.finished_count))
+
+(defn work
+  "Run the native work: wait for gate (or delay-ms when gate is nil), then
+   return 42, or throw when fail?."
+  [gate delay-ms fail?]
+  (cpp/sevenguis_native_work.work (cpp/cast cpp/int (or gate -1)) (cpp/cast cpp/int (or delay-ms 0))
+                                  (boolean fail?)))
+
+(defn request!
+  "Start native work under owner with task/start!. result! receives
+   [:ok value] or [:error message] on the GUI thread, cleanup! the terminal
+   status once. Both rely on cljn-qt.task: a cancelled task (owner destroyed
+   or cancel!) delivers no result or error; :on-finished still runs.
+   Returns the task."
+  [owner {:keys [gate delay-ms fail?]} {:keys [result! cleanup!]}]
+  (task/start! (fn [_] (work gate delay-ms fail?))
+               {:owner owner
+                :on-done #(result! [:ok %])
+                :on-error #(result! [:error (ex-message %)])
+                :on-finished cleanup!}))

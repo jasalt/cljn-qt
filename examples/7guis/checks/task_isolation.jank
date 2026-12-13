@@ -1,0 +1,128 @@
+(ns checks.task-isolation
+  "Cancellation isolation with real cljn-qt.task workers (#3, Leijen §3.4:
+   suppressed delivery, not stopped work). Two owners each start native
+   work that ignores cancellation. Owner A is cancelled (its window
+   destroyed, or task/cancel!) at one of two moments:
+   - :running, while both workers are blocked; then both are released
+     and finish. cljn-qt.task refuses the late outcome, and A's cleanup
+     receives :cancelled.
+   - :queued, after A's worker has returned and its delivery is queued on
+     the GUI thread, which the check keeps busy. The queued delivery must
+     be dropped, and A's cleanup receives the worker's own status.
+   Either way A must receive no result and no error, and its :on-finished
+   cleanup must run exactly once; B must complete normally, also with
+   cleanup once. Run for the success and the error path.
+
+   The scenario takes the request function as a parameter, so three
+   negative controls run through it: delivery without an owner check
+   (stale delivery), no cleanup, and cleanup in both the result callback
+   and :on-finished (duplicate)."
+  (:require [support.native-work :as nw] [checks.user :as u]
+            [cljn-qt.core :as qt] [cljn-qt.task :as task])
+  (:include "unistd.h"))
+
+(defn- naive-request!
+  "Negative control: a future and qt/later!, as in docs/qt-api/threads.md's
+   plain pattern, but with nothing tying delivery to the owner."
+  [_owner {:keys [gate delay-ms fail?]} {:keys [result! cleanup!]}]
+  (let [status (atom :running)]
+    (future
+      (let [r (try [:ok (nw/work gate delay-ms fail?)]
+                   (catch cpp/std.exception e [:error (cpp/.what e)]))]
+        (qt/later! 0 #(do (result! (if (= :ok (first r)) r [:error "native work failed"]))
+                          (cleanup! (if (= :ok (first r)) :done :failed))))))
+    {:status status}))
+
+(defn- no-cleanup-request! [owner spec callbacks]
+  (nw/request! owner spec (assoc callbacks :cleanup! (fn [_]))))
+
+(defn- double-cleanup-request! [owner spec {:keys [result! cleanup!] :as callbacks}]
+  (nw/request! owner spec (assoc callbacks :result! (fn [r] (result! r) (cleanup! :result)))))
+
+(defn- await-worker!
+  "Block the GUI thread until n more native calls have returned, so their
+   deliveries are queued but can't run yet. Bounded at 5 s."
+  [before n]
+  (loop [i 0]
+    (when (and (< i 5000) (< (- (nw/finished-count) before) n))
+      (cpp/usleep 1000)
+      (recur (inc i))))
+  ;; The future posts its delivery right after the call returns.
+  (cpp/usleep 20000))
+
+(defn scenario!
+  "Run the scenario with request!, cancel-by (:destroy or :cancel!) and
+   moment (:running or :queued), then call (k observations). Observations
+   per owner: :results and :cleanups (vectors, in arrival order)."
+  [request! fail? cancel-by moment k]
+  (let [seen (atom {:a {:results [] :cleanups []} :b {:results [] :cleanups []}})
+        owners {:a (qt/make :QWidget {:object-name "owner-a"}) :b (qt/make :QWidget {:object-name "owner-b"})}
+        gates {:a (nw/new-gate) :b (nw/new-gate)}
+        finished-before (nw/finished-count)
+        tasks (into {} (for [o [:a :b]]
+                         [o (request! (owners o) {:gate (gates o) :fail? fail?}
+                                      {:result! #(swap! seen update-in [o :results] conj %)
+                                       :cleanup! #(swap! seen update-in [o :cleanups] conj %)})]))]
+    (when (= moment :queued)
+      (nw/open-gate! (gates :a))
+      (await-worker! finished-before 1))
+    (case cancel-by
+      :destroy (do (qt/destroy! (owners :a)) (cpp/jqt.drain_deletes))
+      :cancel! (task/cancel! (tasks :a)))
+    ;; Release whatever is still blocked, A first.
+    (nw/open-gate! (gates :a))
+    (nw/open-gate! (gates :b))
+    (let [deadline (+ (#'clojure.core/current-time) 5e9)]
+      (letfn [(poll []
+                (if (or (and (= 2 (- (nw/finished-count) finished-before))
+                             ;; Let queued deliveries arrive after both returned.
+                             (seq (get-in @seen [:b :results])))
+                        (> (#'clojure.core/current-time) deadline))
+                  (qt/later! 50 #(do (when (qt/alive? (owners :a)) (qt/destroy! (owners :a)))
+                                     (qt/destroy! (owners :b))
+                                     (k (assoc @seen :worker-finished (- (nw/finished-count) finished-before)))))
+                  (qt/later! 5 poll)))]
+        (poll)))))
+
+(defn problems
+  "What the observations break, for the success (fail? false) or error
+   path. Empty when isolation and cleanup hold."
+  [{:keys [a b worker-finished]} fail? moment]
+  (let [b-result (if fail? [:error "native work failed"] [:ok 42])
+        b-status (if fail? :failed :done)
+        a-status (if (= moment :queued) b-status :cancelled)]
+    (cond-> []
+      (not= 2 worker-finished) (conj [:workers-did-not-finish worker-finished])
+      (seq (:results a)) (conj [:delivered-to-cancelled-owner (:results a)])
+      (not= [a-status] (:cleanups a)) (conj [:cancelled-cleanup (:cleanups a)])
+      (not= [b-result] (:results b)) (conj [:other-owner-result (:results b)])
+      (not= [b-status] (:cleanups b)) (conj [:other-owner-cleanup (:cleanups b)]))))
+
+(def cases
+  "[label request! fail? cancel-by moment expect], expect being nil (no
+   problem) or the problem kind a negative control must show."
+  (concat
+    (for [moment [:running :queued] fail? [false true] cancel-by [:destroy :cancel!]]
+      [(str (if fail? "error" "success") ", " (name cancel-by) " while " (name moment))
+       nw/request! fail? cancel-by moment nil])
+    [["control: no owner check" naive-request! false :destroy :running :delivered-to-cancelled-owner]
+     ["control: no owner check, error" naive-request! true :destroy :running :delivered-to-cancelled-owner]
+     ["control: no owner check, queued" naive-request! false :destroy :queued :delivered-to-cancelled-owner]
+     ["control: missed cleanup" no-cleanup-request! false :destroy :running :cancelled-cleanup]
+     ["control: duplicate cleanup" double-cleanup-request! false :destroy :running :other-owner-cleanup]]))
+
+(defn -main [& _]
+  (u/run-check! "cljn-qt.task: cancellation isolation with native workers"
+    (fn [done]
+      (letfn [(run [[[label request! fail? cancel-by moment expect] & more]]
+                (if-not label
+                  (done)
+                  (scenario! request! fail? cancel-by moment
+                    (fn [obs]
+                      (let [ps (problems obs fail? moment)]
+                        (println "  " label "->" (if (seq ps) (pr-str ps) "isolated, cleanup once"))
+                        (if expect
+                          (assert (some #(= expect (first %)) ps) (str label ": control not caught"))
+                          (assert (empty? ps) (str label ": " (pr-str ps)))))
+                      (run more)))))]
+        (run cases)))))
