@@ -4,6 +4,7 @@
             [cljn-qt.qobject :as generator]
             [cljn-qt.qobject-demo :as demo]
             [cljn-qt.qobject-events :as events]
+            [cljn-qt.test :as t]
             [clojure.string :as str]))
 
 (moc/defqobject DslTypes
@@ -34,11 +35,6 @@
   (override :mouse-press-event #'press!)
   (property presses :int {:notify pressed})
   (signal tapped [x :int]))
-
-(cpp/raw "namespace jqt_qobject_test {
-inline void press(long long id, double x, double y) {
-  QMouseEvent e{ QEvent::MouseButtonPress, QPointF{ x, y }, QPointF{ x, y }, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier };
-  QCoreApplication::sendEvent(jqt::object(id), &e); } }")
 
 (defn rejects? [f]
   (try (f) false
@@ -126,7 +122,7 @@ inline void press(long long id, double x, double y) {
             (assert (contains? (:props (qt/describe pad)) :enabled))   ; a real QWidget
             (qt/on! pad :pressed #(swap! pressed conj %))
             (qt/on! pad :tapped #(swap! taps conj %))
-            (cpp/jqt_qobject_test.press pad (cpp/cast cpp/double 4) (cpp/cast cpp/double 5))
+            (t/mouse! pad :press 4 5 :left)
             (assert (= 1 (qt/get pad :presses)))
             (assert (= [1] @pressed))
             (assert (= [4.0 5.0] (qt/state pad :at)))
