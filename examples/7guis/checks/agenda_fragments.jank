@@ -1,0 +1,319 @@
+(ns checks.agenda-fragments
+  "Agenda through identified fragments (cljn-qt-cpl.2, second consumer;
+   domain.agenda-view).
+
+   Pure: item fragments span the constraint-solved start..end; painting
+   stays inside fragment rects and follows fragment order; picking finds
+   the topmost fragment, also where items overlap after a negative
+   duration; empty slots name day, slot and time and never resolve to an
+   item; ids are picked correctly after insertion, removal and reorder.
+   Seeded traces of view commands check after every step: the constraints
+   hold (domain.agenda/holds?), no obsolete adjacency is in the system or
+   ran, the drag's item still exists, and a fresh projection is the
+   oracle for cached data (fragment index by id). The cancellation policy
+   for removal and day switch during a drag is checked directly.
+
+   Qt: rendered pixels at fragment centres show the picked fragment's
+   colour; a drag through the canvas reorders items; Escape, Remove and a
+   day switch during a drag follow the policy.
+
+   Negative controls: a stale target looked up by position after a
+   removal; picking geometry shifted from painting geometry; bottom-first
+   picking."
+  (:require [domain.agenda :as a] [domain.agenda-view :as v]
+            [reactive.agenda-fragments :as r]
+            [support.trace :as tr] [checks.user :as u] [cljn-qt.core :as qt])
+  (:include "QImage" "cljn_qt/kernel.hpp"))
+
+(cpp/raw "#ifndef SEVENGUIS_CHECKS_AGENDA_FRAGMENTS
+#define SEVENGUIS_CHECKS_AGENDA_FRAGMENTS
+namespace sevenguis_agenda_fragments {
+inline jank::runtime::object_ref pixel(long long id, int x, int y) {
+  auto *w{ jqt::widget(id) };
+  QImage image(w->size(), QImage::Format_ARGB32);
+  image.fill(Qt::transparent);
+  w->render(&image);
+  return jank::runtime::make_box(image.pixelColor(x, y).name().toStdString());
+} }
+#endif
+")
+
+(defn- pixel [id x y]
+  (qt/gui #(str (cpp/sevenguis_agenda_fragments.pixel (cpp/cast cpp/long id) (cpp/cast cpp/int x) (cpp/cast cpp/int y)))))
+
+(defn- fold [s cmds] (reduce v/step s cmds))
+(defn- items [s] (:items (v/agenda s)))
+(defn- values [s] (:values (v/agenda s)))
+(defn- centre [{[x0 y0 x1 y1] :rect}] [(quot (+ x0 x1) 2) (quot (+ y0 y1) 2)])
+(defn- frag [s fid] ((v/by-id (v/project s)) fid))
+
+(defn- inside? [[x0 y0 x1 y1] [x y]] (and (<= x0 x x1) (<= y0 y y1)))
+
+(defn- geometry!
+  "Fragments agree with solved values; paint stays inside each fragment
+   and follows fragment order."
+  [s]
+  (let [frags (v/project s)
+        {:keys [items values]} (v/agenda s)]
+    (doseq [id items
+            :let [placed (if (= id (get-in s [:drag :id])) :origin :item)
+                  {[_ y0 _ y1] :rect :as f} ((v/by-id frags) [placed id])]]
+      (assert f (str "item " id " has a fragment in place"))
+      (assert (= [y0 y1] (mapv #(+ v/top %) (sort [(values [:s id]) (values [:e id])])))
+              (pr-str {:id id :rect (:rect f) :values (select-keys values [[:s id] [:e id]])})))
+    (assert (= (v/paint-commands frags) (vec (mapcat v/fragment-paint frags))) "paint order is fragment order")
+    (doseq [{:keys [rect role] :as f} frags
+            :when (not= :background role)
+            [op _ _ pts] (v/fragment-paint f)]
+      (assert (= :polyline op))
+      (doseq [p pts] (assert (inside? rect p) (pr-str {:fragment (:fragment/id f) :point p}))))
+    ;; Anything pickable is painted.
+    (doseq [{[x0 y0 x1 y1] :rect :as f} frags
+            :when (and (:target f) (< x0 x1) (< y0 y1))]
+      (assert (seq (v/fragment-paint f)) (pr-str {:pickable-unpainted (:fragment/id f)})))
+    (assert (= (mapv :z frags) (vec (range (count frags)))))))
+
+(defn- pure-picking! []
+  (let [s v/initial
+        [i0 i1 i2] (items s)]
+    (assert (= [0 1 2] (items s)))
+    (assert (= {:s 0 :e 60} {:s ((values s) [:s 0]) :e ((values s) [:e 0])}))
+    (geometry! s)
+    ;; Each item's centre picks it; boundaries are half-open.
+    (doseq [id [i0 i1 i2]]
+      (let [[x y] (centre (frag s [:item id]))]
+        (assert (= {:kind :item :id id} (v/target-at s x y)))))
+    (assert (= 1 (:id (v/target-at s 100 (+ v/top 60)))) "the end of 0 is the start of 1")
+    (assert (= 0 (:id (v/target-at s 100 (+ v/top 59)))))
+    (assert (nil? (v/target-at s (dec v/left) 30)) "left of the lane")
+    (assert (nil? (v/target-at s v/right 30)) "right edge excluded")
+    ;; Empty slots after E = 180: slot 6 covers 180..210.
+    (assert (= {:kind :empty-slot :day 0 :slot 6 :time 180} (v/target-at s 100 (+ v/top 185))))
+    (assert (= {:kind :empty-slot :day 0 :slot 15 :time 450} (v/target-at s 100 (+ v/top 479))))
+    (assert (nil? (v/target-at s 100 (+ v/top v/horizon))) "below the horizon")
+    ;; A 1-unit item is 1 px tall: painted and picked.
+    (let [t (v/step s [:edit [:d 1] 1])
+          {[_ y0] :rect} (frag t [:item 1])]
+      (geometry! t)
+      (assert (= 1 (:id (v/target-at t 100 y0))))
+      (assert (= 2 (:id (v/target-at t 100 (inc y0))))))
+    ;; An empty day: every slot is empty.
+    (let [e (v/step s [:day 2])]
+      (assert (= (range 16) (map :slot (filter #(= :empty-slot (:kind %)) (map :target (v/project e))))))
+      (assert (= 2 (:day (v/target-at e 100 (+ v/top 5))))))
+    ;; Overlap: a negative duration of item 0 makes it overlap item 1
+    ;; (0 spans 60..0 → [0,60]; edit d0 = -30 ⇒ e0 = s0 - 30).
+    (let [o (v/step s [:edit [:d 1] -30])
+          f1 (frag o [:item 1]) f2 (frag o [:item 2])]
+      (assert (a/holds? (v/agenda o)))
+      (geometry! o)
+      (let [[_ a0 _ a1] (:rect f1) [_ b0 _ b1] (:rect f2)]
+        (assert (and (< b0 a1) (< a0 b1)) (pr-str {:overlap? [(:rect f1) (:rect f2)]}))
+        (let [y (quot (+ (max a0 b0) (min a1 b1)) 2)]
+          (assert (< (:z f1) (:z f2)) "the later item is drawn on top")
+          (assert (= 2 (:id (v/target-at o 100 y))) "and picked"))))))
+
+(defn- pure-structure! []
+  ;; Insertion by empty slot: a new id, ending at the slot's end.
+  (let [s (fold v/initial [[:press 100 (+ v/top 250)]])]
+    (assert (= [0 1 2 3] (items s)))
+    (assert (= 3 (:selected s)))
+    (assert (= 270 ((values s) [:e 3])) "the new item ends at the end of slot 8 (240..270)")
+    (assert (= 3 (:id (v/target-at s 100 (+ v/top 200)))))
+    (geometry! s)
+    ;; Removal: item 1 goes, 2 closes the gap, nothing points at 1.
+    (let [r (fold s [[:press 100 (+ v/top 70)] [:release] [:remove]])]
+      (assert (= [0 2 3] (items r)))
+      (assert (nil? (:selected r)))
+      (assert (= 2 (:id (v/target-at r 100 (+ v/top 70)))) "item 2 now spans 60..150")
+      (assert (not-any? #(= 1 (:domain/id %)) (v/project r)))
+      ;; Reorder by drag: grab 3 and drop it above 0.
+      (let [[_ y] (centre (frag r [:item 3]))
+            m (fold r [[:press 100 y] [:hover 100 (- y 400)] [:release]])]
+        (assert (= [3 0 2] (items m)) (pr-str (items m)))
+        (assert (a/holds? (v/agenda m)))
+        (assert (= 3 (:id (v/target-at m 100 (+ v/top 5)))))
+        (geometry! m)))))
+
+(defn- pure-policy! []
+  (let [s v/initial
+        [_ y] (centre (frag s [:item 1]))
+        d (fold s [[:press 100 y] [:hover 100 (+ y 200)]])]
+    (assert (= {:id 1 :grab y :y (+ y 200)} (:drag d)))
+    (assert (= :lifted (:role (frag d [:item 1]))))
+    (assert (= :origin (:role (frag d [:origin 1]))))
+    (assert (= 1 (:id (v/target-at d 100 (+ y 200)))) "the lifted item is on top")
+    (assert (nil? (v/target-at d 100 y)) "its origin is decoration: no target")
+    (assert (= 2 (v/drop-index (v/project d))) "below both other items")
+    ;; Escape: nothing changes.
+    (assert (= (v/agenda s) (v/agenda (v/step d [:cancel]))))
+    ;; Remove during the drag: the drag is cancelled first, then the
+    ;; selected item (the one dragged) is removed; nothing else moves.
+    (let [r (v/step d [:remove])]
+      (assert (nil? (:drag r)))
+      (assert (= [0 2] (items r)))
+      (assert (= (v/agenda r) (a/remove-item (v/agenda s) 1)) "removing the dragged item equals removing it without a drag")
+      (assert (= r (v/step r [:release])) "a late release does nothing"))
+    ;; Day switch during the drag: cancelled, day 0 unchanged; a release
+    ;; on the other day moves nothing there either.
+    (let [w (v/step d [:day 3])]
+      (assert (nil? (:drag w)))
+      (assert (= (:days s) (:days w)))
+      (assert (= (:days s) (:days (fold w [[:hover 100 0] [:release]])))))
+    ;; An edit during the drag also cancels it.
+    (assert (nil? (:drag (v/step d [:edit :E 300]))))))
+
+;; --- seeded traces -------------------------------------------------------------
+
+(defn- adjacencies [items] (set (map vector items (rest items))))
+
+(defn- command [x s]
+  (let [[_ a b] (tr/rng x)
+        ys (range 0 (+ v/top v/horizon 20) 7)
+        sel (:selected s)]
+    (case (tr/pick x (if (:drag s) [:hover :hover :release :cancel :remove :day :edit]
+                         [:press :press :press :hover :remove :day :edit :release]))
+      :press [:press (tr/pick a [40 100 200 339 340]) (tr/pick b ys)]
+      :hover [:hover 100 (tr/pick b ys)]
+      :release [:release] :cancel [:cancel] :remove [:remove]
+      :day [:day (tr/pick a [0 1 2 3 4 5])]
+      :edit [:edit (tr/pick a (into [:S :E] (when sel [[:d sel] [:s sel] [:e sel]])))
+             (- (mod (quot b 7) 400) 40)])))
+
+(defn- check-step! [before after cmd counts]
+  (let [ag (v/agenda after)]
+    (assert (a/holds? ag) (pr-str {:cmd cmd :items (:items ag)}))
+    (when (= (:day before) (:day after))
+      (let [obsolete (remove (adjacencies (:items ag)) (adjacencies (items before)))
+            cs (set (keys (:constraints (a/system (:items ag)))))]
+        (doseq [[x y] obsolete]
+          (swap! counts update :obsolete (fnil inc 0))
+          (assert (not (cs [:adj x y])) (pr-str {:cmd cmd :stale [x y]}))
+          (assert (not ((:ran ag) [:adj x y])) (pr-str {:cmd cmd :stale-ran [x y]})))))
+    (when-let [{:keys [id]} (:drag after)]
+      (assert (some #{id} (:items ag)) (pr-str {:cmd cmd :drag-of-missing id})))
+    (when-let [id (:selected after)]
+      (assert (some #{id} (:items ag)) (pr-str {:cmd cmd :selected-missing id})))
+    ;; Days not shown are untouched.
+    (doseq [d (range (count (:days after))) :when (not= d (:day before))]
+      (assert (= (get-in before [:days d]) (get-in after [:days d])) (pr-str {:cmd cmd :day d})))
+    (geometry! after)
+    ;; Picking at every item's visible point resolves that item.
+    (let [frags (v/project after)]
+      (doseq [f frags :when (:target f)
+              :let [[x y] (centre f)
+                    hit (v/fragment-at frags x y)]]
+        (assert (or (= (:target f) (:target hit)) (> (:z hit) (:z f)))
+                (pr-str {:cmd cmd :fragment (:fragment/id f) :hit (:fragment/id hit)}))))
+    (swap! counts update (first cmd) (fnil inc 0))))
+
+(defn- traces! []
+  (let [counts (atom {})]
+    (doseq [seed (range 1 31)]
+      (reduce (fn [s x]
+                (let [cmd (command x s) s' (v/step s cmd)]
+                  (check-step! s s' cmd counts)
+                  s'))
+              v/initial (take 60 (iterate tr/next-seed (* 7919 seed)))))
+    (println "   traces:" (pr-str (into (sorted-map) @counts)))))
+
+;; --- negative controls --------------------------------------------------------
+
+(defn- caught? [f] (try (f) false (catch :default _ true)))
+
+(defn- controls! []
+  ;; Stale target: remembering the dragged item as a position in the item
+  ;; vector instead of an id. After removing another item, the position
+  ;; names a different one.
+  (let [s v/initial
+        slot 1                                       ; item 1 at position 1
+        r (fold s [[:press 100 (+ v/top 5)] [:remove]]) ; remove item 0
+        by-slot (nth (items r) slot)]
+    (assert (not= 1 by-slot) "control: a position is retargeted by a removal")
+    (assert (some #{1} (items r))))
+  ;; Picking geometry shifted 4 px from painting geometry.
+  (assert (caught? #(with-redefs [v/contains-point? (fn [{[x0 y0 x1 y1] :rect} px py]
+                                                      (and (<= x0 px) (< px x1) (<= (+ y0 4) py) (< py (+ y1 4))))]
+                      (pure-picking!)))
+          "control: shifted hit geometry")
+  ;; Bottom-first picking.
+  (assert (caught? #(with-redefs [v/fragment-at (fn [frags px py]
+                                                  (some (fn [f] (when (and (:target f) (v/contains-point? f px py)) f)) frags))]
+                      (pure-policy!)))
+          "control: bottom-first picking")
+  (println "   controls: stale position target, shifted hit geometry, bottom-first picking"))
+
+;; --- Qt -----------------------------------------------------------------------
+
+(defn- gui! []
+  (let [state (atom v/initial)
+        root (r/open! state)
+        canvas (u/find! root "canvas")
+        click! (fn [x y] (u/press! canvas x y :left))
+        colour-at! (fn [s fid]
+                     (let [[x y] (centre (frag s fid))] (pixel canvas x y)))]
+    (try
+      ;; Pixels at fragment centres show the fragment's colour, and a
+      ;; press there picks the same fragment.
+      (doseq [id (items @state)]
+        (assert (= (v/item-color id) (colour-at! @state [:item id])) (str "item " id)))
+      (assert (= v/slot-color (colour-at! @state [:slot 0 10])))
+      (let [[x y] (centre (frag @state [:item 2]))]
+        (click! x y)
+        (assert (= 2 (:selected @state)))
+        (assert (= (v/item-color 2) (pixel canvas x y)) "selected: the item colour inside the border")
+        (assert (= "#000000" (pixel canvas (+ v/left 1) y)) "and the border"))
+      (assert (= "item 2: start 90, duration 90, end 180" (qt/get (u/find! root "info") :text)))
+      ;; Drag 2 above 0 through the canvas.
+      (let [[x y] (centre (frag @state [:item 2]))]
+        (u/mouse! canvas :move x y :none)
+        (u/mouse! canvas :press x y :left)
+        (u/mouse! canvas :move x (- y 200) :left)
+        (assert (= v/origin-color (pixel canvas x y)) "the origin is painted while lifted")
+        (u/mouse! canvas :release x (- y 200) :left))
+      (assert (= [2 0 1] (items @state)))
+      (assert (a/holds? (v/agenda @state)))
+      ;; Escape during a drag: nothing changes.
+      (let [before (:days @state)
+            [x y] (centre (frag @state [:item 0]))]
+        (u/mouse! canvas :move x y :none)
+        (u/mouse! canvas :press x y :left)
+        (u/mouse! canvas :move x (+ y 200) :left)
+        (u/key! canvas :escape)
+        (u/mouse! canvas :release x (+ y 200) :left)
+        (assert (= before (:days @state)) "Escape cancels"))
+      ;; Remove during a drag: the dragged item goes, nothing else moves.
+      (let [[x y] (centre (frag @state [:item 0]))]
+        (u/mouse! canvas :move x y :none)
+        (u/mouse! canvas :press x y :left)
+        (u/mouse! canvas :move x (+ y 100) :left)
+        (u/click! (u/find! root "remove"))
+        (u/mouse! canvas :release x (+ y 100) :left)
+        (assert (= [2 1] (items @state)))
+        (assert (not (qt/get (u/find! root "remove") :enabled))))
+      ;; Day switch during a drag: cancelled, then the other day shows.
+      (let [before (:days @state)
+            [x y] (centre (frag @state [:item 1]))]
+        (u/mouse! canvas :move x y :none)
+        (u/mouse! canvas :press x y :left)
+        (u/mouse! canvas :move x (- y 100) :left)
+        (u/choose! (u/find! root "day") 3)
+        (u/mouse! canvas :release x (- y 100) :left)
+        (assert (= 3 (:day @state)))
+        (assert (= before (:days @state)) "no day changed")
+        (assert (= (v/item-color 3) (colour-at! @state [:item 3])) "Thursday's items are painted"))
+      ;; Insertion through an empty slot on Thursday (E = 120).
+      (click! 100 (+ v/top 400))
+      (assert (= [0 1 2 3 4] (items @state)))
+      (assert (= 420 ((values @state) [:e 4])))
+      (println "   GUI: pixels, drag reorder, Escape, remove and day switch mid-drag, insertion")
+      (finally (qt/destroy! root) (cpp/jqt.drain_deletes)))))
+
+(defn -main [& _]
+  (pure-picking!)
+  (pure-structure!)
+  (pure-policy!)
+  (traces!)
+  (controls!)
+  (u/run-check! "Agenda: identified fragments"
+    (fn [done] (gui!) (done))))
