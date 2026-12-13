@@ -1,21 +1,11 @@
 (ns cljn-qt.smoke-test
   (:refer-clojure :exclude [run!])
   (:require [cljn-qt.core :as qt]
-            [cljn-qt.counter :as counter])
-  (:include "cljn_qt/kernel.hpp" "QAbstractButton" "QMouseEvent" "QKeyEvent" "cstdlib"))
+            [cljn-qt.counter :as counter]
+            [cljn-qt.test :as t])
+  (:include "cljn_qt/kernel.hpp" "cstdlib"))
 
-(cpp/raw "namespace jqt_test { inline void click(long long id) { static_cast<QAbstractButton*>(jqt::object(id))->click(); } }")
-(cpp/raw "namespace jqt_test {
-inline bool send_mouse(long long id, int x, int y) {
-  QMouseEvent e(QEvent::MouseButtonPress, QPointF(x, y), QPointF(x, y), Qt::LeftButton, Qt::LeftButton, Qt::ShiftModifier);
-  return QCoreApplication::sendEvent(jqt::object(id), &e) && e.isAccepted(); }
-inline bool send_key(long long id) {
-  QKeyEvent e(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QStringLiteral(\"\\r\"));
-  QCoreApplication::sendEvent(jqt::object(id), &e); return true; }
-inline void type_a(long long id) {
-  QKeyEvent e(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, QStringLiteral(\"a\"));
-  QCoreApplication::sendEvent(jqt::object(id), &e); }
-inline void resize(long long id, int w, int h) { static_cast<QWidget*>(jqt::object(id))->resize(w, h); } }")
+; A native jank::error, which a Clojure throw can't produce.
 (cpp/raw "namespace jqt_test { inline void reporter_error() { throw jank::error::internal_failure(\"bad runtime reporter\"); } }")
 (def results (atom {:pass 0 :fail 0}))
 (defn check [label expected actual]
@@ -135,23 +125,23 @@ inline void resize(long long id, int w, int h) { static_cast<QWidget*>(jqt::obje
               (qt/on! button :clicked (fn [] (swap! seen conj :clicked)))
               (qt/set! slider :value 4)
               (qt/set! entry :text "abc")
-              (cpp/jqt_test.click (cpp/cast cpp/long button))
+              (t/click! button)
               (check "signal arguments" [4 "abc" :clicked] @seen))
            #(let [seen (atom [])]
               (qt/off! button :clicked)
               (qt/on! button "clicked(bool)" (fn [v] (swap! seen conj v)))
-              (cpp/jqt_test.click (cpp/cast cpp/long button))
+              (t/click! button)
               (check "exact signal signature" [false] @seen))
            #(let [seen (atom [])]
               (qt/on! button :clicked (fn [] (swap! seen conj :old)))
               (qt/on! button :clicked (fn [] (swap! seen conj :new)))
-              (cpp/jqt_test.click (cpp/cast cpp/long button))
+              (t/click! button)
               (check "replacement" [:new] @seen)
               (check "handlers reflects replacement" true (contains? (qt/handlers button) :clicked))
               (check "handlers preserves overloads" #{:clicked "clicked(bool)"}
                      (set (keys (qt/handlers button))))
               (qt/off! button :clicked)
-              (cpp/jqt_test.click (cpp/cast cpp/long button))
+              (t/click! button)
               (check "off" [:new] @seen)
               (check "off leaves exact overload visible" #{"clicked(bool)"}
                      (set (keys (qt/handlers button))))
@@ -162,14 +152,14 @@ inline void resize(long long id, int w, int h) { static_cast<QWidget*>(jqt::obje
               (qt/on! button :clicked :log (fn [] (swap! seen conj :log)))
               (qt/on! button :clicked :audit (fn [] (swap! seen conj :audit)))
               (qt/on! button :clicked :log (fn [] (swap! seen conj :log2)))
-              (cpp/jqt_test.click (cpp/cast cpp/long button))
+              (t/click! button)
               (check "keyed handlers run in connection order" [:default :log2 :audit] @seen)
               (check "handlers shows keyed map" #{:default :log :audit}
                      (set (keys (:clicked (qt/handlers button)))))
               (qt/off! button :clicked :log)
               (qt/on! button :clicked (fn [] (swap! seen conj :default2)))
               (reset! seen [])
-              (cpp/jqt_test.click (cpp/cast cpp/long button))
+              (t/click! button)
               (check "off key leaves others; default replaced in place" [:default2 :audit] @seen)
               (qt/off! button :clicked :default)
               (qt/off! button :clicked :audit)
@@ -179,21 +169,21 @@ inline void resize(long long id, int w, int h) { static_cast<QWidget*>(jqt::obje
               (check "off without key removes all" {} (qt/handlers button)))
            #(let [seen (atom []) e (:e @state)]
               (qt/on-event! e :mouse-button-press (fn [ev] (swap! seen conj ev) true))
-              (cpp/jqt_test.send_mouse (cpp/cast cpp/long e) 3 4)
+              (t/mouse! e :press 3 4 :left {:modifiers #{:shift}})
               (check "mouse event map" [{:type :mouse-button-press :x 3.0 :y 4.0
                                          :button :left :modifiers #{:shift}}] @seen)
               (reset! seen [])
               (qt/on-event! e :key-press (fn [ev] (swap! seen conj (select-keys ev [:type :key :text])) nil))
-              (cpp/jqt_test.send_key (cpp/cast cpp/long e))
+              (t/key! e :return {:text "\r"})
               (check "key event map" [{:type :key-press :key :return :text "\r"}] @seen)
               (qt/set! e :text "")
-              (cpp/jqt_test.type_a (cpp/cast cpp/long e))
+              (t/key! e :a {:text "a"})
               (check "unconsumed key reaches widget" "a" (qt/get e :text))
               (qt/on-event! e :key-press (fn [_] true))
-              (cpp/jqt_test.type_a (cpp/cast cpp/long e))
+              (t/key! e :a {:text "a"})
               (check "consumed key is filtered" "a" (qt/get e :text))
               (qt/on-event! (:w @state) :resize (fn [ev] (swap! seen conj [(:width ev) (:height ev)])))
-              (cpp/jqt_test.resize (cpp/cast cpp/long (:w @state)) 321 456)
+              (qt/set! (:w @state) :size {:width 321 :height 456})
               (check "resize event" [321 456] (last @seen))
               (check "event-map conversions, repeated through the caches"
                      (repeat 2 [{:type :key-press :key :page-down :text "" :auto-repeat false :modifiers #{}}
@@ -206,7 +196,7 @@ inline void resize(long long id, int w, int h) { static_cast<QWidget*>(jqt::obje
                      (:event (ex-data (thrown (fn [] (qt/on-event! e :bogus-event identity))))))
               (qt/off-event! e :mouse-button-press)
               (reset! seen [])
-              (cpp/jqt_test.send_mouse (cpp/cast cpp/long e) 1 1)
+              (t/mouse! e :press 1 1 :left {:modifiers #{:shift}})
               (check "off-event!" [] @seen)
               (qt/off-event! (:w @state) :resize)
               (qt/off-event! e :key-press)
@@ -216,7 +206,7 @@ inline void resize(long long id, int w, int h) { static_cast<QWidget*>(jqt::obje
               (def var-handler (fn [] (swap! seen conj :old)))
               (qt/on! button :clicked #'var-handler)
               (alter-var-root #'var-handler (fn [_] (fn [] (swap! seen conj :new))))
-              (cpp/jqt_test.click (cpp/cast cpp/long button))
+              (t/click! button)
               (check "var handler redefinition" [:new] @seen))
            #(let [seen (atom 0)]
               (qt/on! slider :value-changed (fn [_] (swap! seen inc)))
@@ -228,24 +218,24 @@ inline void resize(long long id, int w, int h) { static_cast<QWidget*>(jqt::obje
               (check "tree root" :QWidget (first (qt/tree w))))
            #(do (reset! qt/on-error (fn [e ctx] (swap! errors conj [(ex-message e) ctx])))
                 (qt/on! button :clicked (fn [] (throw (ex-info "boom" {:demo true}))))
-                (cpp/jqt_test.click (cpp/cast cpp/long button))
+                (t/click! button)
                 (check "error isolation" "boom" (ffirst @errors))
                 (check "error context" [button :clicked :handler]
                        ((juxt :id :signal :phase) (second (first @errors))))
                 (reset! errors [])
                 (let [seen (atom [])]
                   (qt/on! button :clicked :later (fn [] (swap! seen conj :later)))
-                  (cpp/jqt_test.click (cpp/cast cpp/long button))
+                  (t/click! button)
                   (check "later handlers run after a failing one" [[:later] 1] [@seen (count @errors)])
                   (qt/off! button :clicked)))
            #(do (reset! qt/on-error (fn [_ _] (throw (ex-info "bad reporter" {}))))
-                (cpp/jqt_test.click (cpp/cast cpp/long button))
+                (t/click! button)
                 (check "on-error throwing is isolated" true (qt/running?))
                 (reset! qt/on-error (fn [_ _] (qt/get 999999 :text)))
-                (cpp/jqt_test.click (cpp/cast cpp/long button))
+                (t/click! button)
                 (check "native reporter exception is isolated" true (qt/running?))
                 (reset! qt/on-error (fn [_ _] (cpp/jqt_test.reporter_error)))
-                (cpp/jqt_test.click (cpp/cast cpp/long button))
+                (t/click! button)
                 (check "runtime reporter exception is isolated" true (qt/running?))
                 (reset! qt/on-error (fn [e ctx] (swap! errors conj [(ex-message e) ctx]))))
            #(let [w (:w @state) a (qt/make :QLabel {} w) b (qt/make :QLabel {} w)]
@@ -289,7 +279,7 @@ inline void resize(long long id, int w, int h) { static_cast<QWidget*>(jqt::obje
                            (ex-message (thrown (fn [] (qt/get (:l @state) :text))))))))
            #(do (check "GUI timeout" "cljn-qt: GUI thread busy" (:timeout @state))
                 (let [w (counter/ui) b (qt/find w "inc") l (qt/find w "count")]
-              (cpp/jqt_test.click (cpp/cast cpp/long b))
+              (t/click! b)
               (check "counter example" "Count: 1" (qt/get l :text))))
            #(if-let [value (:cross @state)]
               (do (check "cross-thread calls" 99.0 value)
@@ -302,7 +292,7 @@ inline void resize(long long id, int w, int h) { static_cast<QWidget*>(jqt::obje
   (let [e (try (qt/run! (fn []
                           (let [b (qt/make :QPushButton {})]
                             (qt/on! b :clicked (fn [] (throw (ex-info "strict" {}))))
-                            (qt/later! #(cpp/jqt_test.click (cpp/cast cpp/long b)))))
+                            (qt/later! #(t/click! b))))
                         {:on-error :quit})
                nil (catch cpp/jank.runtime.object_ref e e))]
     (check "strict errors rethrow" "strict" (ex-message e)))
