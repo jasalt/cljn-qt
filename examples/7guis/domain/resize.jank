@@ -1,0 +1,69 @@
+(ns domain.resize
+  "The image-resize dialog of Haveraaen & Järvi (2020, Fig. 1-2) as a
+   constraint system for domain.constraints. Initial size is fixed (the
+   image's own); relative sizes are percentages; absolute sizes are whole
+   pixels:
+     :width   wa = floor(wi * wr / 100)
+     :height  ha = floor(hi * hr / 100)
+     :aspect  wr = hr        (only while \"keep aspect ratio\" is checked)"
+  (:require [domain.constraints :as k]))
+
+;; Sizes are non-negative, so truncation is floor. The epsilon absorbs
+;; floating error, e.g. 640 * 37.5 / 100.
+(defn- floor-px [x] (long (+ x 1e-9)))
+
+(defn- percent-of
+  "A relative size that the floor formula maps back to exactly px."
+  [px initial]
+  (/ (* 100.0 px) initial))
+
+(def system
+  {:vars [:wi :hi :wr :hr :wa :ha]
+   :constraints
+   {:width {:vars #{:wi :wr :wa}
+            :methods [{:out :wa :in [:wi :wr] :f (fn [wi wr] (floor-px (/ (* wi wr) 100.0)))}
+                      {:out :wr :in [:wi :wa] :f (fn [wi wa] (percent-of wa wi))}]}
+    :height {:vars #{:hi :hr :ha}
+             :methods [{:out :ha :in [:hi :hr] :f (fn [hi hr] (floor-px (/ (* hi hr) 100.0)))}
+                       {:out :hr :in [:hi :ha] :f (fn [hi ha] (percent-of ha hi))}]}
+    :aspect {:vars #{:wr :hr}
+             :methods [{:out :hr :in [:wr] :f identity}
+                       {:out :wr :in [:hr] :f identity}]}}})
+
+(def predicates
+  "Each constraint's relation, for soundness checks."
+  {:width (fn [{:keys [wi wr wa]}] (= wa (floor-px (/ (* wi wr) 100.0))))
+   :height (fn [{:keys [hi hr ha]}] (= ha (floor-px (/ (* hi hr) 100.0))))
+   :aspect (fn [{:keys [wr hr]}] (== wr hr))})
+
+(def initial-values {:wi 640 :hi 480 :wr 100.0 :hr 100.0 :wa 640 :ha 480})
+
+(def editable [:wr :hr :wa :ha])
+
+(defn shown
+  "A value as its spin box holds it: px whole, % to the box's 2 decimals."
+  [v x]
+  (if (#{:wr :hr} v) (/ (long (+ 0.5 (* 100.0 (double x)))) 100.0) (long x)))
+
+(defn enabled [aspect?] (cond-> #{:width :height} aspect? (conj :aspect)))
+
+(defn init
+  "Dialog state: values, planner state and the aspect checkbox."
+  [fudge?]
+  {:values initial-values :aspect? true
+   :planner (k/init system (enabled true) [:wi :hi :wa :ha :wr :hr] fudge?)})
+
+(defn edit
+  "The user sets variable v to x: touch v, plan, solve."
+  [{:keys [planner] :as s} v x]
+  (let [planner (k/replan system planner v)]
+    (assoc s :planner planner
+             :values (k/solve system (:plan planner) (assoc (:values s) v x)))))
+
+(defn set-aspect
+  "Check or uncheck keep-aspect-ratio. Touches nothing: the last edited
+   field keeps its top priority, so it isn't overwritten."
+  [s on?]
+  (let [planner (k/replan system (assoc (:planner s) :enabled (enabled on?)) nil)]
+    (assoc s :aspect? on? :planner planner
+             :values (k/solve system (:plan planner) (:values s)))))

@@ -1,0 +1,201 @@
+(ns checks.resize
+  "Issue #5. Domain: well-formedness, per-method soundness over seeded
+   random inputs, the recency planner on the resize dialog (which field is
+   overwritten), aspect toggling. GUI: the three ways of telling the
+   dialog's own spin box writes from the user's (handles.resize), with an
+   unrelated valueChanged listener as the observer."
+  (:require [domain.constraints :as k] [domain.resize :as r] [handles.resize :as h] [mounted.resize :as m]
+            [cljn-qt.ui :as ui]
+            [support.trace :as tr] [checks.user :as u] [cljn-qt.core :as qt]))
+
+;; --- domain -----------------------------------------------------------------
+
+(defn- check-well-formed []
+  (assert (nil? (k/well-formedness r/system)) (pr-str (k/well-formedness r/system)))
+  (let [bad (assoc-in r/system [:constraints :width :methods 1 :in] [:wi])]
+    (assert (= [[:width [:method-not-covering :wr]]] (vec (k/well-formedness bad))))))
+
+(defn- check-sound
+  "Every method establishes its constraint's predicate, on seeded random
+   values (Haveraaen & Järvi): initial 1..4000 px, relative 0..400 %,
+   absolute 0..8000 px."
+  []
+  (doseq [seed (range 1 501)
+          :let [xs (iterate tr/next-seed seed)
+                n (fn [i hi] (mod (nth xs i) hi))
+                values {:wi (inc (n 1 4000)) :hi (inc (n 2 4000))
+                        :wr (/ (n 3 40000) 100.0) :hr (/ (n 4 40000) 100.0)
+                        :wa (n 5 8000) :ha (n 6 8000)}]
+          [c {:keys [methods]}] (:constraints r/system)
+          {:keys [out in f]} methods]
+    (let [after (assoc values out (apply f (map values in)))]
+      (assert ((r/predicates c) after) (pr-str {:seed seed :constraint c :out out :values after})))))
+
+(defn- outs [s] (k/outputs r/system (get-in s [:planner :plan])))
+(defn- holds? [{:keys [values aspect?]}]
+  (every? (fn [[c p]] (or (and (= c :aspect) (not aspect?)) (p values))) r/predicates))
+
+(defn- check-planner [fudge?]
+  (let [s0 (r/init fudge?)]
+    (assert (holds? s0))
+    ;; Editing absolute width with aspect kept: relative width follows,
+    ;; then relative and absolute height.
+    (let [s (r/edit s0 :wa 320)]
+      (assert (= #{:wr :hr :ha} (outs s)))
+      (assert (= {:wr 50.0 :hr 50.0 :wa 320 :ha 240} (select-keys (:values s) [:wr :hr :wa :ha])))
+      (assert (holds? s))
+      ;; Unchecking aspect touches nothing: the last edit, wa, stays put.
+      (let [s (r/set-aspect s false)
+            s (r/edit s :ha 100)]
+        (assert (= 320 (get-in s [:values :wa])) "width untouched without aspect")
+        (assert (= 100 (get-in s [:values :ha])))
+        (assert (holds? s))
+        ;; Re-checking: the most recently edited field, ha, keeps its value;
+        ;; aspect is restored by changing the width side.
+        (let [s (r/set-aspect s true)]
+          (assert (= 100 (get-in s [:values :ha])) "toggle keeps the last edited field")
+          (assert (holds? s))
+          (assert (== (get-in s [:values :wr]) (get-in s [:values :hr]))))))
+    ;; Relative edits: wr drives hr, wa, ha.
+    (let [s (r/edit s0 :wr 37.5)]
+      (assert (= {:wa 240 :ha 180 :hr 37.5} (select-keys (:values s) [:wa :ha :hr]))))
+    ;; Rounding: 33.33 % of 640 floors to 213 px; editing 213 px gives back
+    ;; 33.28125 %, which a 2-decimal box shows as 33.28. Absolute stays 213.
+    (let [s (r/edit s0 :wr 33.33)]
+      (assert (= 213 (get-in s [:values :wa])))
+      (let [s (r/edit s :wa 213)]
+        (assert (= 213 (get-in s [:values :wa])))
+        (assert (holds? s))))))
+
+(defn- check-traces
+  "Seeded edit/toggle traces: the constraints always hold, the field just
+   edited keeps its value, and with priority fudging there are no
+   surprising flips (none appear without it either on this system)."
+  []
+  (doseq [seed (range 1 41) fudge? [false true]]
+    (reduce (fn [s i]
+              (let [x (nth (iterate tr/next-seed (+ (* 1000 seed) i)) 1)
+                    v (tr/pick x (conj r/editable :toggle))
+                    s' (if (= v :toggle)
+                         (r/set-aspect s (not (:aspect? s)))
+                         (r/edit s v (if (#{:wr :hr} v) (/ (mod x 30000) 100.0) (mod x 3000))))]
+                (assert (holds? s') (pr-str {:seed seed :step i :s s'}))
+                (when (not= v :toggle)
+                  (assert (= (get-in s' [:values v]) (if (#{:wr :hr} v) (/ (mod x 30000) 100.0) (mod x 3000))))
+                  (assert (nil? (k/surprises r/system (get-in s [:planner :plan]) (get-in s' [:planner :plan]) v))))
+                s'))
+            (r/init fudge?) (range 30))))
+
+(defn- check-fudging
+  "Liland's shape: C1 = (v1 + v2 = v3) sharing v3 with C2 = (v3 = v4);
+   touching v4 then v3 must not flip C1. This planner takes the
+   lexicographic optimum over all plans and showed no surprising flip here
+   or elsewhere (see the README), so the check pins that down, plus
+   fudging's stability, plus that surprises does report a real flip."
+  []
+  (let [eq (fn [a b] {:vars #{a b} :methods [{:out b :in [a] :f identity} {:out a :in [b] :f identity}]})
+        sys {:vars [:a :b :c :d] :constraints {:c1 (eq :a :b) :c2 (eq :c :d)}}]
+    ;; Touching a, C2 switches from writing d to writing c: unrelated to a.
+    (assert (= [:c2] (vec (k/surprises sys {:c1 0 :c2 0} {:c1 0 :c2 1} :a)))))
+  (let [tri {:vars #{:v1 :v2 :v3}
+             :methods [{:out :v3 :in [:v1 :v2] :f +} {:out :v1 :in [:v2 :v3] :f -} {:out :v2 :in [:v1 :v3] :f -}]}
+        eq {:vars #{:v3 :v4} :methods [{:out :v4 :in [:v3] :f identity} {:out :v3 :in [:v4] :f identity}]}
+        sys {:vars [:v1 :v2 :v3 :v4] :constraints {:c1 tri :c2 eq}}]
+    (assert (nil? (k/well-formedness sys)))
+    (doseq [fudge? [false true]]
+      (let [st (k/init sys #{:c1 :c2} [:v1 :v2 :v3 :v4] fudge?)
+            st4 (k/replan sys st :v4)
+            st3 (k/replan sys st4 :v3)]
+        (assert (nil? (k/surprises sys (:plan st4) (:plan st3) :v3)))
+        ;; Fudging is stable: planning again without a touch changes nothing.
+        (assert (= (:plan st3) (:plan (k/replan sys st3 nil))))))))
+
+;; --- GUI --------------------------------------------------------------------
+
+(defn- value [win name] (qt/get (u/find! win name) :value))
+
+(defn- spin!
+  "A write from outside the dialog's own write!: to the dialog, exactly a
+   user edit, since QSpinBox has only valueChanged."
+  [win name x]
+  (let [id (u/find! win name)]
+    (qt/set! id :value x)))
+
+(defn- gui-run [mechanism]
+  (let [win (h/open! mechanism true)
+        seen (atom [])
+        loops (atom 0)
+        {:keys [state]} (qt/state win :resize)]
+    ;; An unrelated observer, e.g. a preview or an accessibility bridge.
+    (qt/on! (u/find! win "absolute-height") :value-changed #(swap! seen conj %))
+    (add-watch state ::count (fn [_ _ _ _] (swap! loops inc)))
+    (try
+      (spin! win "absolute-width" 320)
+      (let [r {:values (mapv #(value win %) ["relative-width" "relative-height" "absolute-width" "absolute-height"])
+               :edits @loops :observer @seen}]
+        (reset! loops 0) (reset! seen [])
+        (spin! win "relative-width" 33.33)
+        (assoc r :rounding {:values (mapv #(value win %) ["relative-width" "absolute-width"])
+                            :edits @loops}))
+      (finally (qt/destroy! win)))))
+
+(defn- mounted-run
+  "Same edits through mounted.resize; renders are queued, so each step
+   waits a turn of the event loop. Calls (k result)."
+  [guard? k]
+  (let [mount (m/open! guard? true)
+        win (ui/root mount)
+        {:keys [state]} (qt/state win :resize)
+        edits (atom 0) seen (atom []) r (atom {})
+        vals #(mapv (fn [n] (value (ui/root mount) n)) %)]
+    (qt/on! (u/find! win "absolute-height") :value-changed #(swap! seen conj %))
+    (add-watch state ::count (fn [_ _ _ _] (swap! edits inc)))
+    (u/steps! 20
+      [#(spin! win "absolute-width" 320)
+       (fn [])
+       #(do (swap! r assoc :values (vals ["relative-width" "relative-height" "absolute-width" "absolute-height"])
+                           :edits @edits :observer @seen)
+            (reset! edits 0)
+            (spin! win "relative-width" 33.33))
+       (fn [])
+       #(swap! r assoc :rounding {:values (vals ["relative-width" "absolute-width"]) :edits @edits})]
+      #(do (ui/unmount! mount) (k @r)))))
+
+(defn -main [& _]
+  (check-well-formed)
+  (check-sound)
+  (doseq [f [false true]] (check-planner f))
+  (check-traces)
+  (check-fudging)
+  (u/run-check! "Resize: constraints and provenance"
+    (fn [done]
+      (let [runs (into {} (map (fn [m] [m (gui-run m)])) [:naive :quiet :provenance])]
+        (doseq [[m r] runs] (println "  " m (pr-str r)))
+        (let [{:keys [naive quiet provenance]} runs]
+          ;; Unguarded, each write echoes as an edit, and on rounding the
+          ;; echo of 213 px replaces the user's 33.33 % with 33.28 %.
+          (assert (< 1 (:edits naive)))
+          (assert (= [33.28 213] (get-in naive [:rounding :values])) "echo rewrites the edited field")
+          ;; Both guards give the right values with one planner run per edit.
+          (doseq [r [quiet provenance]]
+            (assert (= [50.0 50.0 320 240] (:values r)))
+            (assert (= 1 (:edits r)))
+            (assert (= [33.33 213] (get-in r [:rounding :values])))
+            (assert (= 1 (get-in r [:rounding :edits]))))
+          ;; The difference: quiet writes hide the change from the observer.
+          (assert (= [] (:observer quiet)) "QSignalBlocker hides writes")
+          (assert (= [240] (:observer provenance)) "provenance lets other listeners see writes"))
+        (mounted-run false
+          (fn [naive]
+            (println "   mounted unguarded" (pr-str naive))
+            (mounted-run true
+              (fn [guarded]
+                (println "   mounted guarded" (pr-str guarded))
+                (assert (= [50.0 50.0 320 240] (:values guarded)))
+                (assert (= 1 (:edits guarded)))
+                (assert (= [240] (:observer guarded)) "render writes reach other listeners")
+                (assert (= [33.33 213] (get-in guarded [:rounding :values])))
+                (assert (= 1 (get-in guarded [:rounding :edits])))
+                (assert (< 1 (:edits naive)) "unguarded echoes count as edits")
+                (assert (not= [33.33 213] (get-in naive [:rounding :values])) "unguarded echoes drift the edited field")
+                (done)))))))))

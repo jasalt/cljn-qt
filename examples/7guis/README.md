@@ -1,6 +1,6 @@
 # 7GUIs in cljn-qt
 
-Compare ways to express the [same seven tasks](https://eugenkiss.github.io/7guis/tasks), not seven different widget sets. All seven tasks run in the `handles/` style. Counter, Temperature Converter, Flight Booker, Timer and CRUD also run in the `mounted/` style. Circle Drawer and Cells don't have mounted versions yet ([see why](#not-implemented-yet)). Five tasks also have a `reactive/` experiment, and Cells has a pull-based version in `pull/`. These are not a third style: each one changes a single propagation decision in a `handles/` or `mounted/` baseline. Counter and Temperature Converter [deliberately don't have one](#reactive-experiments).
+Compare ways to express the [same seven tasks](https://eugenkiss.github.io/7guis/tasks), not seven different widget sets. All seven tasks run in the `handles/` style. Counter, Temperature Converter, Flight Booker, Timer and CRUD also run in the `mounted/` style. Circle Drawer and Cells don't have mounted versions yet ([see why](#not-implemented-yet)). Five tasks also have a `reactive/` experiment, and Cells has a pull-based version in `pull/`. `handles.resize` and `mounted.resize` add an image-resize dialog for #5, which is outside 7GUIs. These are not a third style: each one changes a single propagation decision in a `handles/` or `mounted/` baseline. Counter and Temperature Converter [deliberately don't have one](#reactive-experiments).
 
 From the repository root, with the `../clojurenative` checkout:
 
@@ -27,9 +27,9 @@ The local runner uses JIT and adds this directory to the module path. It doesn't
 
 ## Implementation handoff
 
-[#1](https://github.com/jasalt/cljn-qt/issues/1) and steps 1–2 of [#2](https://github.com/jasalt/cljn-qt/issues/2) are done: see [CRUD traces](#task-notes) and [Cells oracle](#task-notes). The pull-based Cells variant (#2 step 3) is a separate decision. It needs a table model, which is [#4](https://github.com/jasalt/cljn-qt/issues/4). [#9](https://github.com/jasalt/cljn-qt/issues/9) is done: see [Circle drag](#task-notes). Its Shift-constrained drag, drag-lock substitution and stock-widget event filter are optional change scenarios. [#3](https://github.com/jasalt/cljn-qt/issues/3) is done: see [Owned effects](#task-notes). The animation consumer and the "no render triggers a render" count are left open. [#4](https://github.com/jasalt/cljn-qt/issues/4) question 1 is done: `model/move!` is in the library, and CRUD is sorted and uses moves (see [Sorted CRUD](#task-notes)). Questions 2–3 and #2 step 3 are done example-local: see [Pull Cells](#task-notes). Promoting the table model is left to a second user. Next is [#5](https://github.com/jasalt/cljn-qt/issues/5). [`support.trace`](support/trace.jank) has the seeded generator and shrinking for command traces.
+[#1](https://github.com/jasalt/cljn-qt/issues/1) and steps 1–2 of [#2](https://github.com/jasalt/cljn-qt/issues/2) are done: see [CRUD traces](#task-notes) and [Cells oracle](#task-notes). The pull-based Cells variant (#2 step 3) is a separate decision. It needs a table model, which is [#4](https://github.com/jasalt/cljn-qt/issues/4). [#9](https://github.com/jasalt/cljn-qt/issues/9) is done: see [Circle drag](#task-notes). Its Shift-constrained drag, drag-lock substitution and stock-widget event filter are optional change scenarios. [#3](https://github.com/jasalt/cljn-qt/issues/3) is done: see [Owned effects](#task-notes). The animation consumer and the "no render triggers a render" count are left open. [#4](https://github.com/jasalt/cljn-qt/issues/4) question 1 is done: `model/move!` is in the library, and CRUD is sorted and uses moves (see [Sorted CRUD](#task-notes)). Questions 2–3 and #2 step 3 are done example-local: see [Pull Cells](#task-notes). Promoting the table model is left to a second user. [#5](https://github.com/jasalt/cljn-qt/issues/5) is done for the resize dialog: see [Resize](#task-notes). Quiet writes and provenance differ observably, while priority fudging showed no effect on this planner. The agenda (stage 2) is left open. Next is [#10](https://github.com/jasalt/cljn-qt/issues/10). [`support.trace`](support/trace.jank) has the seeded generator and shrinking for command traces.
 
-**After #5:** #10 → #6. [Reviewed order and scope](research-proposal.md#suggested-order) and [tracker #8](https://github.com/jasalt/cljn-qt/issues/8) give the later acceptance criteria; #7 is parked. [Reactive reading](reactive-reading.md) explains the experiments already built. The [first](research-proposal.md) and [second](research-proposal-2.md) proposals preserve alternatives and review decisions; their original recommendations are not additional backlog items. [Literature](literature.md) is the evidence record.
+**After #10:** #6. [Reviewed order and scope](research-proposal.md#suggested-order) and [tracker #8](https://github.com/jasalt/cljn-qt/issues/8) give the later acceptance criteria; #7 is parked. [Reactive reading](reactive-reading.md) explains the experiments already built. The [first](research-proposal.md) and [second](research-proposal-2.md) proposals preserve alternatives and review decisions; their original recommendations are not additional backlog items. [Literature](literature.md) is the evidence record.
 
 ## Task notes
 
@@ -101,6 +101,42 @@ Checks: [`checks.cells-pull`](checks/cells_pull.jank) runs the 40 seeded oracle 
 
 On this sheet, pull does far less work per edit because most dependents are never shown. The cost moves to reads: `data()` runs inside Qt's paint, and an evaluation error or a slow formula would surface there. A sheet whose every cell is visible would make pull pay the same evaluations as push, plus the dirty walk.
 
+**Resize: constraints and provenance** (#5; [`domain.constraints`](domain/constraints.jank), [`domain.resize`](domain/resize.jank), [`handles.resize`](handles/resize.jank), [`mounted.resize`](mounted/resize.jank)). This is not a 7GUIs task. It is the image-resize dialog of Haveraaen & Järvi. It has initial (fixed), relative (%) and absolute (px) width and height, constraints `wa = ⌊wi·wr/100⌋` and `ha = ⌊hi·hr/100⌋`, and a "keep aspect ratio" checkbox that enables `wr = hr`. Each variable has a stay, and touching it moves it to the top of the priority list. The planner picks one method per enabled constraint (single writer, acyclic) and keeps the strongest stays, lexicographically. These systems are tiny, so it enumerates the plans instead of implementing QuickPlan. Priority fudging (re-rank topologically along the chosen plan) is optional. Toggling the checkbox re-plans without touching anything, so the field edited last keeps its value.
+
+Telling the program's writes from the user's: `QSpinBox` and `QDoubleSpinBox` have only `valueChanged`, which also fires for `setValue`. The handles version takes the mechanism as an argument. In [`checks.resize`](checks/resize.jank), an extra `valueChanged` listener on absolute height plays an unrelated observer. The edits are: absolute width 320, then relative width 33.33 %.
+
+| | Planner runs (first edit / rounding edit) | Observer sees the 240 px write | After 33.33 % |
+|---|---|---|---|
+| handles, no guard | 3 / 11 | yes | 33.28 %, 213 px: the echo of 213 px replaced the user's value |
+| handles, `qt/set-quiet!` (`QSignalBlocker`) | 1 / 1 | **no** | 33.33 %, 213 px |
+| handles, provenance flag around own writes | 1 / 1 | yes | 33.33 %, 213 px |
+| mounted, no guard | 4 / 7 | yes | 33.13 %, 212 px: echoes drift |
+| mounted, ignore a value equal to the rendered one | 1 / 1 | yes | 33.33 %, 213 px |
+
+So the issue's "done when" is met. Quiet writes and provenance give the same values, but quiet writes hide the change from every other listener. `mount!` offers no hook for a provenance flag, so the mounted version compares each `valueChanged` with the value its state renders (`domain.resize/shown`, rounded as the box rounds). An echo carries exactly that value; a user edit differs from it. This is a cheaper provenance that needs no flag. It fails only if the user enters the value already shown, which is a no-op anyway.
+
+Planner checks:
+- *Well-formedness.* Ours checks that every method writes one variable of its constraint and reads the rest. That covers Liland's WF-1 and WF-2; WF-3 and WF-4 can't fail with single-output methods over distinct constraints. One malformed method is caught.
+- *Soundness.* Each method satisfies its predicate on 500 seeded random assignments. The 1e-9 in the floor absorbs float error, e.g. 640 × 37.5 / 100.
+- *Fixed scenarios.* Absolute width with aspect writes `wr hr ha`. Unchecking aspect and then editing height leaves width alone. Re-checking keeps the last-edited height.
+- *Traces.* 40 seeded edit/toggle traces of 30 steps, with and without fudging, check that the constraints hold, the edited field keeps its value, and nothing flips surprisingly.
+
+Removing the touch fails the toggle check, and ignoring the provenance flag fails the edit count.
+
+**A negative result on fudging.** `domain.constraints/surprises` reports a constraint whose method changed although its output isn't downstream of the touched variable. A fixed case checks that it does report such a flip. Exhaustive touch sequences on the resize system (with and without aspect, and with editable initial sizes), small hand-built shapes, and 242 random well-formed systems of three equality or sum constraints over five variables (40 priority and touch traces each) gave **no** surprising flip, with or without fudging. Liland's Fig. 3.1 scenario (`v1 + v2 = v3`, `v3 = v4`, touch v4 then v3) didn't flip either. We haven't established why. Possible reasons:
+- This planner takes the global lexicographic optimum over all plans, so with a total priority order it may already be order-consistent in a way that QuickPlan's retraction is not.
+- Our definition of "surprising" may be narrower than Liland's.
+
+So fudging stays implemented and checked for stability (planning again changes nothing), but it isn't needed by anything here. The agenda (stage 2) and Stokke et al.'s removal checks are left for later, as is a QuickPlan implementation that could show the flip.
+
+**Ownership as data, recorded rather than built** (the addendum). Each widget needed the following:
+- `QSpinBox`/`QDoubleSpinBox` emit `valueChanged` only, so every programmatic write needs provenance. The value must be compared after the box's own rounding (two decimals, whole pixels).
+- `QCheckBox` `toggled` also fires for programmatic writes. It was guarded the same way (ignore if equal to state).
+- `QLineEdit` (Temperature) needed nothing, because of `textEdited`.
+- No view state needed preserving; Qt keeps the spin box's own cursor when the value is unchanged.
+
+The need repeats, but it is one bit per widget ("has a user-only signal") plus one rule ("ignore an echo of what was rendered"), so no data description is warranted yet.
+
 ## Reactive experiments
 
 Each `reactive.*` namespace reuses the domain and, where possible, the baseline's widgets, so the diff is the propagation strategy. Each check targets the interaction that distinguishes it.
@@ -140,6 +176,7 @@ Measured with the examples here. Line counts are non-blank, non-comment lines pe
 6. **Painting.** Circle Drawer needs ellipses and fills; polylines approximate them.
 7. **Slots.** Starting a `QTimer` needs `native/with` and `cpp/.start`. Reflection reaches properties and signals, not slots. A `qt/invoke!` for slots and `Q_INVOKABLE`s would cover the remaining common no-argument calls (`start`, `close`, `selectAll`).
 8. **Testing.** User-level input helpers ([`checks/user.jank`](checks/user.jank)) belong in the library's test support. Qt 6 delegates commit on Return through a queued call, so a synchronous check must process events after the key press. `type!` replaces a field's text in one edit; `keys!` sends one key press per character at the cursor, which the Temperature check uses to show that a mounted render keeps the cursor and that every prefix (`-`, `-4`) is handled.
+9. **Provenance.** Spin boxes, sliders and check boxes have no user-only signal. `qt/set-quiet!` hides writes from every listener, so it is wrong when anything else observes the widget. `mount!` writes with `qt/set!` and can't mark its writes. In mounted views, comparing each signal with the rendered value worked for both widget kinds in [Resize](#task-notes), with no library change.
 
 ## Not implemented yet
 

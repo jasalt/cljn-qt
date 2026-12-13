@@ -1,0 +1,73 @@
+(ns handles.resize
+  "Image-resize dialog (issue #5), from Haveraaen & Järvi 2020: initial,
+   relative (%) and absolute (px) width and height, and a keep-aspect-ratio
+   checkbox. The fields are QDoubleSpinBox/QSpinBox, which have no
+   user-only signal: valueChanged fires for the program's setValue too, so
+   the dialog must tell its own writes from the user's. open! takes the
+   mechanism:
+
+     :naive       no guard: every write echoes back as an edit
+     :quiet       qt/set-quiet!, writes under QSignalBlocker: no echo, but
+                  every other valueChanged listener misses them too
+     :provenance  a flag set around the dialog's own writes; its handlers
+                  ignore valueChanged while it is set, other listeners
+                  still see every write
+
+   Which field to overwrite is decided by domain.constraints with the
+   recency planner (domain.resize); fudge? turns priority fudging on."
+  (:require [domain.resize :as r] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+
+(def fields
+  ;; [var object-name class props]
+  [[:wi "initial-width" :QSpinBox {:enabled false :maximum 10000}]
+   [:hi "initial-height" :QSpinBox {:enabled false :maximum 10000}]
+   [:wr "relative-width" :QDoubleSpinBox {:decimals 2 :maximum 1000.0 :suffix " %"}]
+   [:hr "relative-height" :QDoubleSpinBox {:decimals 2 :maximum 1000.0 :suffix " %"}]
+   [:wa "absolute-width" :QSpinBox {:maximum 10000 :suffix " px"}]
+   [:ha "absolute-height" :QSpinBox {:maximum 10000 :suffix " px"}]])
+
+
+(def layout
+  (into [:QWidget {:layout :grid :window-title "Resize image"}
+         [:QLabel {:text "Width" :cell [0 1]}] [:QLabel {:text "Height" :cell [0 2]}]
+         [:QLabel {:text "Initial" :cell [1 0]}] [:QLabel {:text "Relative" :cell [2 0]}]
+         [:QLabel {:text "Absolute" :cell [3 0]}]
+         [:QCheckBox {:id :aspect :object-name "keep-aspect" :text "Keep aspect ratio" :checked true :cell [4 0 1 3]}]]
+        (map-indexed (fn [i [v object-name cls props]]
+                       [cls (assoc props :id v :object-name object-name :cell [(inc (quot i 2)) (inc (mod i 2))])])
+                     fields)))
+
+(defn open!
+  ([] (open! :provenance true))
+  ([mechanism fudge?]
+   (let [{win :root built :ids} (ui/build layout)
+         state (atom (r/init fudge?))
+         ours (atom false)                ; provenance: inside our own write
+         ids (select-keys built (map first fields))
+         aspect (:aspect built)
+         write! (fn [values except]
+                  (doseq [[v id] ids :when (not= v except)
+                          :let [x (r/shown v (values v))]
+                          :when (not= x (qt/get id :value))]
+                    (case mechanism
+                      :quiet (qt/set-quiet! id :value x)
+                      :provenance (do (reset! ours true)
+                                      (try (qt/set! id :value x) (finally (reset! ours false))))
+                      :naive (qt/set! id :value x))))
+         edit! (fn [v x]
+                 (when-not (and (= mechanism :provenance) @ours)
+                   (swap! state r/edit v x)
+                   ;; The edited field keeps what the user typed; the
+                   ;; planner never writes it, since it was touched last.
+                   (write! (:values @state) v)))]
+     (write! (:values @state) nil)
+     (doseq [[v id] ids :when (some #{v} r/editable)]
+       (qt/on! id :value-changed (fn [x] (edit! v x))))
+     (qt/on! aspect :toggled (fn [on?]
+                               (swap! state r/set-aspect on?)
+                               (write! (:values @state) nil)))
+     (qt/assoc-state! win :resize {:state state :ids ids :aspect aspect})
+     (qt/show! win)
+     win)))
+
+(defn -main [& _] (qt/run! open!))

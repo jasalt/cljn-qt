@@ -1,0 +1,47 @@
+(ns mounted.resize
+  "Image-resize dialog (issue #5) in the mounted style. mount! writes props
+   with qt/set!, so every render's setValue emits valueChanged, which the
+   :on handler can't tell from a user edit, and mount! has no hook to wrap
+   its writes in a provenance flag. The handler instead ignores a value
+   equal to what the state already shows (r/shown): an echo carries
+   exactly the rendered value, whereas a user edit differs from it. The
+   echo still reaches other listeners.
+
+   Without the guard (guard? false) each echo is a touch: it changes the
+   planner's recency, and a rounded echo (33.28 % for 33.28125 %) is
+   solved as a new edit."
+  (:require [domain.resize :as r] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
+
+(defn view [state guard?]
+  (let [{:keys [values aspect?]} @state
+        on-edit (fn [v] (fn [x] (when-not (and guard? (= x (r/shown v (get-in @state [:values v]))))
+                                  (swap! state r/edit v x))))
+        spin (fn [cls v object-name row col props]
+               [cls (merge props {:object-name object-name :cell [row col] :value (r/shown v (values v))}
+                           (when (some #{v} r/editable) {:on {:value-changed (on-edit v)}}))])]
+    [:QWidget {:layout :grid :window-title "Resize image"}
+     [:QLabel {:text "Width" :cell [0 1]}] [:QLabel {:text "Height" :cell [0 2]}]
+     [:QLabel {:text "Initial" :cell [1 0]}] [:QLabel {:text "Relative" :cell [2 0]}]
+     [:QLabel {:text "Absolute" :cell [3 0]}]
+     (spin :QSpinBox :wi "initial-width" 1 1 {:enabled false :maximum 10000})
+     (spin :QSpinBox :hi "initial-height" 1 2 {:enabled false :maximum 10000})
+     (spin :QDoubleSpinBox :wr "relative-width" 2 1 {:decimals 2 :maximum 1000.0 :suffix " %"})
+     (spin :QDoubleSpinBox :hr "relative-height" 2 2 {:decimals 2 :maximum 1000.0 :suffix " %"})
+     (spin :QSpinBox :wa "absolute-width" 3 1 {:maximum 10000 :suffix " px"})
+     (spin :QSpinBox :ha "absolute-height" 3 2 {:maximum 10000 :suffix " px"})
+     [:QCheckBox {:object-name "keep-aspect" :text "Keep aspect ratio" :checked aspect? :cell [4 0 1 3]
+                  :on {:toggled #(when (not= % (:aspect? @state)) (swap! state r/set-aspect %))}}]]))
+
+(defn open!
+  ([] (open! true true))
+  ([guard? fudge?]
+   (let [state (atom (r/init fudge?))
+         mount (ui/mount! nil #(view state guard?) {:watch [state]})]
+     (qt/assoc-state! (ui/root mount) :resize {:state state})
+     (qt/show! (ui/root mount))
+     mount)))
+
+(defn -main [& _]
+  (let [mount (atom nil)]
+    (try (qt/run! #(reset! mount (open!)))
+         (finally (when @mount (ui/unmount! @mount))))))

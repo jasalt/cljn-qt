@@ -1,0 +1,139 @@
+(ns domain.constraints
+  "A small multi-way dataflow constraint planner, after HotDrink (issue #5).
+   Every variable has a stay; touching a variable gives its stay the top
+   priority. A plan picks one method per enabled constraint so that each
+   variable is written by at most one method and the methods form no
+   cycle. Among valid plans, the planner keeps the stays of the
+   highest-priority variables, lexicographically, as QuickPlan does by
+   retracting the weakest stays. Constraint systems here are tiny, so it
+   enumerates plans rather than implementing QuickPlan's search.
+
+   A system is {:vars [v ...] :constraints {c {:vars #{...} :methods [m ...]}}}
+   and a method {:out v :in [v ...] :f (fn [x ...] value)}, called with the
+   :in values in order.
+
+   Priority fudging (Foust et al. 2015, Liland 2024): after each plan, the
+   priorities are re-ranked along the solution graph, every output below
+   its inputs, ties kept in the old order. Without it, a constraint's
+   method can be forced by a neighbour and flip later when an unrelated
+   touch releases it.")
+
+(defn well-formedness
+  "Problems with system, or nil. Our list: every method writes one variable
+   of its constraint and reads the others (so each method covers the whole
+   constraint, as in HotDrink); a constraint has at least one method and
+   no two methods write the same variable; every constraint variable is a
+   system variable."
+  [{:keys [vars constraints]}]
+  (seq (for [[c {cvars :vars methods :methods}] constraints
+             problem (concat
+                       (when (empty? methods) [:no-methods])
+                       (when-not (every? (set vars) cvars) [:unknown-variable])
+                       (when-not (apply distinct? (or (seq (map :out methods)) [nil])) [:duplicate-output])
+                       (for [{:keys [out in]} methods
+                             :when (not (and (cvars out) (= (disj cvars out) (set in)) (= (count in) (count (set in)))))]
+                         [:method-not-covering out]))]
+         [c problem])))
+
+(defn- acyclic? [steps]
+  ;; steps: [[out in] ...]. Kahn on variables.
+  (let [producer (into {} (map (fn [[out in]] [out in])) steps)]
+    (loop [remaining producer]
+      (if (empty? remaining)
+        true
+        (let [ready (filter (fn [[_ in]] (not-any? remaining in)) remaining)]
+          (if (empty? ready) false (recur (apply dissoc remaining (map first ready)))))))))
+
+(defn plans
+  "Every valid plan, {constraint method-index}, for the enabled constraints,
+   in a fixed enumeration order."
+  [{:keys [constraints]} enabled]
+  (let [cs (sort (filter enabled (keys constraints)))]
+    (->> (reduce (fn [partial c]
+                   (for [p partial i (range (count (get-in constraints [c :methods])))]
+                     (assoc p c i)))
+                 [{}] cs)
+         (filter (fn [p]
+                   (let [steps (map (fn [[c i]] (let [m (get-in constraints [c :methods i])] [(:out m) (:in m)])) p)
+                         outs (map first steps)]
+                     (and (apply distinct? (or (seq outs) [nil])) (acyclic? steps))))))))
+
+(defn outputs [system plan]
+  (set (map (fn [[c i]] (get-in system [:constraints c :methods i :out])) plan)))
+
+(defn best
+  "The valid plan keeping the highest-priority stays (priority: variables,
+   strongest first). Ties go to the earliest plan in enumeration order.
+   nil when there is no valid plan (over-constrained)."
+  [system enabled priority]
+  (let [score (fn [p] (let [outs (outputs system p)] (mapv #(if (outs %) 0 1) priority)))]
+    (reduce (fn [a b] (if (or (nil? a) (pos? (compare (score b) (score a)))) b a))
+            nil (plans system enabled))))
+
+(defn steps
+  "The plan's methods in execution order: inputs before outputs."
+  [system plan]
+  (let [ms (map (fn [[c i]] (assoc (get-in system [:constraints c :methods i]) :constraint c)) plan)]
+    (loop [done #{} todo ms order []]
+      (if (empty? todo)
+        order
+        (let [outs (set (map :out todo))
+              [ready waiting] ((juxt filter remove) (fn [m] (not-any? outs (:in m))) todo)]
+          (recur (into done (map :out ready)) waiting (into order ready)))))))
+
+(defn downstream
+  "Variables reachable from v along the plan's methods (v excluded)."
+  [system plan v]
+  (let [ss (steps system plan)]
+    (loop [reached #{v}]
+      (let [more (into reached (keep (fn [m] (when (some reached (:in m)) (:out m)))) ss)]
+        (if (= more reached) (disj reached v) (recur more))))))
+
+(defn fudge
+  "Re-rank priority along the plan: a topological order of the solution
+   graph, every method's output after its inputs, ties in the old order."
+  [system plan priority]
+  (let [producer (into {} (map (fn [m] [(:out m) (:in m)])) (steps system plan))
+        rank (zipmap priority (range))]
+    (loop [placed [] placed? #{} left (sort-by rank priority)]
+      (if (empty? left)
+        placed
+        (let [v (first (filter (fn [v] (every? placed? (producer v))) left))]
+          (recur (conj placed v) (conj placed? v) (remove #{v} left)))))))
+
+(defn touch [priority v] (into [v] (remove #{v} priority)))
+
+(defn solve
+  "Run the plan's methods in order over values."
+  [system plan values]
+  (reduce (fn [vals {:keys [out in f]}] (assoc vals out (apply f (map vals in))))
+          values (steps system plan)))
+
+;; --- a planner state --------------------------------------------------------
+
+(defn init
+  "{:enabled :priority :plan :fudge?}. priority: strongest first."
+  [system enabled priority fudge?]
+  (let [plan (best system enabled priority)]
+    {:enabled enabled :plan plan :fudge? fudge?
+     :priority (if fudge? (fudge system plan priority) priority)}))
+
+(defn replan
+  "Plan again after a touch of v (nil: no touch, e.g. a constraint was
+   enabled or disabled)."
+  [system {:keys [enabled priority fudge?] :as st} v]
+  (let [priority (if v (touch priority v) priority)
+        plan (best system enabled priority)]
+    (assoc st :plan plan :priority (if fudge? (fudge system plan priority) priority))))
+
+(defn surprises
+  "Constraints whose method changed from old-plan to new-plan although
+   their output in new-plan isn't downstream of the touched variable v:
+   Liland's surprising flips."
+  [system old-plan new-plan v]
+  (let [down (downstream system new-plan v)]
+    (seq (for [[c i] new-plan
+               :when (and (contains? old-plan c) (not= i (old-plan c)))
+               :let [out (get-in system [:constraints c :methods i :out])]
+               :when (not (down out))]
+           c))))
