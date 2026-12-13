@@ -22,6 +22,7 @@ The local runner uses JIT and adds this directory to the module path. It doesn't
 | [`reactive/`](reactive) | One experiment per task, each a variation of a named baseline rather than a shared library. Timer and CRUD vary `mounted/`; Circle Drawer and Cells vary `handles/` and reuse its widgets; Flight sits between the two. See [Reactive experiments](#reactive-experiments). |
 | [`pull/`](pull) | [`pull.cells`](pull/cells.jank): Cells over a table model whose `data()` demands values, so only what Qt paints is evaluated (#2 step 3, #4). See [Pull Cells](#task-notes). |
 | [`search/`](search) | Search as you type (beads `cljn-qt-cpl.1`, outside 7GUIs): three wirings of one [`domain.search`](domain/search.jank) over a simulated native dictionary. See [Search as you type](#task-notes). |
+| [`replay/`](replay) | Read-only replay viewer (beads `cljn-qt-cpl.4`): a fault's trace replayed before and after its fix, the first changed observation and filters. See [Read-only replay pilot](#read-only-replay-pilot). |
 | [`live/`](live) | [`live.timer`](live/timer.jank): a live-revision host for the mounted Timer, with revisions in [`live/timer/`](live/timer) (#6). |
 | [`support/`](support) | Effects shared across styles, so no style imports another: the steady clock used by every Timer, the owned [effect runner](support/effects.jank) and the example-local [table model](support/table_model.jank). Also the seeded command generator and trace shrinking used by the trace checks. |
 | [`bench/`](bench) | Measurements run by hand, not checks: [`bench.cells`](bench/cells.jank) times and counts a full-sheet Cells edit. |
@@ -493,6 +494,37 @@ Limitations:
 - Circle Drawer has no delete, so "removal" is undo of a creation.
 - The agenda's selection is view state and isn't kept across day switches.
 - The agenda has no undo.
+
+### Read-only replay pilot
+
+Beads `cljn-qt-cpl.4`; [suggested supplemental examples §4](../experimental/suggested-supplemental-examples-for-7guis.md). [`support.replay`](support/replay.jank) (63 lines) replays one trace through two systems, before and after a fix. Each run gives one observation per command, and the comparison reports the first changed observation. Filters by command and observation key are views over the compared rows: the recorders aren't changed, and filtering never replays. [`support.replay-faults`](support/replay_faults.jank) (165 lines) holds 10 faults the checks already catch:
+- the six Circle Drawer command mutants (bounded undo and Escape-commits-preview get their own short traces, since the prefix doesn't reach them);
+- two CRUD notification mutants, replayed through `mounted.crud` windows;
+- the `cells-pull` shallow-dirty control;
+- a Flight reply applied without its request number.
+
+[`replay.viewer`](replay/viewer.jank) (104 lines) shows the rows with changes marked, the first changed observation and both observations of the selected row. [`checks.replay`](checks/replay.jank) checks the comparison:
+- every fault diverges, first at its recorded observation;
+- fixed against fixed never diverges, and the Qt CRUD runs included replay identically twice;
+- filters keep trace indices and never replay.
+
+**Predicted first divergence against observed.** Each fault's first divergent observation was written down from the mutant's code before anything was replayed (`:predicted`). For 6 of 10 the prediction was exact. One had the right step but the wrong keys, and three were wrong:
+- every slider move commits: predicted at the second preview, but the first already commits;
+- undo forgets redo: predicted at the undo during a drag, which is refused;
+- shallow dirty: predicted at a direct user, but the stale cell was two levels down.
+
+The recorded value is the observed one.
+
+**Viewer against the existing reports (logs + REPL).** The 10 faults were presented in a seeded random order. For logs, "steps" counts running the check, plus, when the check's report isn't the first changed observation, replaying both systems and reading rows up to it.
+
+| | correct first divergence | steps (sum) | wrong reports |
+|---|---|---|---|
+| Existing check reports | 7 of 10 | 41 | bounded undo: the restoration law reports step 4, observation 8; undo forgets redo: the law reports step 0, observation 9; stale reply: the Flight check asserts on a scripted state, no step |
+| Viewer | 10 of 10 | 10 | — |
+
+The law checks report the first *state* where a violating command can be constructed, which precedes the first divergence a replay can show. Both answers are useful, but they are different answers.
+
+**Decision: keep `support.replay` and the check; leave the viewer as is, and keep the workbench parked.** The viewer's 10/10 comes from `support.replay/first-divergence`. Calling the same function from the REPL gives the same answer in one step. So what beats the logs is the before/after comparison, not the window. Timings are machine time (1–1,500 ms per fault, dominated by Qt CRUD windows) and say nothing about people. No person debugged with either method, so the planned human measurement of steps and time is still open. It needs participants who don't know the faults, and the predictions above show that knowing the code doesn't give the answer. Not attempted: source editing, patch reconciliation, live revisions, effect or constraint panels.
 
 ## Reactive experiments
 
