@@ -2,7 +2,7 @@
 
 Design review, not a second implementation queue. See the [current handoff](README.md#implementation-handoff) for the next change and its acceptance checks.
 
-> **Review status (2026-12-12).** An external review of `research-proposal.md` §6 and [literature.md](literature.md). Each paper claim below was checked against the full text (paths in [literature.md](literature.md)), and each cljn-qt claim against the code and `docs/qt-api/`. Notes marked **Review** give the result. Summary: the paper readings are mostly accurate, and several correct our earlier summary. Most proposals fold into existing issues as checks rather than new tracks. Native specialization, lowering, static analysis and the workbench conflict with "evidence before API" at 7GUIs scale and are parked with [#7](https://github.com/jasalt/cljn-qt/issues/7).
+> **Review status (2026-12-12).** An external review of `research-proposal.md` §6 and [literature.md](literature.md). Each paper claim below was checked against the full text (paths in [literature.md](literature.md)), and each cljn-qt claim against the code and `docs/qt-api/`. Notes marked **Review** give the result. Summary: the paper readings are mostly accurate, and several correct our earlier summary. Most proposals fold into existing issues as checks rather than new tracks. Native specialization, lowering, static analysis and the workbench conflict with "evidence before API" at 7GUIs scale and are parked with [#7](../../docs/github-issues/7.md).
 
 Yes. The current plan is strong on **individual UI semantics**—propagation, models, constraints, gestures, effects, and reload—but the full papers suggest several larger gaps: **incremental computation beyond Cells, non-atomic evolution, composition, and the programming system itself**.
 
@@ -41,7 +41,7 @@ The distinctive cljn-qt opportunity is that **Qt’s virtual pull APIs can deman
 
 Bock et al. additionally motivate recording **actual versus speculative work**, and their future work suggests critical-path/span analysis. That could later guide a native C++ scheduler, but the reuse semantics are the more immediate experiment.
 
-> **Review: partly accepted, into [#2](https://github.com/jasalt/cljn-qt/issues/2).**
+> **Review: partly accepted, into [#2](../../docs/github-issues/2.md).**
 > - *Paper claims:* accurate. Adapton motivates its design with sharing, switching and swapping, and Bock's conclusion names span/critical path as future work for parallel evaluation.
 > - *"Qt's pull APIs can demand ClojureNative thunks directly":* this already exists. `model/make` takes `:data` as a ClojureNative fn that `QAbstractItemModel::data` calls, and `:paint-event` is called from `paintEvent`. A pull variant needs no new native machinery.
 > - *A C++-owned weak memo graph* would be a public cljn-qt API with no measurement behind it. Parked.
@@ -102,9 +102,9 @@ Then test appropriate GetPut/PutGet properties, while acknowledging that validat
 Direct C++ interop could lower stable adapters into typed conversion code while retaining the pure definitions as the oracle. This would be a useful alternative to generating a general binding abstraction from scattered special cases.
 
 > **Review: mostly declined.**
-> - *Existing coverage:* text ↔ value ↔ last-valid value is already handled by separating `:text-edited` from programmatic writes (Temperature, Flight). Domain id ↔ row index is the CRUD diffing model ([#4](https://github.com/jasalt/cljn-qt/issues/4)). The generic adapter map is the "binding abstraction" the reactive Flight experiment found negative.
-> - *Cheap part, into [#1](https://github.com/jasalt/cljn-qt/issues/1)/[#5](https://github.com/jasalt/cljn-qt/issues/5):* state the lens laws as properties of the existing pure conversions. For example, `parse ∘ fmt` (PutGet-like) holds within rounding for Temperature, while `fmt ∘ parse` (GetPut-like) fails on `"100.0"`. The proposal admits this lossiness. The properties document where the laws hold without new API.
-> - *Lowering adapters to C++:* parked with [#7](https://github.com/jasalt/cljn-qt/issues/7).
+> - *Existing coverage:* text ↔ value ↔ last-valid value is already handled by separating `:text-edited` from programmatic writes (Temperature, Flight). Domain id ↔ row index is the CRUD diffing model ([#4](../../docs/github-issues/4.md)). The generic adapter map is the "binding abstraction" the reactive Flight experiment found negative.
+> - *Cheap part, into [#1](../../docs/github-issues/1.md)/[#5](../../docs/github-issues/5.md):* state the lens laws as properties of the existing pure conversions. For example, `parse ∘ fmt` (PutGet-like) holds within rounding for Temperature, while `fmt ∘ parse` (GetPut-like) fails on `"100.0"`. The proposal admits this lossiness. The properties document where the laws hold without new API.
+> - *Lowering adapters to C++:* parked with [#7](../../docs/github-issues/7.md).
 
 ## 4. Non-atomic live evolution and coexisting schema versions
 
@@ -128,11 +128,11 @@ Two more missing scenarios come directly from the full paper:
 
 These make live revision a temporal and interaction problem, not just a record-field migration problem.
 
-> **Review: partly accepted, into [#6](https://github.com/jasalt/cljn-qt/issues/6).**
+> **Review: partly accepted, into [#6](../../docs/github-issues/6.md).**
 > - *Paper and code claims:* accurate. Edwards §6 ("Divergence Control") covers coexisting versions and bidirectional migration, and `docs/qt-api/class.md` confirms that old `:runtime` class versions stay allocated and their instances aren't migrated.
 > - *Coexisting versions:* Edwards' motivation is that schema, code and data *can't* be updated atomically (separate machines, zero-downtime deploys). A single cljn-qt process can update atomically, so running old and new Timer windows side by side tests a problem the system doesn't have. Parked.
 > - *Accepted:*
->   - **reload during an active drag or dialog** (after [#9](https://github.com/jasalt/cljn-qt/issues/9) exists);
+>   - **reload during an active drag or dialog** (after [#9](../../docs/github-issues/9.md) exists);
 >   - an explicit **pending-event policy** (drop, transform, defer, reject). Burckhardt et al. pick *drop*: the event queue is emptied on update.
 
 ## 5. Systematic exploration of multi-channel schedules
@@ -160,7 +160,7 @@ C++ instrumentation can capture the actual order at the Qt boundary and replay a
 
 It also enables **schedule shrinking**: remove commands, swap adjacent independent events, or shorten delays while preserving the failure. This is a structural improvement to the experiment harness rather than another UI framework.
 
-> **Review: accepted as the trace design for [#1](https://github.com/jasalt/cljn-qt/issues/1), not a separate track.** This is the strongest proposal.
+> **Review: accepted as the trace design for [#1](../../docs/github-issues/1.md), not a separate track.** This is the strongest proposal.
 > - *Paper claims:*
 >   - ChimpCheck §7.2 does propose reifying input domains beyond UI traces, but as a vision.
 >   - "Pérez–Nilsson explore alternative futures" overstates it: they generate input streams with QuickCheck and record/replay, with no branching exploration.
@@ -170,7 +170,7 @@ It also enables **schedule shrinking**: remove commands, swap adjacent independe
 >   - destruction, and later revisions.
 >
 >   The CRUD tester only emits user commands, but Timer, Flight and #3 then reuse the same format. `checks/timer_replay.jank` already replays wakeups as data.
-> - *Bounded interleavings* of named pairs (old async result vs new request, tick vs Reset, close vs completion) subsume the stale-response and owner checks in [#3](https://github.com/jasalt/cljn-qt/issues/3). Start with an explicit list of pairs, not general enumeration.
+> - *Bounded interleavings* of named pairs (old async result vs new request, tick vs Reset, close vs completion) subsume the stale-response and owner checks in [#3](../../docs/github-issues/3.md). Start with an explicit list of pairs, not general enumeration.
 > - *"Swap adjacent independent events"* needs an independence relation (partial-order reduction); defer it.
 > - *C++ capture at the Qt boundary* is unnecessary while checks drive the event loop themselves offscreen.
 
@@ -194,7 +194,7 @@ This measures whether interaction and feature composition actually reduce coupli
 
 Interacto also suggests generic command oracles worth reusing: `can-do`, `cannot-do`, `do`, `undo`, and `redo`, including sequences and selective histories.
 
-> **Review: partly accepted, into [#9](https://github.com/jasalt/cljn-qt/issues/9) and [#1](https://github.com/jasalt/cljn-qt/issues/1).**
+> **Review: partly accepted, into [#9](../../docs/github-issues/9.md) and [#1](../../docs/github-issues/1.md).**
 > - *Paper claims:* accurate. Interacto has `FromToData` shared by drag-and-drop and drag-lock, user-interaction substitution, and generated *can do / cannot do / do / undo / redo* test oracles.
 > - *Taken:*
 >   - substitution as a #9 change scenario: replace press-drag-release with drag-lock (click, move, click) or keyboard nudges, without touching the move command;
@@ -220,10 +220,10 @@ A Circle Drawer variant could duplicate panes from persistent state, while one n
 
 The particularly relevant cljn-qt question is whether a first-order component description can be lowered into a fused C++ transition, rather than interpreted through generic signal connections or reconciliation. This gives staged native lowering a semantic justification beyond the modest property-write speedups in issue #7.
 
-> **Review: duplication accepted into [#10](https://github.com/jasalt/cljn-qt/issues/10); lowering stays parked.**
+> **Review: duplication accepted into [#10](../../docs/github-issues/10.md); lowering stays parked.**
 > - *Paper claims:* accurate. Winograd-Cort & Hudak's running example duplicates a drawing pane from saved state, and they note that first-order structure enables optimization.
 > - *Duplication:* in this design state is already a value, so "duplicate pane" is cheap. Add it to #10 as a fourth policy check: copy, then diverge.
-> - *Fused C++ transitions:* a semantic justification isn't a measured win, and [#7](https://github.com/jasalt/cljn-qt/issues/7) recorded only modest gains from lowering property writes. Parked.
+> - *Fused C++ transitions:* a semantic justification isn't a measured win, and [#7](../../docs/github-issues/7.md) recorded only modest gains from lowering property writes. Parked.
 
 ## 8. Compile-time temporal analysis instead of only runtime checks
 
@@ -246,7 +246,7 @@ Fowler’s model transitions offer a complementary protocol-level experiment: de
 
 > **Review: the static analyzer is parked; the Fowler correction is accepted.**
 > - *Willow:* the proposal is right that Willow's contribution is a *static* type-and-effect system. literature.md undersold this. Willow also doesn't model mount/unmount (related work, §8), as the proposal says.
-> - *Why parked:* an analyzer needs effects as data, which [#3](https://github.com/jasalt/cljn-qt/issues/3) hasn't produced yet. Mounted views are ordinary fns, so there is nothing declarative to analyze. Revisit as a lint over #3's effect descriptions.
+> - *Why parked:* an analyzer needs effects as data, which [#3](../../docs/github-issues/3.md) hasn't produced yet. Mounted views are ordinary fns, so there is nothing declarative to analyze. Revisit as a lint over #3's effect descriptions.
 > - *Fowler correction:* "not relevant" was too strong. Linearity can't be enforced in ClojureNative, but a runtime used-once endpoint owned by the interpreter is checkable. Fowler's *model transitions* (separate model types instead of a sum type with impossible cases) apply directly to the async booking state machine in #3, and versioned completions are the stale-response check. literature.md is updated.
 
 ## 9. A self-sustainable live UI workbench
@@ -275,7 +275,7 @@ Direct manipulation could update pure data descriptions, effect plans, or source
 
 It also creates a natural way to dogfood the other experiments: the trace explorer, constraint editor, and migration preview can all be built with cljn-qt.
 
-> **Review: parked in [#7](https://github.com/jasalt/cljn-qt/issues/7#issuecomment-7659564627), except one item for [#6](https://github.com/jasalt/cljn-qt/issues/6).**
+> **Review: parked in [#7](../../docs/github-issues/7.md#issuecomment-7659564627), except one item for [#6](../../docs/github-issues/6.md).**
 > - *Paper claims:* accurate.
 >   - Burckhardt et al. navigate between boxes and code.
 >   - SwingStates has a state-machine visualizer.
@@ -298,12 +298,12 @@ I would add these as separate tracks rather than enlarge #5 or #6:
 Interaction substitution, settable native components, and static temporal analysis are then worthwhile second-stage experiments. The main missed opportunity is not another propagation mechanism; it is treating **computation demand, evolution, composition, and tooling as first-class parts of the functional/native boundary**.
 
 > **Review: closing.** We disagree with separate tracks. Each accepted item is a check or a stage inside an existing issue, and new tracks would dilute the P1 work:
-> - [#1](https://github.com/jasalt/cljn-qt/issues/1): multi-channel trace format; command oracles; lens-law properties.
-> - [#2](https://github.com/jasalt/cljn-qt/issues/2): sharing, switching and swapping in the pull variant.
-> - [#3](https://github.com/jasalt/cljn-qt/issues/3): named interleaving pairs; model transitions for async booking.
-> - [#5](https://github.com/jasalt/cljn-qt/issues/5): agenda as stage 2.
-> - [#6](https://github.com/jasalt/cljn-qt/issues/6): reload mid-interaction; pending-event policy; migration tests before reload.
-> - [#9](https://github.com/jasalt/cljn-qt/issues/9): interaction substitution.
-> - [#10](https://github.com/jasalt/cljn-qt/issues/10): duplicate pane.
+> - [#1](../../docs/github-issues/1.md): multi-channel trace format; command oracles; lens-law properties.
+> - [#2](../../docs/github-issues/2.md): sharing, switching and swapping in the pull variant.
+> - [#3](../../docs/github-issues/3.md): named interleaving pairs; model transitions for async booking.
+> - [#5](../../docs/github-issues/5.md): agenda as stage 2.
+> - [#6](../../docs/github-issues/6.md): reload mid-interaction; pending-event policy; migration tests before reload.
+> - [#9](../../docs/github-issues/9.md): interaction substitution.
+> - [#10](../../docs/github-issues/10.md): duplicate pane.
 >
-> Parked with [#7](https://github.com/jasalt/cljn-qt/issues/7): native memo graph, topology-specialized plans, adapter lowering, coexisting schema versions, fused settable components, static temporal analysis, workbench. The proposal's closing claim, "computation demand, evolution, composition and tooling as first-class parts of the functional/native boundary", matches research-proposal.md's "inspectable functional-to-native boundary". The disagreement is about order and evidence, not direction.
+> Parked with [#7](../../docs/github-issues/7.md): native memo graph, topology-specialized plans, adapter lowering, coexisting schema versions, fused settable components, static temporal analysis, workbench. The proposal's closing claim, "computation demand, evolution, composition and tooling as first-class parts of the functional/native boundary", matches research-proposal.md's "inspectable functional-to-native boundary". The disagreement is about order and evidence, not direction.
