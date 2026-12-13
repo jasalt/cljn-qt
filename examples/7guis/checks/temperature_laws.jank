@@ -1,0 +1,116 @@
+(ns checks.temperature-laws
+  "Lens-style laws for domain.temperature's pure conversions (#1). They
+   record where round trips hold and where formatting loses the typed text
+   on purpose. No new API: the laws take fmt, parse, c->f and f->c as a
+   map, so mutants can be checked against them.
+
+   Hold:
+   - parse (fmt x) is within half a unit of the sixth decimal of x.
+   - fmt is canonical: fmt (parse (fmt x)) = fmt x.
+   - Celsius text with up to six decimals survives C -> F -> C exactly:
+     rounding Fahrenheit to 1e-6 errs by at most 0.5e-6 / 1.8 Celsius.
+   - Fahrenheit text survives F -> C -> F only within 1e-6 (one unit of
+     the last shown decimal), even for whole numbers: rounding Celsius
+     errs by up to 0.5e-6, which 1.8 turns into up to 0.9e-6 Fahrenheit.
+     4425 F -> 2440.555556 C -> 4425.000001 F.
+
+   Don't hold, by design:
+   - fmt (parse s) = s. Non-canonical text such as \"100.0\", \"1e2\",
+     \" 5\" or \"-0\" comes back canonical, and values below 5e-7 become
+     \"0\". That is why the GUIs write only the other field and edit keeps
+     the typed text; the loss happens only if the user then edits the
+     other field."
+  (:require [domain.temperature :as t] [support.trace :as tr]))
+
+(def domain {:fmt t/fmt :parse t/parse :c->f t/c->f :f->c t/f->c})
+
+(defn- abs* [x] (if (neg? x) (- x) x))
+
+(defn- pow10 [d] (reduce * 1 (repeat d 10)))
+
+(defn decimal-text
+  "Canonical text of k / 10^d, written without going through doubles."
+  [k d]
+  (let [neg (neg? k) k (abs* k) p (pow10 d)
+        int-part (quot k p) frac (str (+ p (mod k p)))
+        frac (clojure.string/replace (subs frac 1) #"0+$" "")
+        s (if (empty? frac) (str int-part) (str int-part "." frac))]
+    (if (and neg (not= s "0")) (str "-" s) s)))
+
+(defn samples
+  "n seeded texts with exactly up to d decimals, magnitudes up to 10^4."
+  [seed n d]
+  (->> (iterate tr/next-seed (tr/next-seed seed)) (take n)
+       (map (fn [x] (let [[a b] (tr/rng x)
+                          digits (mod (quot b 65536) (inc d))
+                          k (- (mod (quot a 16) (* 2 (pow10 (+ 4 digits)))) (pow10 (+ 4 digits)))]
+                      (decimal-text k digits))))))
+
+(defn- doubles [seed n]
+  (->> (iterate tr/next-seed (tr/next-seed seed)) (take n)
+       (map (fn [x] (let [[a b] (tr/rng x)]
+                      (* (- (/ (double a) 2147483648.0) 0.5) (pow10 (mod b 9))))))))
+
+(defn laws
+  "Failures of the laws that hold, as [law input result]. Empty when they
+   all hold."
+  [{:keys [fmt parse c->f f->c]}]
+  (let [round-trip (fn [to from s] (fmt (from (parse (fmt (to (parse s)))))))
+        edges [0.0 -0.0 1e-7 -1e-7 4.9e-7 -4.9e-7 5.1e-7 1e15 -40.0]]
+    (concat
+      (for [x (concat (doubles 1 2000) edges)
+            :let [y (parse (fmt x))]
+            :when (not (and y (<= (abs* (- y x)) (+ 5.000001e-7 (* (abs* x) 1e-15)))))]
+        [:parse-fmt x (fmt x)])
+      (for [x (concat (doubles 2 2000) edges)
+            :let [s (fmt x)] :when (not= s (fmt (parse s)))]
+        [:fmt-canonical x s])
+      (for [s (samples 3 2000 6)
+            :let [r (round-trip c->f f->c s)] :when (not= s r)]
+        [:c-f-c s r])
+      (for [s (samples 4 2000 6)
+            :let [r (round-trip f->c c->f s)]
+            :when (not (<= (abs* (- (parse r) (parse s))) (+ 1e-6 (* (abs* (parse s)) 1e-15))))]
+        [:f-c-f-within s r]))))
+
+(def lossy
+  "Text that formatting changes on purpose: input -> what fmt (parse s)
+   gives."
+  {"100.0" "100" "100.00" "100" "1e2" "100" " 5" "5" "+5" "5" "007" "7"
+   "-0" "0" "-0.0" "0" "0.0000004" "0" "1.23456789" "1.234568"})
+
+(defn lossy-problems [{:keys [fmt parse]}]
+  (for [[s want] lossy :let [got (fmt (parse s))] :when (not= want got)] [:lossy s got]))
+
+(defn f-c-f-counterexamples
+  "Whole Fahrenheit texts that don't survive F -> C -> F exactly."
+  [{:keys [fmt parse c->f f->c]}]
+  (for [s (samples 5 2000 0)
+               :let [r (fmt (c->f (parse (fmt (f->c (parse s))))))]
+               :when (not= s r)]
+           [s r]))
+
+(defn -main [& _]
+  (assert (empty? (laws domain)) (pr-str (take 5 (laws domain))))
+  (assert (empty? (lossy-problems domain)) (pr-str (lossy-problems domain)))
+  (assert (= "4425.000001" (t/convert :celsius (t/convert :fahrenheit "4425"))))
+  (let [ces (f-c-f-counterexamples domain)]
+    (assert (seq ces) "whole Fahrenheit values should not always survive exactly")
+    (println "   F -> C -> F inexact for" (count ces) "of 2000 whole numbers, e.g." (pr-str (first ces))))
+  ;; The edited field keeps the typed text; only the other one is
+  ;; canonical. Typing the converted value back loses "100.0".
+  (let [s (t/edit t/initial :celsius "100.0")]
+    (assert (= {:celsius "100.0" :fahrenheit "212"} s))
+    (assert (= {:celsius "100" :fahrenheit "212"} (t/edit s :fahrenheit "212"))))
+  ;; Mutants: the laws must catch them.
+  (let [one-decimal (fn [x] (let [s (format "{:.1f}" (double x))
+                                  s (clojure.string/replace s #"\.?0+$" "")]
+                              (if (= s "-0") "0" s)))
+        unstripped (fn [x] (format "{:.6f}" (double x)))
+        rounding-c->f (fn [c] (+ 32.0 (* (double c) 1.8) 1e-6))]
+    (assert (some #(= :c-f-c (first %)) (laws (assoc domain :fmt one-decimal))) "one decimal")
+    (assert (seq (lossy-problems (assoc domain :fmt unstripped))) "trailing zeros")
+    (assert (some #(= :fmt-canonical (first %)) (laws (assoc domain :fmt (fn [x] (if (neg? x) (str "-" (t/fmt (- x))) (t/fmt x))))))
+            "-0")
+    (assert (some #(= :c-f-c (first %)) (laws (assoc domain :c->f rounding-c->f))) "biased conversion"))
+  (println "Temperature conversion laws passed"))
