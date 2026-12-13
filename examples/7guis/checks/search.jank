@@ -1,0 +1,381 @@
+(ns checks.search
+  "Search as you type (cljn-qt-cpl.1): domain.search without Qt, then the
+   three wirings (search.direct, search.latest, search.effects) against
+   real task/start! workers on support.dictionary.
+
+   Pure: stale success and error replies, the debounce generation, the
+   every-result order with out-of-order arrivals, the outstanding cap, and
+   seeded interleavings checked against domain.search/problems.
+   GUI, per wiring and policy, with a gated service so reply order is
+   chosen by the check: an older success or error released after a newer
+   one, close with a pending debounce and outstanding requests (no
+   delivery, cleanup once per task, workers that ignore cancellation still
+   finish), two owners with one closed, the debounce races, and rapid
+   typing at about 16 keys/s with an ungated service. Negative controls
+   run through the same scenarios."
+  (:require [domain.search :as s] [support.dictionary :as dict] [support.trace :as trace]
+            [search.window :as w] [search.direct :as direct] [search.latest :as latest]
+            [search.effects :as sfx] [support.clock :as clock] [checks.user :as u]
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.task :as task]))
+
+;; --- pure ---------------------------------------------------------------------
+
+(defn- fold [s commands] (reduce s/step s commands))
+
+(defn- result [q] {:count (count q) :matches [q]})
+
+(defn- stale-replies! [step]
+  (let [s0 (s/initial {:policy :latest})
+        a (fold s0 [[:edit "ka"] [:fire 1]])
+        b (fold a [[:edit "kal"] [:fire 2]])]
+    (assert (= {1 "ka"} (update-vals (:outstanding a) :query)))
+    (assert (= {2 "kal"} (update-vals (:outstanding b) :query)) "the edit abandoned request 1")
+    (assert (= 1 (:abandoned b)))
+    (doseq [late [[:reply 1 (result "ka")] [:failed 1 "boom"]]]
+      (let [after-new (step (step b [:reply 2 (result "kal")]) late)]
+        (assert (= "kal" (get-in after-new [:shown :query])) (str "stale " (first late) " after newer reply"))
+        (assert (= 1 (get-in after-new [:dropped (first late)]))))
+      (let [before-new (step b late)]
+        (assert (nil? (:shown before-new)) (str "stale " (first late) " before newer reply"))))))
+
+(defn- pure-check! []
+  (stale-replies! s/step)
+  (let [s0 (s/initial {:policy :latest})]
+    ;; Generation: a fire for an older edit does nothing.
+    (let [s1 (fold s0 [[:edit "k"] [:edit "ka"] [:fire 1]])]
+      (assert (empty? (:outstanding s1)) "an old debounce doesn't issue a request")
+      (assert (= 1 (:stale-fires s1)))
+      (assert (= {1 "ka"} (update-vals (:outstanding (s/step s1 [:fire 2])) :query))))
+    ;; Same query again: nothing new while outstanding or shown.
+    (let [s1 (fold s0 [[:edit "ka"] [:fire 1] [:edit "ka "] [:fire 2]])]
+      (assert (= [1] (keys (:outstanding s1))) "a request for the same query is kept, not repeated")
+      (let [s2 (fold s1 [[:reply 1 (result "ka")] [:edit "KA"] [:fire 3]])]
+        (assert (empty? (:outstanding s2)) "the shown query isn't requested again")))
+    ;; Blank text clears.
+    (assert (nil? (:shown (fold s0 [[:edit "ka"] [:fire 1] [:reply 1 (result "ka")] [:edit " "] [:fire 2]]))))
+    ;; Effects: debounce while pending, one search per outstanding.
+    (assert (= {:debounce {:kind :debounce :gen 1 :ms 150}} (s/effects (s/step s0 [:edit "x"]))))
+    (assert (= {[:search 1] {:kind :search :n 1 :query "x"}} (s/effects (fold s0 [[:edit "x"] [:fire 1]])))))
+  ;; Every result: out-of-order replies are logged in request order.
+  (let [e (s/initial {:policy :every :max-outstanding 2})
+        three (fold e [[:edit "a"] [:fire 1] [:edit "ab"] [:fire 2] [:edit "abc"] [:fire 3]])]
+    (assert (= [1 2] (keys (:outstanding three))) "the cap holds")
+    (assert (= "abc" (:pending three)))
+    (let [s1 (s/step three [:reply 2 (result "ab")])]
+      (assert (empty? (:log s1)) "reply 2 waits for reply 1")
+      (assert (nil? (:shown s1)))
+      (let [s2 (s/step s1 [:failed 1 "boom"])]
+        (assert (= [1 2] (map :n (:log s2))))
+        (assert (= "boom" (:error (first (:log s2)))))
+        (assert (= "ab" (get-in s2 [:shown :query])))
+        (assert (= {3 "abc"} (update-vals (:outstanding s2) :query)) "a freed slot issues the pending query")
+        (assert (nil? (:pending s2))))))
+  ;; Seeded interleavings: any order of edits, fires and completions.
+  (doseq [policy [:latest :every] seed (range 1 21)]
+    (let [texts ["k" "ka" "kal" "lo" "" "mi" "ka"]
+          command (fn [x st]
+                    (let [[a b c] (trace/rng x)
+                          ns (vec (concat (keys (:outstanding st)) (range 1 (inc (:requests st)))))]
+                      (case (trace/pick a [:edit :edit :fire :fire :reply :reply :failed :progress])
+                        :edit [:edit (trace/pick b texts)]
+                        :fire [:fire (trace/pick b [(:gen st) (:gen st) (dec (:gen st))])]
+                        :reply [:reply (if (seq ns) (trace/pick b ns) 1) (result "r")]
+                        :failed [:failed (if (seq ns) (trace/pick b ns) 1) "boom"]
+                        :progress [:progress (if (seq ns) (trace/pick b ns) 1) 0.5])))
+          s0 (s/initial {:policy policy :max-outstanding 2})
+          t (trace/generate seed 60 s0 command s/step)]
+      (loop [prev nil st s0 [c & more] t i 0]
+        (let [ps (s/problems prev st)]
+          (assert (empty? ps) (pr-str {:policy policy :seed seed :step i :problems ps
+                                       :shrunk (trace/shrink t #(seq (s/problems nil (fold s0 %))))})))
+        (when c (recur st (s/step st c) more (inc i))))))
+  ;; Negative controls for the pure laws.
+  (let [apply-any (fn [st [op a b :as c]]
+                    (if (#{:reply :failed} op)
+                      (assoc st :shown (if (= op :reply) (merge {:n a} b) {:n a :error b}))
+                      (s/step st c)))
+        caught? (fn [f] (try (f) false (catch :default _ true)))]
+    (assert (caught? #(stale-replies! apply-any)) "control: a domain applying any reply")
+    ;; A fire that ignores the generation issues a request per keystroke.
+    (let [any-gen (fn [st [op :as c]] (s/step st (if (= :fire op) [:fire (:gen st)] c)))]
+      (assert (= 2 (count (:outstanding (reduce any-gen (s/initial {:policy :every})
+                                                 [[:edit "k"] [:fire 1] [:edit "ka"] [:fire 1]]))))
+              "control: fire ignoring the generation"))
+    ;; Every result without the reorder buffer: caught by problems.
+    (let [unordered (fn [st [op a b :as c]]
+                      (if (and (= :every (:policy st)) (= :reply op) (contains? (:outstanding st) a))
+                        (-> st (update :outstanding dissoc a) (update :log conj {:n a}))
+                        (s/step st c)))
+          st (reduce unordered (s/initial {:policy :every})
+                     [[:edit "a"] [:fire 1] [:edit "ab"] [:fire 2] [:reply 2 (result "ab")]])]
+      (assert (some #(= :log-not-in-request-order (first %)) (s/problems nil st))
+              "control: every result without reordering")))
+  (println "   pure: stale replies, generations, request-order log, cap, 40 seeded traces"))
+
+;; --- GUI ----------------------------------------------------------------------
+
+(defn- naive-open!
+  "Negative control: a future and qt/later! per request, as in
+   docs/qt-api/threads.md's plain pattern, with nothing tying delivery to
+   the window."
+  [opts]
+  (w/open! (merge {:service (dict/service)} opts)
+    (fn [{:keys [root state send! service] :as app}]
+      (let [arm! (w/debouncer root (:debounce-ms @state) send!)]
+        (add-watch state ::naive
+                   (fn [_ _ old new]
+                     (when (not= (:gen old) (:gen new)) (arm! (:gen new)))
+                     (doseq [[n q] (sort (w/new-requests old new))]
+                       (w/started! app n)
+                       (let [work (dict/job service n q)]
+                         (future
+                           (let [r (work {})]
+                             (qt/later! 0 #(do (send! [:reply n r]) (w/finished! app n :done)))))))))))))
+
+(def wirings
+  [["direct" direct/open!] ["latest" latest/open!] ["effects" sfx/open!]])
+
+(defn- now [] (clock/now-seconds))
+(defn- text [app k] (qt/get (u/find! (:root app) k) :text))
+(defn- render! [app] (ui/render! (:mount app)))
+(defn- edit! [app t] ((:send! app) [:edit t]))
+
+(defn- chain
+  "Run steps on the GUI thread, then (done). A step is [delay-ms f], or
+   [:until pred] which polls pred every 5 ms for up to 5 s."
+  [steps done]
+  (if-let [[[a f] & more] (seq steps)]
+    (if (= :until a)
+      (let [deadline (+ (now) 5.0)]
+        (letfn [(poll []
+                  (cond (f) (chain more done)
+                        (< deadline (now)) (throw (ex-info "check: timed out waiting" {}))
+                        :else (qt/later! 5 poll)))]
+          (poll)))
+      (qt/later! a (fn [] (f) (chain more done))))
+    (qt/later! 0 done)))
+
+(defn- idle? [] (zero? (:in-flight (dict/counters))))
+
+(def ^:private settle [[:until idle?] [50 (fn [])]])
+
+(defn- delta [before] (merge-with - (dict/counters) before))
+
+(defn- cleanup-problems
+  "Every started task cleaned up exactly once."
+  [app]
+  (let [{:keys [started cleanups]} @(:stats app)]
+    (cond-> []
+      (not= started (count cleanups)) (conj [:cleanups-missing started cleanups])
+      (some #(not= 1 (count %)) (vals cleanups)) (conj [:cleanup-not-once cleanups]))))
+
+(defn- stale-order
+  "Request 1 (\"ka\") is released after request 2 (\"kal\"), as a success
+   or an error. Calls (k observations)."
+  [open! policy fail-old? k]
+  (let [svc (dict/service {:gated? true :fail? #(and fail-old? (= % "ka"))})
+        app (atom nil) before (atom nil)]
+    [[0 #(do (reset! before (dict/counters))
+             (reset! app (open! {:policy policy :debounce-ms 20 :service svc}))
+             (edit! @app "ka"))]
+     [80 #(do (assert (= 1 (:requests @(:state @app))) "the debounce issued request 1")
+              (edit! @app "kal"))]
+     [80 #(do (assert (= 2 (:requests @(:state @app))) "and request 2")
+              (dict/release! svc "kal"))]
+     [100 #(dict/release! svc "ka")]
+     [:until idle?] [50 (fn [])]
+     [0 #(let [a @app st @(:state a)]
+           (render! a)
+           (k {:state st :status (text a "status") :stats @(:stats a)
+               :cleanup (cleanup-problems a) :native (delta @before)})
+           (w/close! a))]]))
+
+(defn- close-during
+  "Close the window with request 1 outstanding and, when debounce?, an
+   edit's debounce pending. Then release everything."
+  [open! policy debounce? k]
+  (let [svc (dict/service {:gated? true})
+        app (atom nil) before (atom nil) at-close (atom nil)]
+    [[0 #(do (reset! before (dict/counters))
+             (reset! app (open! {:policy policy :debounce-ms 30 :service svc}))
+             (edit! @app "ka"))]
+     [90 #(let [a @app]
+            (when debounce? (edit! a "kal"))
+            (reset! at-close @(:stats a))
+            (w/close! a)
+            (assert (not (qt/alive? (:root a)))))]
+     [60 #(dict/release! svc :all)]
+     [:until idle?] [80 (fn [])]
+     [0 #(let [a @app]
+           (k {:stats @(:stats a) :at-close @at-close :state @(:state a)
+               :cleanup (cleanup-problems a) :native (delta @before)}))]]))
+
+(defn- two-owners
+  "Two windows of one wiring search at once; one is closed before the
+   replies are released. The other must complete."
+  [open! policy k]
+  (let [svc-a (dict/service {:gated? true}) svc-b (dict/service {:gated? true})
+        apps (atom nil)]
+    [[0 #(do (reset! apps [(open! {:policy policy :debounce-ms 20 :service svc-a})
+                           (open! {:policy policy :debounce-ms 20 :service svc-b})])
+             (doseq [a @apps] (edit! a "ka")))]
+     [80 #(do (w/close! (first @apps))
+              (dict/release! svc-a :all) (dict/release! svc-b :all))]
+     [:until idle?] [50 (fn [])]
+     [0 #(let [[a b] @apps]
+           (render! b)
+           (k {:a @(:stats a) :b-status (text b "status") :b-shown (:shown @(:state b))
+               :cleanup (into (cleanup-problems a) (cleanup-problems b))})
+           (w/close! b))]]))
+
+(defn- burst
+  "Keys typed one at a time (u/keys!) faster than the debounce: one
+   request, for the last text."
+  [open! policy k]
+  (let [svc (dict/service {:gated? true}) app (atom nil)]
+    [[0 #(do (reset! app (open! {:policy policy :debounce-ms 60 :service svc}))
+             (u/keys! (u/find! (:root @app) "query") "k"))]
+     [20 #(u/keys! (u/find! (:root @app) "query") "a")]
+     [20 #(u/keys! (u/find! (:root @app) "query") "l")]
+     [150 #(dict/release! svc :all)]
+     [:until idle?] [50 (fn [])]
+     [0 #(let [a @app]
+           (k {:state @(:state a) :stats @(:stats a)})
+           (w/close! a))]]))
+
+(def typing-script
+  "[delay-ms text]: about 16 keys/s with pauses longer than the debounce."
+  (concat (map vector (repeat 60) ["k" "a"]) [[300 "l"]] (map vector (repeat 60) ["o" "m" "i"])
+          [[300 "r"]] [[60 "a"]]))
+
+(defn- typing
+  "Type typing-script against an ungated cooperative service with
+   latency-ms, then wait for quiet. Reports the measurements."
+  [open! policy debounce-ms k]
+  (let [svc (dict/service {:latency-ms 120 :cooperative? true :chunks 8 :passes 3})
+        app (atom nil) before (atom nil)
+        type! (fn [t] (u/keys! (u/find! (:root @app) "query") t))]
+    (concat
+      [[0 #(do (dict/reset-max!)
+               (reset! before (dict/counters))
+               (reset! app (open! {:policy policy :debounce-ms debounce-ms :service svc})))]]
+      (map (fn [[ms t]] [ms #(type! t)]) typing-script)
+      [[400 (fn [])] [:until idle?] [100 (fn [])]
+       [0 #(let [a @app st @(:state a)
+                 {:keys [steps commands started latencies] :as stats} @(:stats a)]
+             (render! a)
+             (k {:query (s/query-of (:text st)) :shown (:shown st) :log (:log st)
+                 :steps steps :requests started :commands commands
+                 :dropped (reduce + (vals (:dropped st))) :abandoned (:abandoned st)
+                 :renders (:renders (ui/stats (:mount a)))
+                 :native (delta @before) :max-in-flight (:max-in-flight (dict/counters))
+                 :latency-ms (when (seq latencies) (long (* 1000 (last latencies))))
+                 :cleanup (cleanup-problems a)})
+             (w/close! a))]])))
+
+(defn- statuses [stats] (update-vals (:cleanups stats) first))
+
+(defn- scenarios
+  "[label steps-fn check-fn] for every wiring and policy."
+  [report]
+  (concat
+    (for [[wl open!] wirings policy [:latest :every] fail-old? [false true]
+          :when (not (and (= wl "latest") (= policy :every)))]
+      [(str wl " " (name policy) ", older " (if fail-old? "error" "success") " after newer")
+       #(stale-order open! policy fail-old? %)
+       (fn [{:keys [state status stats cleanup native]}]
+         (assert (empty? cleanup) (pr-str cleanup))
+         (assert (= "kal" (get-in state [:shown :query])) (pr-str (:shown state)))
+         (assert (not (:error (:shown state))))
+         (assert (re-find #"for \"kal\"$" status) status)
+         (assert (= 2 (:finished native)) "both blocked workers finished")
+         (if (= policy :every)
+           (do (assert (= [1 2] (map :n (:log state))))
+               (assert (= fail-old? (some? (:error (first (:log state)))))))
+           (let [dropped (+ (get-in state [:dropped :reply]) (get-in state [:dropped :failed]))]
+             ;; direct leaves the stale reply to the domain; the others
+             ;; cancel request 1, so cljn-qt.task suppresses it.
+             (if (= wl "direct")
+               (do (assert (= 1 dropped) "the domain drops the stale reply")
+                   (assert (= (if fail-old? :failed :done) (get (statuses stats) 1))))
+               (do (assert (zero? dropped) "the cancelled task delivers nothing")
+                   (assert (= :cancelled (get (statuses stats) 1))))))))])
+    ;; task/latest under every result: run! cancels request 1, which the
+    ;; domain still waits for, so the log stalls.
+    [["latest every (negative): run! cancels a request the log waits for"
+      #(stale-order latest/open! :every false %)
+      (fn [{:keys [state stats]}]
+        (assert (empty? (:log state)) "nothing can be logged")
+        (assert (contains? (:outstanding state) 1))
+        (assert (= :cancelled (get (statuses stats) 1)))
+        (report "latest/every" "log stalls: request 1 cancelled, outstanding forever"))]]
+    (for [[wl open!] (conj wirings ["naive (control)" naive-open!])
+          policy [:latest :every] debounce? [false true]
+          :when (not (and (= wl "latest") (= policy :every)))]
+      [(str wl " " (name policy) ", close during request" (when debounce? " and debounce"))
+       #(close-during open! policy debounce? %)
+       (fn [{:keys [stats at-close state cleanup native]}]
+         (if (= wl "naive (control)")
+           (assert (pos? (:after-close stats)) "control: delivery after close not caught")
+           (do (assert (zero? (:after-close stats)) (str "a step after close: " (pr-str stats)))
+               (assert (= (:steps at-close) (:steps stats)))
+               (assert (empty? cleanup) (pr-str cleanup))
+               (assert (= 1 (:requests state)) "the pending debounce never fired")
+               (assert (every? #{:cancelled} (vals (statuses stats))) (pr-str (statuses stats)))))
+         (assert (= (:started native) (:finished native)) "workers ignoring cancellation finished"))])
+    (for [[wl open!] wirings policy [:latest :every]
+          :when (not (and (= wl "latest") (= policy :every)))]
+      [(str wl " " (name policy) ", two owners, one closed")
+       #(two-owners open! policy %)
+       (fn [{:keys [a b-shown b-status cleanup]}]
+         (assert (zero? (:after-close a)))
+         (assert (empty? cleanup) (pr-str cleanup))
+         (assert (= (:count (dict/search "ka")) (:count b-shown)) "the other owner completes")
+         (assert (re-find #"for \"ka\"$" b-status) b-status))])
+    (for [[wl open!] wirings policy [:latest :every]
+          :when (not (and (= wl "latest") (= policy :every)))]
+      [(str wl " " (name policy) ", keys during the debounce")
+       #(burst open! policy %)
+       (fn [{:keys [state stats]}]
+         (assert (= 1 (:requests state)) "one request per pause")
+         (assert (= "kal" (get-in state [:shown :query])))
+         (assert (= 3 (get-in stats [:commands :edit]))))])
+    (for [[wl open!] wirings policy [:latest :every] debounce-ms [0 100]
+          :when (not (and (= wl "latest") (= policy :every)))]
+      [(str wl " " (name policy) ", typing at 16 keys/s, debounce " debounce-ms " ms")
+       #(typing open! policy debounce-ms %)
+       (fn [{:keys [query shown log requests cleanup native] :as m}]
+         (report (str wl "/" (name policy) "/" debounce-ms) (dissoc m :shown :log :cleanup :commands :query))
+         (assert (empty? cleanup) (pr-str cleanup))
+         (assert (= "kalomira" query))
+         (assert (= query (:query shown)) "the last query is shown")
+         (assert (= (:count (dict/search query)) (:count shown)) "the shown count matches the oracle")
+         (assert (= (:started native) (+ (:finished native) (:stopped native))))
+         (when (= debounce-ms 100) (assert (= 3 requests) "one request per pause"))
+         ;; Native work in flight: under :every the domain's cap bounds it
+         ;; for every wiring. Under :latest only cancellation bounds it: a
+         ;; cancelled cooperative worker stops at its next chunk, so at most
+         ;; one old and one new overlap. direct never cancels, so its bound
+         ;; is the number of keys typed while a lookup runs (pinned at > 2
+         ;; with no debounce, to show the difference).
+         (let [mif (:max-in-flight m)]
+           (cond (= policy :every) (assert (<= mif 4) (str "cap: " mif))
+                 (not= wl "direct") (assert (<= mif 2) (str "cancelled work stops: " mif))
+                 (zero? debounce-ms) (assert (< 2 mif) (str "direct is unbounded: " mif))))
+         (when (= policy :every) (assert (= requests (count log)) "every request is logged")))])))
+
+(defn -main [& _]
+  (pure-check!)
+  (println "   dictionary:" (dict/size) "words")
+  (let [reports (atom [])]
+    (u/run-check! "Search as you type: three wirings, two policies"
+      (fn [done]
+        (let [keeper (qt/make :QWidget {:object-name "keeper"})]
+          (qt/show! keeper)
+          (letfn [(run [[[label steps check] & more]]
+                    (if-not label
+                      (do (qt/destroy! keeper) (done))
+                      (chain (steps (fn [obs] (check obs) (println "  " label "-> ok")))
+                             #(run more))))]
+            (run (scenarios (fn [label m] (swap! reports conj [label m]))))))))
+    (doseq [[label m] @reports] (println "  " label (pr-str m)))))
