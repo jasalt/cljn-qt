@@ -30,6 +30,32 @@
     (throw (ex-info "cljn-qt: expected an object id" {:id id})))
   id)
 
+(defn- call-site [op arg forms origin]
+  ;; &form lacks metadata, but the reader annotates the first argument.
+  {:operation op :origin origin :form (pr-str (list* (symbol "cljn-qt.native" (name op)) arg forms))
+   :source (or (:jank/source (meta arg)) {:file *file*})})
+
+;; Generate catches inside qt/gui, before worker forwarding. Do not catch
+;; object_ref: values thrown by the caller must keep their identity.
+(defn- boundary [site bindings form]
+  (let [current (last bindings)
+        context (select-keys (or current site) [:id :class])
+        debug (cond-> site
+                current (assoc :bindings bindings
+                               :actual-class `(cpp/jqt.diagnostic.actual_class ~(:id current))))
+        data (assoc context :cljn-qt.native/debug debug)]
+    `(try ~form
+          (catch cpp/jqt.convert_error e#
+            (throw (ex-info (cpp/.what e#)
+                            ~(assoc-in (assoc data :phase :convert)
+                                       [:cljn-qt.native/debug :exception-type] "jqt::convert_error"))))
+          (catch cpp/std.exception e#
+            (throw (ex-info (cpp/.what e#)
+                            (assoc-in ~(assoc data :phase :call) [:cljn-qt.native/debug :exception-type]
+                                      (cpp/jqt.diagnostic.exception_type e#)))))
+          (catch cpp/jank.error_ref e#
+            (throw (cpp/jqt.diagnostic.runtime_exception e# ~(assoc data :phase :call :kind :jank-error)))))))
+
 (defmacro with
   "Bind sym to the object id's C++ pointer, checked with qobject_cast, and
    run body on the GUI thread. Returns body's value, which must be a ClojureNative
@@ -46,13 +72,19 @@
   [bindings & body]
   (when-not (and (vector? bindings) (zero? (mod (count bindings) 3)))
     (throw (ex-info "cljn-qt.native/with expects [sym Class id ...]" {:bindings bindings})))
-  `(qt/gui
-     (fn []
-       (let [~@(mapcat (fn [[sym cls id]]
-                         [sym (list (symbol "cpp" (str "jqt.as." (name cls)))
-                                    `(cpp/cast cpp/long (id! ~id)))])
-                       (partition 3 bindings))]
-         ~@body))))
+  (let [origin (gensym "origin")
+        site (call-site :with bindings body origin)
+        bind (fn bind [bound remaining]
+               (if-let [[[sym cls expr] & more] (seq remaining)]
+                 (let [id (gensym "id")
+                       context (conj bound {:id id :class (name cls) :symbol (str sym)})
+                       cast (symbol "cpp" (str "jqt.as." (name cls)))]
+                   `(let [~id ~expr]
+                      ~(boundary site context
+                         `(let [~sym (~cast ~id)] ~(bind context more)))))
+                 `(do ~@body)))]
+    `(let [~origin (cond (cpp/jqt.on_gui_thread) :gui (cpp/jqt.app_exists) :worker :else :no-app)]
+       (qt/gui (fn [] ~(boundary site [] (bind [] (partition 3 bindings))))))))
 
 (defn- cpp-ident [s] (str/replace s #"[^A-Za-z0-9_]" "_"))
 
@@ -107,7 +139,11 @@
    id. Unparented objects live until qt/destroy!; parented ones are owned by
    the parent, as in Qt."
   [cls & args]
-  `(qt/gui (fn [] (cpp/jqt.id_of (~(symbol "cpp" (str "jqt.ctor." (name cls))) ~@args)))))
+  (let [ctor (symbol "cpp" (str "jqt.ctor." (name cls)))
+        origin (gensym "origin")
+        site (assoc (call-site :make cls args origin) :class (name cls))]
+    `(let [~origin (cond (cpp/jqt.on_gui_thread) :gui (cpp/jqt.app_exists) :worker :else :no-app)]
+       (qt/gui (fn [] ~(boundary site [] `(cpp/jqt.id_of (~ctor ~@args))))))))
 
 ;; Typed signal connections (typed.hpp). Qt holds only (id, key) integers;
 ;; handlers live here, keyed by connection.

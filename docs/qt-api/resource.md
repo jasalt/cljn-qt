@@ -44,7 +44,8 @@ survive text conversion. Use `utf8` or `bytes`.
 - Concurrent reads take an implicitly shared Qt value snapshot. Releasing the
   handle does not invalidate a read or typed conversion already in progress.
   Exactly one `release!` returns true; later calls return false. Any later use
-  throws `jqt::convert_error` ("… was released").
+  fails with “... was released”: `ex-info` with `:phase :convert` through
+  resource functions or `native/with`, `jqt::convert_error` in direct `cpp/` calls.
 - The finalizer may run on any thread. That is why only reentrant types are
   resources. `QPixmap`, `QIcon` and `QCursor` belong to the GUI thread and are
   not supported.

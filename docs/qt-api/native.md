@@ -19,10 +19,58 @@ to get a typed pointer from an object id. Public Qt headers only.
 any thread. For each binding it:
 
 - checks that the id is an integer naming a live object (ex-info otherwise);
-- `qobject_cast`s it to the class (C++ exception on a mismatch);
+- `qobject_cast`s it to the class (`:phase :convert` on a mismatch);
 - binds the symbol to the typed pointer for the body only.
 
 Several bindings are allowed: `(n/with [l QLabel a, w QWidget b] ...)`.
+
+## Errors
+
+`n/with` and `n/make` translate native exceptions to `ex-info` on the GUI
+thread, before forwarding a result to a worker. Invalid handles, class
+mismatches and `jqt::convert_error` have `:phase :convert`; other native
+call failures have `:phase :call`. Values thrown by ClojureNative code
+propagate unchanged.
+
+For `with`, `ex-data` includes the binding's `:id` and requested `:class`
+(a string). A body error reports the innermost binding, not necessarily the
+receiver of a particular C++ expression. For `make`, only the requested
+`:class` is known before construction. Direct `cpp/` calls outside these
+boundaries still throw native exceptions.
+
+### Inspecting a failure
+
+```clojure
+(try
+  (n/with [b QPushButton label-id] (cpp/.click b))
+  (catch cpp/jank.runtime.object_ref e
+    (let [data (ex-data e) debug (:cljn-qt.native/debug data)]
+      (prn (ex-message e) (select-keys data [:phase :id :class]))
+      (prn (:form debug) (:source debug))
+      (prn (:bindings debug) (:actual-class debug) (:exception-type debug)))))
+```
+
+`:cljn-qt.native/debug` is diagnostic context, not a replacement for the
+stable top-level keys. `:operation` is `:with` or `:make`; `:origin` is
+`:gui`, `:worker` or `:no-app` at entry. `:bindings` lists the names,
+requested classes and evaluated IDs through the failing binding. The
+actual Qt class is available only for a still-live handle. The C++ type
+name depends on the platform's RTTI.
+
+`:form` is a printed reconstruction, not the original source text. It can
+contain literal values; avoid logging it indiscriminately. `:source` is
+best effort. For file-backed calls, `(get-in debug [:source :start])`
+gives `:line`, `:col` and `:offset` of the binding vector or constructor
+symbol, **not** the opening parenthesis. Generated forms may have only a
+file name or no usable location.
+
+For ClojureNative runtime errors (`:kind :jank-error`), `ex-message` retains
+the runtime message. `(:runtime-error debug)` contains the runtime kind,
+its own source, notes and overload candidates. Follow nested causes with
+`ex-cause`. Request `(:trace (ex-map e))` only when needed: resolving
+frames can be expensive. The runtime's original raw trace is used when
+available; otherwise the trace starts at exception translation. Ordinary
+C++ exceptions do not supply a throw-site trace.
 
 ## Classes
 
@@ -66,18 +114,18 @@ Arguments convert implicitly; so do results returned from the body.
 Where ClojureNative needs the C++ type explicitly (for example `cpp/.resize`'s
 overloads), use `(cpp/cast cpp/QSize {:width 64 :height 48})`.
 
-A value that doesn't fit throws `jqt::convert_error` (a `std::exception`):
+Catch conversion failures at the `with` boundary as ClojureNative values:
 
 ```clojure
 (try (n/with [w QWidget id] (cpp/.resize w (cpp/cast cpp/QSize {:width 1.5 :height 2})))
-     (catch cpp/jqt.convert_error e (cpp/.what e)))
+     (catch cpp/jank.runtime.object_ref e (ex-data e)))
+;; => {:phase :convert :class "QWidget" :id ... :cljn-qt.native/debug {...}}
 ```
 
 Pointer results become ids only where they cross into ClojureNative: at the end of a
 `with` body, or when bound with `let`. Inside a C++ expression such as
 `(cpp/.parentWidget x)` passed straight to another call, the pointer stays
-native. An argument with the wrong class or a dead id throws
-`jqt::convert_error`. No ownership changes hands: an unparented object
+native. A wrong class or dead id is a conversion failure. No ownership changes hands: an unparented object
 returned from C++ lives until `qt/destroy!`, and a parented one belongs to
 its parent.
 
@@ -121,7 +169,7 @@ enum into an integer, so keywords need an explicit specialization per enum:
 - Integers still pass through (`(identity 2)`; a bare literal is a native
   `int`, which doesn't convert to an enum). An enum value with no key reads
   back as an integer.
-- Unknown keys throw `jqt::convert_error` listing the valid keys.
+- Unknown keys cause a conversion failure listing the valid keys.
 - Declare an enum before any `defsignal` or `with` that uses it; a
   declaration after the first use is a C++ error. Only enums registered with
   `Q_ENUM`/`Q_ENUM_NS` can be declared (checked at compile time).

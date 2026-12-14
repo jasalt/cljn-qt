@@ -120,8 +120,13 @@ To get a var's qualified symbol, parse its printed form, as
 (m) ;; => "nil"
 ```
 
-No `:line`/`:column` for macro-raised errors. Put enough context (class name,
-offending form) in `ex-info` data instead.
+For file-backed calls, inspect a reader-annotated argument instead. Verified
+in both JIT and AOT: `(:jank/source (meta bindings))` for a literal binding
+vector and `(:jank/source (meta cls))` for a class symbol yield `:file` and
+`:start`/`:end` maps with `:line`, `:col` and `:offset`. The location points
+to the argument, not the macro name. `cljn-qt.native/with` and `make` use
+this for diagnostics. Synthetic forms may lack metadata; `*file*` at
+expansion time is a file-only fallback, not a reliable REPL location.
 
 ## Disable Qt keyword macros for captured `signals`, `slots` and `emit`
 

@@ -13,11 +13,21 @@
 (n/defnative QToolBar)               ; repeated declarations are harmless
 (n/defnative QSlider)                ; built-in: a no-op
 (cpp/raw "namespace jqt_native_test { inline long long toolbar() { return jqt::id_of(new QToolBar); }
+inline void fail() { throw std::runtime_error{\"native failure\"}; }
+inline void runtime_fail() {
+  auto e = jank::error::internal_failure(\"runtime failure\");
+  e->cause = jank::error::internal_failure(\"root cause\");
+  e->source = jank::read::source{\"probe.jank\", \"probe\", {10, 2, 3}, {11, 2, 4}};
+  e->notes.push_back({\"runtime note\", e->source});
+  e->candidates.push_back({\"f(int)\", \"probe.hpp\", \"wrong type\"});
+  throw e;
+}
 inline long long form() { return jqt::id_of(new QFormLayout); }
 inline QWidget *child(QWidget *parent) { return new QLabel(parent); }
 inline QObject *none() { return nullptr; }
 inline bool is_null(QWidget *w) { return w == nullptr; }
 inline bool is_button(QPushButton *b) { return b != nullptr; } }")
+(cpp/raw "namespace jqt::ctor { inline QObject *FailingCtor() { throw std::runtime_error{\"ctor failed\"}; } }")
 (n/defctor QToolBar [] [QString QWidget*])
 (n/defctor QToolBar [QString QWidget*])   ; repeated declarations are harmless
 (n/defsignal QToolBar orientationChanged)
@@ -167,10 +177,62 @@ inline bool is_button(QPushButton *b) { return b != nullptr; } }")
       (assert (not (some (fn [[[i]]] (= i t)) @@#'n/typed-keys)))
       (finally (reset! qt/on-error reporter)))))
 
+(defn- caught [f]
+  (try (f) nil
+       (catch cpp/jank.runtime.object_ref e e)
+       (catch cpp/std.exception e (ex-info (cpp/.what e) {:leaked true}))))
+
+(defn- contract [e] (dissoc (ex-data e) :cljn-qt.native/debug))
+(defn- debug-data [e] (:cljn-qt.native/debug (ex-data e)))
+
+(defn- boundary-results [combo label]
+  (let [sentinel (ex-info "unchanged" {:user true})
+        calls (atom 0)
+        failed (caught #(n/with [c QComboBox (do (swap! calls inc) combo)] (cpp/jqt_native_test.fail)))
+        mismatch (caught #(n/with [c QComboBox combo b QPushButton label] nil))
+        ctor (caught #(n/make FailingCtor))
+        runtime (caught #(n/with [c QComboBox combo] (cpp/jqt_native_test.runtime_fail)))
+        debug (debug-data failed) multi (debug-data mismatch)
+        details (:runtime-error (debug-data runtime))]
+    [(ex-message failed) (contract failed) @calls
+     (contract (caught #(n/with [c QComboBox combo] (cpp/.setInsertPolicy c :nope))))
+     (contract mismatch)
+     (contract (caught #(n/with [c QComboBox :bad] nil)))
+     (contract (caught #(n/with [c QComboBox 999999] nil)))
+     (contract (caught #(n/make QToolBar (str "x") :not-a-widget)))
+     (contract ctor)
+     (:operation debug) (:operation (debug-data ctor))
+     (= (:origin debug) (if (cpp/jqt.on_gui_thread) :gui :worker))
+     (boolean (re-find #"native_test.jank$" (get-in debug [:source :file])))
+     (pos? (get-in debug [:source :start :line]))
+     (pos? (get-in (debug-data ctor) [:source :start :col]))
+     (boolean (re-find #"jqt_native_test.fail" (:form debug)))
+     (:exception-type debug) (:exception-type multi) (:actual-class multi) (:bindings multi)
+     (ex-message runtime) (:kind details) (get-in details [:source :file])
+     (:message (last (:notes details))) (:signature (first (:candidates details)))
+     (ex-message (ex-cause runtime))
+     (get-in (debug-data (ex-cause runtime)) [:runtime-error :kind])
+     (boolean (seq (:trace (ex-map runtime))))
+     (identical? sentinel (caught #(n/with [c QComboBox combo] (throw sentinel))))]))
+
 (defn- run-tests [passed]
   (let [w (qt/make :QWidget {:layout :vbox})
         combo (qt/make :QComboBox {} w)
-        label (qt/make :QLabel {:text "hi"} w)]
+        label (qt/make :QLabel {:text "hi"} w)
+        expected ["native failure" {:phase :call :class "QComboBox" :id combo} 1
+                  {:phase :convert :class "QComboBox" :id combo}
+                  {:phase :convert :class "QPushButton" :id label}
+                  {:phase :convert :class "QComboBox" :id :bad}
+                  {:phase :convert :class "QComboBox" :id 999999}
+                  {:phase :convert :class "QToolBar"}
+                  {:phase :call :class "FailingCtor"}
+                  :with :make true true true true true
+                  "std::runtime_error" "jqt::convert_error" "QLabel"
+                  [{:id combo :class "QComboBox" :symbol "c"}
+                   {:id label :class "QPushButton" :symbol "b"}]
+                  "runtime failure" "internal/failure" "probe.jank" "runtime note" "f(int)"
+                  "root cause" "internal/failure" true true]]
+    (assert (= expected (boundary-results combo label)))
     ;; Non-slot methods with QString arguments and results.
     (n/with [c QComboBox combo]
       (doseq [s ["alpha" "beta" "λ"]] (cpp/.addItem c s))
@@ -207,12 +269,14 @@ inline bool is_button(QPushButton *b) { return b != nullptr; } }")
     ;; From a worker thread the body runs on the GUI thread; the GUI thread
     ;; must not block on the worker, so the result comes back via later!.
     (future
-      (let [n (n/with [c QComboBox combo] (cpp/.count c))]
+      (let [n (n/with [c QComboBox combo] (cpp/.count c))
+            results (boundary-results combo label)]
         (qt/later! 0
           (fn []
             (checked
               (fn []
                 (assert (= 3 n))
+                (assert (= expected results))
                 (qt/destroy! w)
                 (qt/later! 0
                   (fn []
