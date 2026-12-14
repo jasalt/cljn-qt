@@ -123,9 +123,11 @@ To get a var's qualified symbol, parse its printed form, as
 No `:line`/`:column` for macro-raised errors. Put enough context (class name,
 offending form) in `ex-info` data instead.
 
-## Qt keyword macros break closures that capture `signals`, `slots` or `emit`
+## Disable Qt keyword macros for captured `signals`, `slots` and `emit`
 
-With Qt headers included (`(:include "QObject")`), a closure capturing a local
+The project runners pass `-D QT_NO_KEYWORDS`. Use the same flag in
+[external builds](using-as-a-library.md). Without it, after including Qt
+headers (`(:include "QObject")`), a closure capturing a local
 named like a Qt macro fails C++ compilation with misleading errors:
 
 ```clojure
@@ -136,10 +138,11 @@ named like a Qt macro fails C++ compilation with misleading errors:
 ;; (slots/emit: "ISO C++11 does not allow access declarations")
 ```
 
-Captured locals become members of a generated C++ struct, and Qt `#define`s
-`signals`, `slots` and `emit` (also `Q_SIGNALS`, `Q_SLOTS`, `Q_EMIT`). Locals
-that are not captured are unaffected. Rename them (`signal-specs`, …).
-Function parameters captured by inner `fn`s count as captured locals.
+Captured locals (including parameters captured by inner `fn`s) become
+members of a generated C++ struct. Qt's short macros rewrite those member
+names. `QT_NO_KEYWORDS` disables the short forms, so raw C++ must use
+`Q_SIGNALS`, `Q_SLOTS` and `Q_EMIT` instead. Those prefixed names are
+still macros; avoid them as captured locals.
 
 ## A variadic `fn` as the value of a `let` doesn't compile
 

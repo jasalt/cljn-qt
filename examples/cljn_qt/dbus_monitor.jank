@@ -9,7 +9,7 @@
 #include <QDBusMessage>
 class JqtBusReceiver final : public QObject {
   Q_OBJECT
-public slots:
+public Q_SLOTS:
   void receive(QDBusMessage const &message);
 };
 // Keep the slot definition in the same JIT unit as its generated meta-object.

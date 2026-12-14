@@ -1,8 +1,15 @@
 (ns cljn-qt.moc-test
   (:require [cljn-qt.core :as qt]
-            [cljn-qt.moc-demo :as demo]))
+            [cljn-qt.moc-demo :as demo])
+  (:include "QObject"))
+
+;; Captured locals become C++ members, not Qt macro invocations.
+(defn- capture-keywords [m]
+  (let [signals (:signals m) slots (:slots m) emit (:emit m)]
+    (fn [] [signals slots emit])))
 
 (defn -main [& _]
+  (assert (= [1 2 3] ((capture-keywords {:signals 1 :slots 2 :emit 3}))))
   (let [passed (atom false)]
     (qt/run!
       (fn []

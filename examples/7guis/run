@@ -8,7 +8,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.."
 
-flags=()
+flags=(-D QT_NO_KEYWORDS)
 # Qt6Test: the checks attach QAbstractItemModelTester to item models.
 for f in $(pkg-config --cflags --libs Qt6Widgets Qt6Test); do
   case $f in

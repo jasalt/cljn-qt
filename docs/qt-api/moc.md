@@ -67,9 +67,9 @@ behavior: the native class declaration cannot be redefined in place.
 #include <QObject>
 class Example final : public QObject {
   Q_OBJECT
-public slots:
-  void advance() { emit changed(42); }
-signals:
+public Q_SLOTS:
+  void advance() { Q_EMIT changed(42); }
+Q_SIGNALS:
   void changed(int value);
 };
 ")

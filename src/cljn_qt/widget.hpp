@@ -168,9 +168,9 @@ namespace jqt_widget
       QList<int> selected;
       for(auto it{ jank::runtime::seq(roles) }; it.is_some(); it = jank::runtime::next(it))
         selected.push_back(static_cast<int>(jank::runtime::to_int(jank::runtime::first(it))));
-      emit dataChanged(index(first, 0), index(last, 0), selected);
+      Q_EMIT dataChanged(index(first, 0), index(last, 0), selected);
     }
-    void changed(QModelIndex const &i) { emit dataChanged(i, i, {}); }
+    void changed(QModelIndex const &i) { Q_EMIT dataChanged(i, i, {}); }
   };
 
   // setData: (fn [id index role value]) truthy when changed. Emits

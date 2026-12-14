@@ -55,7 +55,7 @@ public:
     auto const r{ call(this, \"header\", jqt::make_box(o == Qt::Horizontal ? 0 : 1), jqt::make_box(section)) };
     return r.is_nil() ? QVariant{} : jqt::to_variant(r);
   }
-  void changed(int r0, int c0, int r1, int c1) { emit dataChanged(index(r0, c0), index(r1, c1), {}); }
+  void changed(int r0, int c0, int r1, int c1) { Q_EMIT dataChanged(index(r0, c0), index(r1, c1), {}); }
 };
 inline bool registered{ jqt::register_class(\"SevenGuisTableModel\", [] { return static_cast<QObject *>(new model); }) };
 inline model *get(long long id) {

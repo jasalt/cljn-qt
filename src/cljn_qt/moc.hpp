@@ -14,7 +14,7 @@ namespace jqt_moc
     if(executable.isEmpty())
       executable = QLibraryInfo::path(QLibraryInfo::LibraryExecutablesPath) + "/moc";
     QProcess process;
-    auto args{ QStringList{ "-i" } + QProcess::splitCommand(QString::fromUtf8(options)) };
+    auto args{ QStringList{ "-i", "-DQT_NO_KEYWORDS" } + QProcess::splitCommand(QString::fromUtf8(options)) };
     process.start(executable, args);
     if(!process.waitForStarted(10000))
       throw std::runtime_error("cljn-qt moc: " + process.errorString().toStdString());

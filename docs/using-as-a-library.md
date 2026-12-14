@@ -54,13 +54,20 @@ The first `devenv shell` builds ClojureNative, which takes a long time.
 Add cljn-qt's `src` to both ClojureNative's module path (for the `.jank` namespaces)
 and include path (for the C++ headers they include), plus the Qt flags from
 `pkg-config`. ClojureNative takes `-I`, `-D` and `-L` with a separate argument, hence
-the splitting loop. Save as `run.sh`:
+the splitting loop. Pass `-D QT_NO_KEYWORDS` before loading any Qt headers
+in both JIT and AOT builds. This lets ClojureNative closures capture locals
+named `signals`, `slots` and `emit`. In existing `cpp/raw`, `moc/raw` and
+included C++ headers, replace `signals:` with `Q_SIGNALS:`, `public slots:`
+with `public Q_SLOTS:` and `emit` with `Q_EMIT`. Qt's signal and slot
+behavior is unchanged. Restart existing REPL sessions with the new flags.
+
+Save as `run.sh`:
 
 ```sh
 #!/usr/bin/env bash
 set -euo pipefail
 qt_src=${CLJN_QT_SRC:-../cljn-qt/src}
-flags=()
+flags=(-D QT_NO_KEYWORDS)
 for f in $(pkg-config --cflags --libs Qt6Widgets); do   # add Qt6DBus etc. as needed
   case $f in
     -I*|-D*|-L*) flags+=("${f:0:2}" "${f:2}") ;;

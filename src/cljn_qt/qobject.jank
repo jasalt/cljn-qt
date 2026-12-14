@@ -115,7 +115,7 @@
   (str/join ", " (map #(str (:cpp %) " " (:name %)) (:params d))))
 
 (defn- method-source [d]
-  (str (if (= :slot (:kind d)) "public slots:\n" "public: Q_INVOKABLE ")
+  (str (if (= :slot (:kind d)) "public Q_SLOTS:\n" "public: Q_INVOKABLE ")
        "void " (:method d) "(" (args-source d) ") {\n#ifndef Q_MOC_RUN\n"
        "jqt_qobject::dispatch(" (pr-str (:ns d)) ", " (pr-str (:callback d))
        ", this, {" (str/join ", " (map #(str "jqt::to_jank(QVariant::fromValue(" (:name %) "))") (:params d)))
@@ -172,9 +172,9 @@
          (apply str (for [p props]
                       (str (:cpp p) " " (:name p) "() const { return m_" (:name p) "; }\n"
                            "void set" (c/pascal (:name p)) "(" (:cpp p) " value) { if(m_" (:name p)
-                           " == value) return; m_" (:name p) " = value; emit " (:notify p) "(" (notify-args (:notify p)) "); }\n")))
+                           " == value) return; m_" (:name p) " = value; Q_EMIT " (:notify p) "(" (notify-args (:notify p)) "); }\n")))
          (apply str (map method-source methods))
-         "signals:\n" (apply str (map #(str "void " (:name %) "(" (args-source %) ");\n") signals))
+         "Q_SIGNALS:\n" (apply str (map #(str "void " (:name %) "(" (args-source %) ");\n") signals))
          "private:\n" (apply str (map #(str (:cpp %) " m_" (:name %) " = " (:default %) ";\n") props))
          "};\n#ifndef Q_MOC_RUN\nnamespace { const bool register_" class-name
          (if generated?

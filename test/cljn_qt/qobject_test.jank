@@ -73,7 +73,7 @@
   ;; A no-argument NOTIFY signal is accepted, as in cljn-qt.dynamic.
   (let [source (generator/source "test" 'NoArgNotify
                  '((property value :int {:notify changed}) (signal changed [])))]
-    (assert (str/includes? source "emit changed(); }"))
+    (assert (str/includes? source "Q_EMIT changed(); }"))
     (assert (str/includes? source "void changed();"))))
 
 (defn type-tests [c types payload pings]

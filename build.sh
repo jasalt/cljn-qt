@@ -7,7 +7,7 @@ JANK=${JANK:-jank}
 OPT=${OPT:-2}
 qt_modules=(Qt6Widgets)
 case "$name" in dbus-monitor|dbus-test) qt_modules+=(Qt6DBus) ;; esac
-flags=()
+flags=(-D QT_NO_KEYWORDS)
 for f in $(pkg-config --cflags --libs "${qt_modules[@]}"); do
   case $f in
     -I*|-D*|-L*) flags+=("${f:0:2}" "${f:2}") ;;

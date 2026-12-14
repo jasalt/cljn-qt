@@ -10,9 +10,9 @@ class JqtMocCounter final : public QObject {
   Q_OBJECT
 public:
   int value = 0;
-public slots:
-  void advance() { emit changed(++value); }
-signals:
+public Q_SLOTS:
+  void advance() { Q_EMIT changed(++value); }
+Q_SIGNALS:
   void changed(int value);
 };
 ")
