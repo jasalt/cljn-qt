@@ -515,10 +515,10 @@ namespace jqt
     throw std::runtime_error{ std::string{ "cljn-qt: unsupported Qt type " } + type.name() };
   }
 
-  inline object_ref read(long long id, char const *name)
+  inline object_ref read(long long id, int index)
   {
     auto *o{ object(id) };
-    auto const p{ o->metaObject()->property(o->metaObject()->indexOfProperty(name)) };
+    auto const p{ o->metaObject()->property(index) };
     auto const v{ p.read(o) };
     if(p.isEnumType())
     {
@@ -527,12 +527,8 @@ namespace jqt
     }
     return to_jank(v);
   }
-  inline bool write_prop(long long id, char const *name, QVariant const &v, bool quiet)
+  inline bool write_prop(QObject *o, QMetaProperty const &prop, QVariant const &v, bool quiet)
   {
-    auto *o{ object(id) };
-    auto const i{ o->metaObject()->indexOfProperty(name) };
-    if(i < 0) return false;
-    auto const prop{ o->metaObject()->property(i) };
     // An equal value is not written: setters such as QLineEdit::setText reset
     // the cursor and undo history even when nothing changes, which breaks
     // controlled inputs that write typed text back.
@@ -541,17 +537,20 @@ namespace jqt
     if(quiet) blocker.emplace(o);
     return prop.write(o, v);
   }
-  // Typed Qt value properties (geometry, QStringList, QUrl) through the shared
-  // converters. Returns false on a bad value, like the other writers.
-  inline bool write_converted(long long id, char const *name, object_ref value, bool quiet)
+  inline bool write_prop(long long id, int index, QVariant const &v, bool quiet)
   {
     auto *o{ object(id) };
-    auto const i{ o->metaObject()->indexOfProperty(name) };
-    if(i < 0) return false;
+    return write_prop(o, o->metaObject()->property(index), v, quiet);
+  }
+  // Convert and write against the same property, including QStringList.
+  inline bool write_value(long long id, int index, object_ref value, bool quiet)
+  {
+    auto *o{ object(id) };
+    auto const prop{ o->metaObject()->property(index) };
     QVariant v;
     try
     {
-      switch(o->metaObject()->property(i).typeId())
+      switch(prop.typeId())
       {
         case QMetaType::QSize: v = conv::to_qsize(value); break;
         case QMetaType::QSizeF: v = conv::to_qsizef(value); break;
@@ -561,35 +560,25 @@ namespace jqt
         case QMetaType::QRectF: v = conv::to_qrectf(value); break;
         case QMetaType::QStringList: v = conv::to_qstringlist(value); break;
         case QMetaType::QUrl: v = conv::to_qurl(value); break;
-        default: return false;
+        case QMetaType::QVariant: v = to_variant(value); break;
+        default: v = typed_variant(value, prop.metaType()); break;
       }
     }
     catch(convert_error const &) { return false; }
-    return write_prop(id, name, v, quiet);
+    return write_prop(o, prop, v, quiet);
   }
-  // Generic write for variant/list/map/object properties. A QVariant
-  // property receives the value itself, not a variant-wrapped variant.
-  inline bool write_value(long long id, char const *name, object_ref value, bool quiet)
-  {
-    auto *o{ object(id) };
-    auto const i{ o->metaObject()->indexOfProperty(name) };
-    if(i < 0) return false;
-    auto const type{ o->metaObject()->property(i).metaType() };
-    if(type.id() == QMetaType::QStringList) return write_converted(id, name, value, quiet);
-    return write_prop(id, name, type.id() == QMetaType::QVariant ? to_variant(value) : typed_variant(value, type), quiet);
-  }
-  inline bool write_bool(long long id, char const *p, bool v, bool q) { return write_prop(id, p, v, q); }
-  inline bool write_real(long long id, char const *p, double v, bool q) { return write_prop(id, p, v, q); }
-  inline bool write_int(long long id, char const *p, long long v, bool q) { return write_prop(id, p, QVariant::fromValue(v), q); }
-  inline bool write_str(long long id, char const *p, char const *v, bool q) { return write_prop(id, p, qstr(v), q); }
-  inline bool write_color(long long id, char const *p, object_ref v, bool q)
+  inline bool write_bool(long long id, int p, bool v, bool q) { return write_prop(id, p, v, q); }
+  inline bool write_real(long long id, int p, double v, bool q) { return write_prop(id, p, v, q); }
+  inline bool write_int(long long id, int p, long long v, bool q) { return write_prop(id, p, QVariant::fromValue(v), q); }
+  inline bool write_str(long long id, int p, char const *v, bool q) { return write_prop(id, p, qstr(v), q); }
+  inline bool write_color(long long id, int p, object_ref v, bool q)
   {
     try { return write_prop(id, p, conv::to_qcolor(v), q); }
     catch(convert_error const &) { return false; }
   }
-  inline bool reset(long long id, char const *p, bool quiet)
+  inline bool reset(long long id, int index, bool quiet)
   {
-    auto *o{ object(id) }; auto const prop{ o->metaObject()->property(o->metaObject()->indexOfProperty(p)) };
+    auto *o{ object(id) }; auto const prop{ o->metaObject()->property(index) };
     if(!prop.isResettable()) return false;
     std::optional<QSignalBlocker> blocker; if(quiet) blocker.emplace(o);
     return prop.reset(o);

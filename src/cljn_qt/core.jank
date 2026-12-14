@@ -283,9 +283,11 @@
 (defn- spec-of
   "Reflect class metadata from a live instance id and cache it by class."
   [class id]
-  (let [ps (for [i (range (cpp/jqt.prop_count id))
-                 :let [[n kind writable] (cpp/jqt.prop_info id i)]]
-             [(keyword (c/kebab n)) (keyword kind) writable])
+  (let [;; Keep the highest index for redeclarations such as QDialog's writable modal.
+        ps (into {} (for [i (range (cpp/jqt.prop_count id))
+                          :let [[n kind writable] (cpp/jqt.prop_info id i)]]
+                      [(keyword (c/kebab n)) {:index i :name n :kind (keyword kind)
+                                              :writable? writable :class class}]))
         sigs (for [i (range (cpp/jqt.method_count id))
                    :let [info (cpp/jqt.signal_info id i)] :when info
                    :let [[n signature params] info]]
@@ -298,12 +300,8 @@
         ;; A subclass override has the same signature as the base slot it
         ;; overrides; keep the most derived one (highest index).
         meths (vals (into {} (map (juxt :signature identity)) meths))
-        ;; A subclass may redeclare a property (QDialog's writable modal
-        ;; over QWidget's read-only one); like Qt, the last one wins.
-        ps (vals (into {} (map (juxt first identity)) ps))
         spec {:class class
-              :props (into {} (map (fn [[k kind _]] [k kind]) ps))
-              :read-only (set (keep (fn [[k _ w]] (when-not w k)) ps))
+              :props ps
               ;; keyword -> overloads, fewest params first
               :signals signals
               ;; keyword -> overloads, fewest params first; overloads with the
@@ -333,31 +331,33 @@
 (defn describe [cls-or-id]
   (gui #(let [spec (if (keyword? cls-or-id) (class-spec (name cls-or-id)) (object-spec cls-or-id))]
           {:class (:class spec)
-           :props (reduce (fn [m k] (assoc m k :read-only)) (:props spec) (:read-only spec))
+           :props (update-vals (:props spec) (fn [p] (if (:writable? p) (:kind p) :read-only)))
            :signals (update-vals (:signals spec) (fn [[m]] (mapv keyword (:params m))))
            :methods (update-vals (:methods spec) (fn [ms] (mapv :signature ms)))})))
 
 (defn- property! [id k]
-  (let [spec (object-spec id) kind (get-in spec [:props k])]
-    (when-not kind
+  (let [spec (object-spec id)]
+    (or (clojure.core/get (:props spec) k)
       (let [suggestions (c/suggestions k (keys (:props spec)))]
         (throw (ex-info (str "cljn-qt: " (:class spec) " has no property " k
                              (when (seq suggestions)
                                (str ". Did you mean " (str/join ", " suggestions) "?")))
-                        {:class (:class spec) :prop k :suggestions suggestions}))))
-    [spec kind]))
+                        {:class (:class spec) :prop k :suggestions suggestions}))))))
+
+(defn- read-now [id k]
+  (let [prop (property! id k)]
+    (c/from-value (name (:kind prop)) (cpp/jqt.read id (:index prop)))))
 
 (defn get [id k]
-  (gui #(let [[_ kind] (property! id k)]
-          (c/from-value (name kind) (cpp/jqt.read id (c/qt-name k))))))
+  (gui #(read-now id k)))
 
 (defn- bad-value! [class k v]
   (throw (ex-info (str "cljn-qt: " class " can't set " k " to " (pr-str v))
                   {:class class :prop k :value v :suggestions []})))
 
 (defn- write-one! [id k v quiet]
-  (let [[spec kind] (property! id k) class (:class spec) p (c/qt-name k) q (boolean quiet)]
-    (when (contains? (:read-only spec) k)
+  (let [prop (property! id k) class (:class prop) kind (:kind prop) p (:index prop) q (boolean quiet)]
+    (when-not (:writable? prop)
       (throw (ex-info (str "cljn-qt: " class " property " k " is read-only")
                       {:class class :prop k :value v :suggestions []})))
     (if (nil? v)
@@ -371,16 +371,11 @@
           :text (cpp/jqt.write_str id p (str v) q)
           :enum (if (keyword? v) (cpp/jqt.write_str id p (c/enum-name v) q) false)
           :flags (if (coll? v) (cpp/jqt.write_str id p (c/enum-name v) q) false)
-          (:size :point :rect :url) (cpp/jqt.write_converted id p v q)
           :color (if (or (string? v) (keyword? v)) (cpp/jqt.write_color id p v q) false)
-          (:variant :list :map :object) (cpp/jqt.write_value id p v q)
+          (:size :point :rect :url :variant :list :map :object) (cpp/jqt.write_value id p v q)
           false)
         (bad-value! class k v)))
     nil))
-
-(defn- read-now [id k]
-  (let [[_ kind] (property! id k)]
-    (c/from-value (name kind) (cpp/jqt.read id (c/qt-name k)))))
 
 (defn- write! [id props quiet]
   (gui #(doseq [[k v] (sort-by (comp str key) props)]
@@ -478,8 +473,8 @@
   (gui #(let [id (cpp/jqt.find root object-name)] (when-not (zero? id) id))))
 
 (defn props [id]
-  (gui #(into {} (for [[k kind] (:props (object-spec id))
-                       :when (not= :other kind)]
+  (gui #(into {} (for [[k prop] (:props (object-spec id))
+                       :when (not= :other (:kind prop))]
                    [k (get id k)]))))
 
 (defn tree [id]
