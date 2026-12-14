@@ -1,11 +1,66 @@
 # 7GUIs in cljn-qt
 
-Compare ways to express the [same seven tasks in 7GUIs](https://eugenkiss.github.io/7guis/tasks) with ClojureNative and QT. All run in the `handles/` style; Counter, Temperature Converter, Flight Booker, Timer and CRUD also run in the `mounted/` style. Five tasks have a `reactive/` experiment that changes, and Cells also has a pull-based version.
+Compare ways to express the [same seven tasks in 7GUIs](https://eugenkiss.github.io/7guis/tasks) with ClojureNative and QT. All run in the `handles/` style; Counter, Temperature Converter, Flight Booker, Timer and CRUD also run in the `mounted/` style. Five tasks have `reactive/` experiments, Cells also has a pull-based version, and Timer and Circle Drawer have live-revision versions. [Styles](#styles) shows how each one handles state.
 
 <img width="1540" height="1895" alt="7guis-cljn-qt" src="https://github.com/user-attachments/assets/412e8c3c-7bcc-4ec6-98b7-61e5433f5511" />
 
 
 Some supplemental examples that aren't part of the seven tasks live in [`examples/experimental`](../experimental/README.md), and also earlier simple examples at [`examples/cljn_qt`](../cljn_qt/).
+
+## Styles
+
+Every style uses the same Qt-free rules in [`domain/`](domain). The styles differ in where state lives and how a change reaches the widgets.
+
+**`handles/`: the handler writes the widget.** State is in the widgets, or in an atom beside them. Each handler updates both the state and every widget that shows it ([`handles.counter`](handles/counter.jank)):
+
+```clojure
+(qt/on! button :clicked #(qt/set! field :text (str (swap! n inc))))
+```
+
+It's short and direct. But every handler has to know every widget its change affects.
+
+**`mounted/`: the handler changes data; a view function derives the widgets.** There is one atom per window. `ui/mount!` re-renders when the atom changes and writes only the properties that differ ([`mounted.counter`](mounted/counter.jank)):
+
+```clojure
+(defn view [n]
+  [:QWidget {:layout :hbox}
+   [:QLineEdit {:text (str @n) :read-only true}]
+   [:QPushButton {:text "Count" :on {:clicked #(swap! n inc)}}]])
+
+(ui/mount! nil #(view n) {:watch [n]})
+```
+
+No handler mentions the field, so derived properties can't go stale.
+
+**`reactive/`: one propagation decision changed per experiment.** Each variant starts from a `handles/` or `mounted/` baseline and changes one thing. For example, [`reactive.timer`](reactive/timer.jank) turns ticks, resets and slider moves into timestamped inputs folded by a pure `step`:
+
+```clojure
+(defn step [state [at kind value]]
+  (let [s (assoc (timer/tick state (- at (:at state))) :at at)]   ; charge elapsed time first
+    (case kind :tick s :reset (timer/reset s) :duration (timer/set-duration s value))))
+
+(swap! state step [(clock) :reset nil])                           ; what every handler does
+```
+
+This makes the order of inputs explicit, and a check can replay inputs without Qt or sleeping. [Reactive experiments](notes/reactive.md) lists each variant and its result.
+
+**`pull/`: Qt asks for values; an edit only marks cells dirty.** [`pull.cells`](pull/cells.jank) puts a table model in front of the sheet. `data()` evaluates a cell only when Qt paints it (simplified):
+
+```clojure
+:data     (fn [row col role] (demand! [col row]))            ; evaluate on read
+:set-data (fn [row col text] (swap! st p/edit [col row] text) ; mark dirty, nothing more
+            (tm/changed! model from to) true)                 ; Qt repaints what it shows
+```
+
+A cell scrolled out of view isn't evaluated until it is shown.
+
+**`live/`: state outlives the code.** [`live.timer`](live/timer.jank) keeps plain data in a `defonce` atom and calls the view through the *name* of the current revision namespace. Loading a new revision migrates the state, checks it, and switches both state and revision together, with the window left open:
+
+```clojure
+(defonce state (atom nil))
+(defonce revision (atom 'live.timer.r1))
+(ui/mount! nil #((rev 'view) state) {:watch [state]})   ; rev resolves in @revision each call
+```
 
 ## Run
 
@@ -30,11 +85,7 @@ The runner uses JIT and adds this directory to the module path; it doesn't affec
 | Directory | Contents |
 |---|---|
 | [`domain/`](domain) | Task semantics without Qt. Every style uses it, so styles differ in wiring only. |
-| [`handles/`](handles) | Imperative: `qt/make` or `ui/build`, `qt/on!`, `qt/set!`. Widgets, or an atom beside them, hold state. |
-| [`mounted/`](mounted) | Reconciled: one atom per window, a view function of it, `ui/mount! … {:watch [state]}`. Handlers only update the atom. |
-| [`reactive/`](reactive) | One experiment per task, each a variation of a named baseline. See [reactive experiments](notes/reactive.md). |
-| [`pull/`](pull) | `pull.cells`: Cells over a table model that evaluates only what Qt paints. |
-| [`live/`](live) | Live-revision hosts for Timer and Circle Drawer, with their revisions. |
+| [`handles/`](handles), [`mounted/`](mounted), [`reactive/`](reactive), [`pull/`](pull), [`live/`](live) | The [styles](#styles) above. `live/` also holds each host's revision namespaces. |
 | [`support/`](support) | Shared by styles so no style imports another: steady clock, owned effect runner, table model, trace generation and shrinking, Circle Drawer laws. |
 | [`bench/`](bench) | Measurements run by hand: Cells edit cost and memo policy. |
 | [`checks/`](checks) | Offscreen checks. [`checks.user`](checks/user.jank) re-exports [`cljn-qt.test`](../../docs/qt-api/test.md) and [`cljn-qt.model-tester`](../../docs/qt-api/test.md#item-model-contract-cljn-qtmodel-tester). |
