@@ -142,6 +142,19 @@
     (check "layoutless :cell render" (not (rejects? #(ui/render! bare))))
     (check "layoutless :cell keeps root" (= bare-root (ui/root bare)))
     (ui/unmount! box) (ui/unmount! bare))
+  (let [title (atom "one")
+        view (fn [] [:QWidget {:window-title @title}
+                     [:QWidget {:id :branch} [:QLabel {:id :leaf :text "initial"}]]])
+        m (ui/mount! nil view) first-tree @(:tree m) ids (ui/ids m)]
+    (qt/set! (:leaf ids) :text "local")
+    (ui/render! m)
+    (check "equal root reused" (identical? first-tree @(:tree m)))
+    (reset! title "two")
+    (ui/render! m)
+    (check "equal branch reused" (identical? (first (:children first-tree)) (first (:children @(:tree m)))))
+    (check "pruned descendant ids retained" (= ids (ui/ids m)))
+    (check "pruned local state retained" (= "local" (qt/get (:leaf ids) :text)))
+    (ui/unmount! m))
   (let [initial [:QWidget {:layout :vbox} [:QLabel {:id :l :text "old"}]]
         tree (atom initial) m (ui/mount! nil #(deref tree)) old (ui/root m)]
     (reset! tree [:QWidget {:layout :vbox} [:QLabel {:id :l :text "changed"}] [:QLabel {:key :new}] [:NoSuchClass]])
@@ -175,6 +188,7 @@
     ;; Removal and insertion.
     (swap! state assoc :items ["c" "d"])
     (ui/render! m)
+    (check "removed id not retained" (not (contains? (ui/ids m) :b)))
     (check "removed from layout" (= -1 (cpp/jqt.layout_index (ui/root m) b)))
     (qt/later! 0 (fn [] (check "removed" (not (qt/alive? b)))))
     (check "created" (= 1 (:created (ui/stats m))))

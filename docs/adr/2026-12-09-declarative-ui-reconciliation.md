@@ -130,6 +130,32 @@ this recovery case. Construction failures dispose of partial new roots.
 A mount inside a parent layout gets its rebuilt root appended to that
 layout, so it may not keep its earlier position among siblings.
 
+## Update 2026-12-14: prune unchanged descriptions
+
+Mounted nodes retain their source descriptions. Check identity first, then
+structural equality. An equal root skips parsing and reconciliation unless
+the mount is dirty. A changed root still gets full validation before Qt
+mutation. During reconciliation, reuse equal branches and their descendant
+ID maps. The view still runs, and even a skipped render increments the
+render count and emits a render occurrence when observed.
+
+This trades memory and comparison work for fewer visits to unchanged nodes:
+
+- Source descriptions keep realized child sequences reachable. Subtree ID
+  maps also retain descendant entries at each ancestor, which costs more
+  in deep trees with many named widgets.
+- Fresh but equal descriptions can require a full structural comparison.
+  A change deep in a tree can cause repeated comparisons along its path.
+- A fresh handler closure makes its branch unequal. If every row creates
+  a closure, the render pays for comparisons and still visits every row.
+  Reuse handlers only when their captured state remains valid.
+
+Offscreen B7 on the 1,000-node view (one baseline run versus the median of
+three runs after pruning) measured 7.71 → 1.29 ms unchanged and 7.69 →
+4.87 ms with two labels changed. With a fresh `:clicked` closure in each
+of 100 rows, render time instead rose from 9.70 to 10.46 ms (about 8%).
+These are workload-specific timings, not a guarantee of faster rendering.
+
 ## Alternatives considered
 
 - **Diff against live Qt values:** rejected. It would overwrite user edits on

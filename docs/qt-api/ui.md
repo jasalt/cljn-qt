@@ -74,6 +74,11 @@ for that build is destroyed first.
 - `(ui/render! m)` renders now. `(ui/ids m)`, `(ui/root m)` and
   `(ui/stats m)` (renders, created, destroyed, moved) inspect the mount.
   `(ui/unmount! m)` destroys the tree.
+- The view still runs on every render. An unchanged description skips parsing
+  and reconciliation unless the mount needs recovery. For a changed root,
+  the whole description is validated, but equal branches reuse their widgets
+  and IDs without reconciling descendants. Skipped renders still count in
+  `ui/stats` and emit a `:render` occurrence when observed.
 - Matched widgets are kept. Only props whose *described* value changed are
   written, so typed text, selection, scroll and focus survive renders.
   `qt/set!` also skips a write when Qt already holds an equal value, so a
@@ -83,8 +88,9 @@ for that build is destroyed first.
   recreating them. Keys must be unique among siblings (a duplicate throws), so
   use a stable id rather than display text.
 - An omitted prop is left as it is; `nil` resets it to Qt's default.
-- `:on` handlers are replaced on each render, never stacked. Handlers added
-  with `qt/on!` under your own keys are left alone.
+- Changed `:on` handlers replace previous handlers, never stack. A fresh
+  closure makes its branch unequal even when other props are unchanged.
+  Handlers added with `qt/on!` under your own keys are left alone.
 - A throwing view goes to `qt/on-error` with `:phase :render`, and the tree
   keeps its last good state. Invalid duplicate IDs or sibling keys are also
   rejected before mutation. If applying a valid description fails after Qt

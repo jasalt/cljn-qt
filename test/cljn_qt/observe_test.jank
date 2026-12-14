@@ -83,6 +83,12 @@
       (let [r (first (filter #(= :render (:kind %)) @log))]
         (check "render occurrence" (and r (= (ui/root m) (:root r)) (false? (:replaced r))
                                         (= 1 (get-in r [:stats :renders])) (= 2 (get-in r [:stats :created])))))
+      (reset! log [])
+      (ui/render! m)
+      (check "unchanged render still observed"
+             (= [{:kind :render :root (ui/root m) :replaced false
+                  :stats {:renders 1 :created 0 :destroyed 0 :moved 0}}]
+                (mapv strip @log)))
       (ui/unmount! m))
 
     (qt/unobserve!)

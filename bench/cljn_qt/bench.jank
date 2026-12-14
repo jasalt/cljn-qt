@@ -138,24 +138,29 @@ inline QStringList echo_list(QStringList const &l) { return l; } }")
 
 ;; 1k nodes: 100 rows of [:QWidget hbox [:QLabel] … 9 labels], plus the root.
 (def b7-state (atom {:n 0 :order (vec (range 100))}))
-(defn- b7-view []
+(defn- b7-view [handlers?]
   (let [{:keys [n order]} @b7-state]
     [:QWidget {:layout :vbox}
      (for [r order]
        [:QWidget {:key r :layout :hbox}
         (for [c (range 9)]
-          [:QLabel {:text (str r "/" c (when (and (= c 0) (= r (mod n 100))) " *"))}])])]))
+          (if (and handlers? (= c 8))
+            [:QPushButton {:text "Select" :on {:clicked (fn [& _] (swap! b7-state assoc :n r))}}]
+            [:QLabel {:text (str r "/" c (when (and (= c 0) (= r (mod n 100))) " *"))}]))])]))
 
 (defn- b7 []
   (let [m (atom nil)]
-    (timed "B7 mount 1k nodes" 1 #(reset! m (ui/mount! nil b7-view)))
-    (timed "B7 view fn + parse" 20 #(ui/parse (b7-view)))
+    (timed "B7 mount 1k nodes" 1 #(reset! m (ui/mount! nil (fn [] (b7-view false)))))
+    (timed "B7 view fn + parse" 20 #(ui/parse (b7-view false)))
     (timed "B7 render, nothing changed" 20 #(ui/render! @m))
     (timed "B7 render, 2 labels changed" 20 #(do (swap! b7-state update :n inc) (ui/render! @m)))
     (timed "B7 render, 100 keyed rows reversed" 4
            #(do (swap! b7-state update :order (comp vec reverse)) (ui/render! @m)))
-    (timed "B7 build 1k nodes (no mount)" 1 #(qt/destroy! (:root (ui/build (b7-view)))))
-    (ui/unmount! @m)))
+    (timed "B7 build 1k nodes (no mount)" 1 #(qt/destroy! (:root (ui/build (b7-view false)))))
+    (ui/unmount! @m)
+    (let [buttons (ui/mount! nil #(b7-view true))]
+      (timed "B7 render, 100 fresh row handlers" 20 #(ui/render! buttons))
+      (ui/unmount! buttons))))
 
 (defn -main [& args]
   (let [only (set args)

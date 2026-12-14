@@ -35,7 +35,7 @@
                         :else (fail! "child must be a node vector, a seq of nodes or nil" {:child x})))
           xs))
 
-(defn- parse-node [node ids]
+(defn- parse-node [node ids mounted?]
   (when-not (and (vector? node) (keyword? (first node)))
     (fail! "node must be [:Class props? & children]" {:node node}))
   (let [[cls & more] node
@@ -54,14 +54,16 @@
     (when-let [id (:id props)]
       (when (contains? @ids id) (fail! "duplicate :id" {:id id}))
       (swap! ids conj id))
-    (let [nodes (if (seq children) (mapv #(parse-node % ids) (flatten-children children)) [])]
+    (let [nodes (if (seq children) (mapv #(parse-node % ids mounted?) (flatten-children children)) [])]
       (when (next nodes)
         (let [ks (map #(get-in % [:props :key]) (filter #(contains? (:props %) :key) nodes))]
           (when-not (= (count ks) (count (distinct ks)))
             (fail! "duplicate :key among siblings" {:keys (vec ks)}))))
-      {:class cls :props props :children nodes})))
+      (cond-> {:class cls :props props :children nodes}
+        mounted? (assoc :source node)))))
 
-(defn parse [node] (parse-node node (atom #{})))
+(defn parse [node] (parse-node node (atom #{}) false))
+(defn- parse-view [node] (parse-node node (atom #{}) true))
 
 (defn qt-props
   "The props passed to qt/set!."
@@ -121,13 +123,12 @@
   ([node parent]
    (let [tree (parse node)]
      (qt/gui
-       #(let [ids (atom {})
-              r (create-tree! tree (or parent 0) ids)]
-          {:root (:id r) :ids @ids})))))
+       #(let [r (create-tree! tree (or parent 0))]
+          {:root (:id r) :ids (:ids r)})))))
 
 ;; --- mount!: reconciliation (see the ADR).
 ;;
-;; A rendered node is {:class :props :children :id}. Updates compare the new
+;; Mounted nodes also retain :source and subtree :ids. Updates compare the new
 ;; description with the previous one, never with Qt's current values, so
 ;; state the user changed (typed text, scroll, selection) survives renders
 ;; that don't mention it.
@@ -145,12 +146,17 @@
                 [class :pos n])))
           nodes)))
 
-(defn- create-tree! [node parent ids]
+(defn- rendered [node id children]
+  ;; A pruned branch must still contribute all its named descendants.
+  (let [own (if-let [k (:id (:props node))] {k id} {})
+        ids (reduce (fn [m child] (if (seq (:ids child)) (into m (:ids child)) m)) own children)]
+    (assoc node :id id :children children :ids ids)))
+
+(defn- create-tree! [node parent]
   (let [id (create! node parent)
         complete (atom false)]
     (try
-      (when-let [k (get-in node [:props :id])] (swap! ids assoc k id))
-      (let [tree (assoc node :id id :children (mapv #(create-tree! % id ids) (:children node)))]
+      (let [tree (rendered node id (mapv #(create-tree! % id) (:children node)))]
         (reset! complete true)
         tree)
       (finally (when-not @complete (qt/destroy! id))))))
@@ -178,15 +184,19 @@
   (when-not (= old new)
     (update-props-changed! id old new)))
 
+(defn- unchanged? [a b] (or (identical? a b) (= a b)))
+
 (declare reconcile! render!)
 
-(defn- reconcile-children! [id old-children new-children ids stats]
+(defn- reconcile-children! [id old-children new-children stats]
   (let [old-keys (node-key old-children)
         old-by-key (zipmap old-keys old-children)
         new-keys (node-key new-children)
         result (mapv (fn [k node]
                        (if-let [old (get old-by-key k)]
-                         (let [child (reconcile! old node ids stats)
+                         (let [child (if (unchanged? (:source old) (:source node))
+                                       old
+                                       (reconcile! old node stats))
                                prev (:props old) props (:props node) cid (:id child)]
                            ;; :cell only means something in a grid; grid_add
                            ;; is a no-op (false) for other parents.
@@ -198,7 +208,7 @@
                              (cpp/jqt.layout_stretch id cid (cpp/cast cpp/int (or (:stretch props) 0))))
                            child)
                          (do (swap! stats update :created inc)
-                             (create-tree! node id ids))))
+                             (create-tree! node id))))
                      new-keys new-children)
         kept (set new-keys)]
     (doseq [[k old] old-by-key :when (not (kept k))]
@@ -216,17 +226,12 @@
           (swap! stats update :moved inc))))
     result))
 
-(defn- reconcile!
-  "Bring rendered node old in line with parsed description new. Returns the
-   new rendered node."
-  [old new ids stats]
+(defn- reconcile! [old new stats]
   (let [id (:id old)]
-    (when-let [k (get-in new [:props :id])] (swap! ids assoc k id))
     (update-props! id (:props old) (:props new))
-    (assoc new :id id
-               :children (if (or (seq (:children old)) (seq (:children new)))
-                           (reconcile-children! id (:children old) (:children new) ids stats)
-                           []))))
+    (rendered new id (if (or (seq (:children old)) (seq (:children new)))
+                       (reconcile-children! id (:children old) (:children new) stats)
+                       []))))
 
 (defn mount!
   "Render (view) into parent (nil for a top-level window) and keep it in sync.
@@ -249,10 +254,9 @@
                                               (when-not (qt/callback-error! e "value" (or (ex-message e) "render failed")
                                                                             "render" 0 "render")
                                                 (throw e)))))))))]
-     (qt/gui #(let [ids (atom {})
-                    tree (create-tree! (parse (view)) (:parent m) ids)]
+     (qt/gui #(let [tree (create-tree! (parse-view (view)) (:parent m))]
                 (reset! (:tree m) tree)
-                (reset! (:ids m) @ids)
+                (reset! (:ids m) (:ids tree))
                 (swap! (:stats m) update :renders inc)))
      (doseq [a (:watch m)] (add-watch a [::mount m] schedule))
      m)))
@@ -263,24 +267,29 @@
   [m]
   (qt/gui
     #(let [old @(:tree m)
-           new (parse ((:view m)))
-           ids (atom {})
+           source ((:view m))
+           dirty? @(:dirty m)
+           new (when-not (and old (not dirty?) (vector? source) (unchanged? (:source old) source))
+                 (parse-view source))
            before @(:stats m)
-           replaced? (not (and (not @(:dirty m)) old (= (node-key [old]) (node-key [new]))))]
+           replaced? (boolean (and new (or dirty? (not= (node-key [old]) (node-key [new])))))]
        (when-not old (fail! "mount was unmounted" {}))
-       (if (not replaced?)
-         (do (reset! (:dirty m) true)
-             (reset! (:tree m) (reconcile! old new ids (:stats m))))
-         (let [tree (create-tree! new (:parent m) ids)]
+       (cond
+         replaced?
+         (let [tree (create-tree! new (:parent m))]
            (when (and (zero? (:parent m))
                       (contains? (:props (qt/describe (:id old))) :visible)
                       (qt/get (:id old) :visible)
                       (contains? (:props (qt/describe (:id tree))) :visible))
              (qt/show! (:id tree)))
            (qt/destroy! (:id old))
-           (reset! (:tree m) tree)))
-       (reset! (:dirty m) false)
-       (reset! (:ids m) @ids)
+           (reset! (:tree m) tree)
+           (reset! (:dirty m) false))
+         new
+         (do (reset! (:dirty m) true)
+             (reset! (:tree m) (reconcile! old new (:stats m)))
+             (reset! (:dirty m) false)))
+       (when new (reset! (:ids m) (:ids @(:tree m))))
        (swap! (:stats m) update :renders inc)
        (when (qt/observing)
          (qt/emit! {:kind :render :root (:id @(:tree m)) :replaced replaced?
