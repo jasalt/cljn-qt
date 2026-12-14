@@ -15,3 +15,4 @@ examples/7guis/Czaplicki-ControllingTimeAndSpaceFRP.txt
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+/tmp/
