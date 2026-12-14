@@ -72,8 +72,8 @@ Measured on 2026-12-08 against the live `dev dbus-monitor` nREPL (JIT):
 Consequences:
 
 - Cancellation must be cooperative, using a flag the task checks.
-- Never use timed `deref`. cljn-qt's internal `await` polls `realized?`
-  instead.
+- Never use timed `deref`. cljn-qt's internal `await` waits on the promise's
+  condition variable with a monotonic deadline instead.
 - Build parallel maps from plain `future`s.
 - Check numeric results of parallel work for overflow. This is upstream
   [ClojureNative#1208](https://github.com/clojurenative/clojurenative/issues/1208) (open). Values

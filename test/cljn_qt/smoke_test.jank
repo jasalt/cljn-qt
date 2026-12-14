@@ -276,7 +276,7 @@
                 (future
                   (swap! state assoc :timeout
                          (binding [qt/*gui-timeout-ms* 5]
-                           (ex-message (thrown (fn [] (qt/get (:l @state) :text))))))))
+                           (ex-message (thrown (fn [] (qt/gui (fn [] (swap! state assoc :late-job true))))))))))
            #(do (check "GUI timeout" "cljn-qt: GUI thread busy" (:timeout @state))
                 (let [w (counter/ui) b (qt/find w "inc") l (qt/find w "count")]
               (t/click! b)
@@ -288,6 +288,7 @@
               :wait)]
           ran)))
      {:on-error :print})
+    (check "timed-out pending job never ran" nil (:late-job @state))
     (check "all steps ran" 28 @ran))
   (let [e (try (qt/run! (fn []
                           (let [b (qt/make :QPushButton {})]

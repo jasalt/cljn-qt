@@ -4,7 +4,7 @@
   (:refer-clojure :exclude [run! await get find])
   (:require [clojure.string :as str]
             [cljn-qt.convert :as c])
-  (:include "cljn_qt/kernel.hpp" "unistd.h"))
+  (:include "cljn_qt/kernel.hpp"))
 
 (def ^:dynamic *gui-timeout-ms* 5000)
 (defonce ^:private class-cache (atom {}))
@@ -31,11 +31,7 @@
 (defonce on-error (atom print-error))
 
 (defn- await [p]
-  (let [deadline (+ (#'clojure.core/current-time) (* *gui-timeout-ms* 1000000.0))]
-    (loop []
-      (cond (realized? p) @p
-            (>= (#'clojure.core/current-time) deadline) :cljn-qt/timeout
-            :else (do (cpp/usleep 1000) (recur))))))
+  (cpp/jqt.await_promise p (cpp/cast cpp/double *gui-timeout-ms*) :cljn-qt/timeout))
 
 (defn- post-job! [delay-ms f]
   (let [id (swap! last-job inc)]

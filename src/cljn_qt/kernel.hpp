@@ -50,6 +50,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QToolButton>
+#include <chrono>
 #include <cstring>
 #include <array>
 #include <exception>
@@ -61,6 +62,7 @@
 #include <vector>
 
 #include "convert.hpp"
+#include <jank/runtime/obj/promise.hpp>
 #include <gc/gc.h>
 #include <memory>
 
@@ -114,6 +116,19 @@ namespace jqt
   X(QRadioButton) X(QScrollArea) X(QScrollBar) X(QSlider) X(QSpinBox)          \
   X(QSplitter) X(QStackedWidget) X(QTabWidget) X(QTextEdit) X(QTimeEdit)       \
   X(QToolButton) X(QWidget) X(QMainWindow) X(QDialog) X(QTimer)
+
+  // Mirror ClojureNative's promise::deref until timed deref is available.
+  inline object_ref await_promise(object_ref value, double timeout_ms, object_ref timeout)
+  {
+    using namespace std::chrono;
+    auto const deadline = steady_clock::now() + duration<double, std::milli>{ timeout_ms };
+    auto const p = jank::runtime::expect_object<jank::runtime::obj::promise>(value);
+    auto state = p->state.wlock();
+    bool const ready = p->sync.wait_until(state.as_lock(), deadline, [&] {
+      return state->status == jank::runtime::obj::promise_status::ready;
+    });
+    return ready ? state->val : timeout;
+  }
 
   inline int argc{ 1 };
   inline char arg0[]{ "cljn-qt" };

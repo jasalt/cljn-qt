@@ -82,6 +82,20 @@ miss. Use `{}` placeholders, or `str`.
 
 These are runtime errors, so they surface only when the code path runs.
 
+## Timed `deref` returns `nil` even for a delivered promise
+
+`(deref p timeout-ms timeout-val)` is a stub. Plain `@p` works, but has no
+deadline. Polling `realized?` with a 1 ms sleep added about 1 ms to each
+synchronous worker → GUI call (B2: 109 ms for 100 writes versus 3.6 ms
+with a condition wait).
+
+For startup and worker calls, `cljn-qt.core/await` uses `jqt::await_promise`
+in `src/cljn_qt/kernel.hpp`. It waits on the same condition variable as
+ClojureNative's `promise::deref`, checking readiness under the promise lock
+with a monotonic deadline. This depends on runtime internals. Replace the
+helper with timed `deref` once it supports promises, keeping the timeout
+sentinel so `call-on-gui` still removes pending jobs.
+
 ## Vars carry no `:ns`/`:name` metadata
 
 ```clojure
