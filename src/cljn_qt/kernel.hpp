@@ -22,6 +22,8 @@
 #include <QFontComboBox>
 #include <QFrame>
 #include <QGridLayout>
+#include <QLayout>
+#include <QSizePolicy>
 #include <QGroupBox>
 #include <QKeySequenceEdit>
 #include <QLCDNumber>
@@ -45,11 +47,13 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStyle>
 #include <QTabWidget>
 #include <QTextEdit>
 #include <QThread>
 #include <QTimer>
 #include <QToolButton>
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <array>
@@ -99,6 +103,89 @@ namespace jqt
   };
 }
 Q_DECLARE_METATYPE(jqt::rooted_value)
+
+namespace jqt
+{
+  /* Wrapping row of widgets (CSS flex-wrap). Qt ships no flow layout, so this
+   * is the classic Qt example layout, trimmed to the essentials. */
+  class FlowLayout final : public QLayout
+  {
+  public:
+    explicit FlowLayout(QWidget *parent, int spacing = -1) : QLayout{ parent }
+    {
+      setSpacing(spacing);
+    }
+    ~FlowLayout() override
+    {
+      while(auto *i{ takeAt(0) }) delete i;
+    }
+    void addItem(QLayoutItem *item) override { items.push_back(item); invalidate(); }
+    void insertWidget(int index, QWidget *widget)
+    {
+      addChildWidget(widget);
+      items.insert(items.begin() + std::min(index, count()), new QWidgetItem(widget));
+      invalidate();
+    }
+    Qt::Orientations expandingDirections() const override { return {}; }
+    bool hasHeightForWidth() const override { return true; }
+    int count() const override { return static_cast<int>(items.size()); }
+    QLayoutItem *itemAt(int idx) const override
+    {
+      return 0 <= idx && static_cast<size_t>(idx) < items.size() ? items[idx] : nullptr;
+    }
+    QLayoutItem *takeAt(int idx) override
+    {
+      if(idx < 0 || static_cast<size_t>(idx) >= items.size()) return nullptr;
+      auto *it{ items[idx] };
+      items.erase(items.begin() + idx);
+      invalidate();
+      return it;
+    }
+    QSize sizeHint() const override { return minimumSize(); }
+    QSize minimumSize() const override
+    {
+      QSize s;
+      for(auto *i : items) if(!i->isEmpty()) s = s.expandedTo(i->minimumSize());
+      auto m{ contentsMargins() };
+      s += QSize{ m.left() + m.right(), m.top() + m.bottom() };
+      return s;
+    }
+    int heightForWidth(int width) const override { return doLayout(QRect{ 0, 0, width, 0 }, true); }
+    void setGeometry(QRect const &rect) override
+    {
+      QLayout::setGeometry(rect);
+      doLayout(rect, false);
+    }
+  private:
+    int doLayout(QRect const &rect, bool testOnly) const
+    {
+      auto m{ contentsMargins() };
+      auto effective{ rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom()) };
+      int x{ effective.x() }, y{ effective.y() }, lineHeight{ 0 };
+      int const gap{ spacing() >= 0 ? spacing() :
+                     (parentWidget() ? parentWidget()->style()->pixelMetric(QStyle::PM_LayoutHorizontalSpacing) : 0) };
+      for(auto *i : items)
+      {
+        if(i->isEmpty()) continue;
+        auto hint{ i->sizeHint() };
+        hint.setWidth(std::max(i->minimumSize().width(), std::min(hint.width(), effective.width())));
+        auto next{ x + hint.width() + gap };
+        if(next - gap > effective.right() + 1 && lineHeight > 0)
+        {
+          x = effective.x();
+          y += lineHeight + gap;
+          lineHeight = 0;
+          next = x + hint.width() + gap;
+        }
+        if(!testOnly) i->setGeometry(QRect{ QPoint{ x, y }, hint });
+        x = next;
+        lineHeight = hint.height() > lineHeight ? hint.height() : lineHeight;
+      }
+      return y + lineHeight - rect.y() + m.bottom();
+    }
+    std::vector<QLayoutItem *> items;
+  };
+}
 
 namespace jqt
 {
@@ -842,6 +929,7 @@ namespace jqt
     if(!std::strcmp(kind, "vbox")) new QVBoxLayout{ w };
     else if(!std::strcmp(kind, "hbox")) new QHBoxLayout{ w };
     else if(!std::strcmp(kind, "grid")) new QGridLayout{ w };
+    else if(!std::strcmp(kind, "flow")) new FlowLayout{ w };
     else throw std::runtime_error{ "cljn-qt: unknown layout" };
   }
   inline bool layout_add(long long parent, long long child, int stretch, int row, int col)
@@ -851,6 +939,7 @@ namespace jqt
     auto *l{ p ? p->layout() : nullptr };
     if(!l || !w) return false;
     if(auto *g{ qobject_cast<QGridLayout *>(l) }) g->addWidget(w, row, col);
+    else if(auto *f{ dynamic_cast<FlowLayout *>(l) }) f->addWidget(w);
     else if(auto *b{ qobject_cast<QBoxLayout *>(l) }) b->addWidget(w, stretch);
     else return false;
     return true;
@@ -903,10 +992,19 @@ namespace jqt
   {
     auto *p{ qobject_cast<QWidget *>(object(parent)) };
     auto *w{ qobject_cast<QWidget *>(object(child)) };
-    auto *b{ p ? qobject_cast<QBoxLayout *>(p->layout()) : nullptr };
-    if(!b || !w) return false;
-    b->removeWidget(w);
-    b->insertWidget(index, w, stretch);
+    auto *l{ p ? p->layout() : nullptr };
+    if(!l || !w) return false;
+    if(auto *b{ qobject_cast<QBoxLayout *>(l) })
+    {
+      b->removeWidget(w);
+      b->insertWidget(index, w, stretch);
+    }
+    else if(auto *f{ dynamic_cast<FlowLayout *>(l) })
+    {
+      f->removeWidget(w);
+      f->insertWidget(index, w);
+    }
+    else return false;
     return true;
   }
   // Take child out of parent's layout and hide it, ahead of deleteLater.

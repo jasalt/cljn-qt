@@ -68,7 +68,7 @@
     (check "bad class rejected" (rejects? #(ui/build [:QWidget {:layout :vbox} [:QLabel] [:NoSuchClass]])))
     (check "bad prop rejected" (rejects? #(ui/build [:QWidget {:layout :vbox} [:QLabel {:textt "x"}]])))
     (check "bad node rejected" (rejects? #(ui/build [:QWidget "text"])))
-    (check "bad layout rejected" (rejects? #(ui/build [:QWidget {:layout :flow}])))
+    (check "bad layout rejected" (rejects? #(ui/build [:QWidget {:layout :zig}])))
     (check "duplicate id rejected" (rejects? #(ui/build [:QWidget {:layout :vbox} [:QLabel {:id :a}] [:QLabel {:id :a}]])))
     (qt/later! 0 (fn []
                         (check "failed builds leave nothing behind"
@@ -254,6 +254,41 @@
 
 (defonce survivor (atom nil))
 
+(defn- flow-tests [next]
+  (let [order (atom [:a :b :c])
+        m (ui/mount! nil (fn [] [:QWidget {:layout :flow}
+                                  (for [k @order] [:QLabel {:key k :id k :text (name k)}])]))
+        root (ui/root m)
+        ids (ui/ids m)]
+    (reset! order [:c :a :b])
+    (ui/render! m)
+    (check "flow reconciles keyed order" (= [0 1 2] (mapv #(cpp/jqt.layout_index root (ids %)) [:c :a :b])))
+    (ui/unmount! m))
+  (let [{:keys [ids]} (ui/build [:QWidget {:layout [:flow {:spacing 0 :margins 0}] :id :root}
+                                 [:QLabel {:text "aaaa" :minimum-width 100 :maximum-width 100 :id :a}]
+                                 [:QLabel {:text "bbbb" :minimum-width 100 :maximum-width 100 :id :b}]
+                                 [:QLabel {:text "cccc" :minimum-width 100 :maximum-width 100 :id :c}]])
+        {:keys [root a b c]} ids]
+    (qt/show! root)
+    (n/with [w QWidget root]
+      (let [layout (cpp/.layout w)]
+        (check "flow reports increased height for narrow widths"
+               (> (cpp/.heightForWidth layout 250) (cpp/.heightForWidth layout 320))))
+      (cpp/.resize w 250 100))
+    (t/settle!)
+    (let [ys (mapv #(:y (qt/get % :pos)) [a b c])]
+      (check "flow fits two per line" (and (= (first ys) (second ys))
+                                           (> (last ys) (first ys))))
+      (n/with [w QWidget root] (cpp/.resize w 320 100))
+      (t/settle!)
+      (check "flow fits three per line" (apply = (mapv #(:y (qt/get % :pos)) [a b c])))
+      (qt/set! b :visible false)
+      (n/with [w QWidget root] (cpp/.resize w 250 100))
+      (t/settle!)
+      (check "flow skips hidden children" (= (:y (qt/get a :pos)) (:y (qt/get c :pos))))
+      (qt/destroy! root)
+      (next))))
+
 (defn -main [& _]
   (qt/run!
     (fn []
@@ -264,7 +299,7 @@
           (let [m (mount-tests)]
             (handler-tests
               (fn [] (controlled-input-tests
-                       (fn [] (watch-tests m (fn [] (qt/later! 10 qt/stop!)))))))))))
+                       (fn [] (watch-tests m (fn [] (flow-tests #(qt/later! 10 qt/stop!))))))))))))
     {:on-error :print})
   ;; After run! returns there is no loop to run a deferred delete.
   (qt/destroy! @survivor)

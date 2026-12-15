@@ -12,7 +12,7 @@
    Props are qt/set! properties, plus:
    :id       keyword; the object id is returned under :ids
    :key      identity among siblings for mount! (see ui.md)
-   :layout   :vbox :hbox :grid, or [:grid {:spacing n :margins [l t r b]}]
+   :layout   :vbox :hbox :grid :flow, or [:grid {:spacing n :margins [l t r b]}]
    :on       {signal handler}: qt/on!; signal is a keyword or a signature
              string such as \"clicked(bool)\"
    :cell     [row column] or [row column row-span column-span] in a grid
@@ -47,10 +47,10 @@
       (when-not (and (vector? cell) (contains? #{2 4} (count cell)) (every? integer? cell))
         (fail! ":cell must be [row column] or [row column row-span column-span]" {:class cls :cell cell})))
     (when-let [layout (:layout props)]
-      (when-not (or (#{:vbox :hbox :grid} layout)
-                    (and (vector? layout) (#{:vbox :hbox :grid} (first layout))
+      (when-not (or (#{:vbox :hbox :grid :flow} layout)
+                    (and (vector? layout) (#{:vbox :hbox :grid :flow} (first layout))
                          (<= (count layout) 2) (map? (get layout 1 {}))))
-        (fail! ":layout must be :vbox, :hbox, :grid or [kind {:spacing :margins}]" {:class cls :layout layout})))
+        (fail! ":layout must be :vbox, :hbox, :grid, :flow or [kind {:spacing :margins}]" {:class cls :layout layout})))
     (when-let [id (:id props)]
       (when (contains? @ids id) (fail! "duplicate :id" {:id id}))
       (swap! ids conj id))
