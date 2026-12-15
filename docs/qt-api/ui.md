@@ -32,11 +32,12 @@ function. The design and its rules are in the
 | `:layout` | `:vbox`, `:hbox`, `:grid`, `:flow`, or `[kind {:spacing n :margins n-or-[l t r b]}]` |
 | `:on` | `{signal handler}`, connected with `qt/on!`. A keyword picks the overload with the fewest arguments (`:clicked` gets none); a signature string picks one exactly (`"clicked(bool)"` gets the checked state) |
 | `:cell` | `[row col]` or `[row col rows cols]` in a parent grid |
-| `:stretch` | stretch factor in a parent box layout |
+| `:stretch` | stretch factor in a parent box layout or flow row |
 
 `:flow` arranges visible children at their size hints from left to right and wraps
-onto additional rows as the available width narrows. It supports spacing and
-margins, but not box-layout stretch or grid cells. To keep related controls
+onto additional rows as the available width narrows. After wrapping, each row
+shares its spare width in proportion to positive `:stretch` factors. Children
+without stretch keep their preferred width. To keep related controls
 together, put them in a child widget with its own layout.
 | `:items` | item texts of a `QComboBox` or `QListWidget`, through `qt/set-items!`: applied before the other props (so `:current-index` can pick one), with signals blocked |
 

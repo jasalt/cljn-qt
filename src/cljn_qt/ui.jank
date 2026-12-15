@@ -16,7 +16,7 @@
    :on       {signal handler}: qt/on!; signal is a keyword or a signature
              string such as \"clicked(bool)\"
    :cell     [row column] or [row column row-span column-span] in a grid
-   :stretch  stretch factor in a parent box layout
+   :stretch  stretch factor in a parent box layout or flow row
    :items    item texts of a QComboBox or QListWidget (qt/set-items!): set
              before the other props, with signals blocked, only on change
    build is not reactive. mount! keeps a tree in sync with a view function,

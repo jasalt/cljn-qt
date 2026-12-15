@@ -119,11 +119,18 @@ namespace jqt
     {
       while(auto *i{ takeAt(0) }) delete i;
     }
-    void addItem(QLayoutItem *item) override { items.push_back(item); invalidate(); }
-    void insertWidget(int index, QWidget *widget)
+    void addItem(QLayoutItem *item) override { items.push_back({ item, 0 }); invalidate(); }
+    void setStretchFactor(QWidget *widget, int stretch)
+    {
+      int const index{ indexOf(widget) };
+      if(index < 0) return;
+      items[index].stretch = std::max(0, stretch);
+      invalidate();
+    }
+    void insertWidget(int index, QWidget *widget, int stretch)
     {
       addChildWidget(widget);
-      items.insert(items.begin() + std::min(index, count()), new QWidgetItem(widget));
+      items.insert(items.begin() + std::clamp(index, 0, count()), Item{ new QWidgetItem(widget), std::max(0, stretch) });
       invalidate();
     }
     Qt::Orientations expandingDirections() const override { return {}; }
@@ -131,12 +138,12 @@ namespace jqt
     int count() const override { return static_cast<int>(items.size()); }
     QLayoutItem *itemAt(int idx) const override
     {
-      return 0 <= idx && static_cast<size_t>(idx) < items.size() ? items[idx] : nullptr;
+      return 0 <= idx && static_cast<size_t>(idx) < items.size() ? items[idx].item : nullptr;
     }
     QLayoutItem *takeAt(int idx) override
     {
       if(idx < 0 || static_cast<size_t>(idx) >= items.size()) return nullptr;
-      auto *it{ items[idx] };
+      auto *it{ items[idx].item };
       items.erase(items.begin() + idx);
       invalidate();
       return it;
@@ -145,7 +152,8 @@ namespace jqt
     QSize minimumSize() const override
     {
       QSize s;
-      for(auto *i : items) if(!i->isEmpty()) s = s.expandedTo(i->minimumSize());
+      for(auto const &entry : items)
+        if(!entry.item->isEmpty()) s = s.expandedTo(entry.item->minimumSize());
       auto m{ contentsMargins() };
       s += QSize{ m.left() + m.right(), m.top() + m.bottom() };
       return s;
@@ -161,29 +169,49 @@ namespace jqt
     {
       auto m{ contentsMargins() };
       auto effective{ rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom()) };
-      int x{ effective.x() }, y{ effective.y() }, lineHeight{ 0 };
+      int y{ effective.y() }, lineHeight{ 0 }, used{ 0 }, first{ 0 };
+      long long weight{ 0 };
       int const gap{ spacing() >= 0 ? spacing() :
                      (parentWidget() ? parentWidget()->style()->pixelMetric(QStyle::PM_LayoutHorizontalSpacing) : 0) };
-      for(auto *i : items)
-      {
-        if(i->isEmpty()) continue;
-        auto hint{ i->sizeHint() };
-        hint.setWidth(std::max(i->minimumSize().width(), std::min(hint.width(), effective.width())));
-        auto next{ x + hint.width() + gap };
-        if(next - gap > effective.right() + 1 && lineHeight > 0)
+      // Choose line breaks at preferred widths, then share only the spare space.
+      auto placeLine = [&](int end) {
+        if(testOnly) return;
+        int x{ effective.x() }, extra{ std::max(0, effective.width() - used) };
+        for(int j = first; j < end; ++j)
         {
-          x = effective.x();
-          y += lineHeight + gap;
-          lineHeight = 0;
-          next = x + hint.width() + gap;
+          auto const [item, stretch] = items[j];
+          if(item->isEmpty()) continue;
+          auto size{ item->sizeHint().boundedTo(QSize{ effective.width(), lineHeight }) };
+          int const share = weight ? static_cast<int>(1LL * extra * stretch / weight) : 0;
+          size.rwidth() += share;
+          item->setGeometry(QRect{ QPoint{ x, y }, size });
+          x += size.width() + gap;
+          extra -= share;
+          weight -= stretch;
         }
-        if(!testOnly) i->setGeometry(QRect{ QPoint{ x, y }, hint });
-        x = next;
-        lineHeight = hint.height() > lineHeight ? hint.height() : lineHeight;
+      };
+      for(int j = 0; j < count(); ++j)
+      {
+        auto const [item, stretch] = items[j];
+        if(item->isEmpty()) continue;
+        auto const hint{ item->sizeHint() };
+        if(used && used + gap + hint.width() > effective.width())
+        {
+          placeLine(j);
+          first = j;
+          y += lineHeight + gap;
+          used = lineHeight = 0;
+          weight = 0;
+        }
+        used += (used ? gap : 0) + hint.width();
+        weight += stretch;
+        lineHeight = std::max(lineHeight, hint.height());
       }
+      placeLine(count());
       return y + lineHeight - rect.y() + m.bottom();
     }
-    std::vector<QLayoutItem *> items;
+    struct Item { QLayoutItem *item; int stretch; };
+    std::vector<Item> items;
   };
 }
 
@@ -939,7 +967,7 @@ namespace jqt
     auto *l{ p ? p->layout() : nullptr };
     if(!l || !w) return false;
     if(auto *g{ qobject_cast<QGridLayout *>(l) }) g->addWidget(w, row, col);
-    else if(auto *f{ dynamic_cast<FlowLayout *>(l) }) f->addWidget(w);
+    else if(auto *f{ dynamic_cast<FlowLayout *>(l) }) f->insertWidget(f->count(), w, stretch);
     else if(auto *b{ qobject_cast<QBoxLayout *>(l) }) b->addWidget(w, stretch);
     else return false;
     return true;
@@ -984,8 +1012,12 @@ namespace jqt
   inline void layout_stretch(long long parent, long long child, int stretch)
   {
     if(auto *p = qobject_cast<QWidget *>(object(parent)))
+    {
       if(auto *b = qobject_cast<QBoxLayout *>(p->layout()))
         b->setStretchFactor(widget(child), stretch);
+      else if(auto *f = dynamic_cast<FlowLayout *>(p->layout()))
+        f->setStretchFactor(widget(child), stretch);
+    }
   }
   // Move child to position index of parent's box layout.
   inline bool layout_insert(long long parent, long long child, int index, int stretch)
@@ -1002,7 +1034,7 @@ namespace jqt
     else if(auto *f{ dynamic_cast<FlowLayout *>(l) })
     {
       f->removeWidget(w);
-      f->insertWidget(index, w);
+      f->insertWidget(index, w, stretch);
     }
     else return false;
     return true;

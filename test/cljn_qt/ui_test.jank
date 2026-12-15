@@ -256,12 +256,21 @@
 
 (defn- flow-tests [next]
   (let [order (atom [:a :b :c])
-        m (ui/mount! nil (fn [] [:QWidget {:layout :flow}
-                                  (for [k @order] [:QLabel {:key k :id k :text (name k)}])]))
+        weights (atom {:a 1 :b 2})
+        m (ui/mount! nil (fn [] [:QWidget {:layout [:flow {:margins 0 :spacing 0}]}
+                                  (for [k @order] [:QLabel {:key k :id k :text (name k)
+                                                            :minimum-width 100 :stretch (get @weights k 0)}])]))
         root (ui/root m)
         ids (ui/ids m)]
+    (qt/show! root)
+    (n/with [w QWidget root] (cpp/.resize w 390 100))
+    (t/settle!)
+    (check "flow shares spare width by weight" (= [130 160 100] (mapv #(:width (qt/get (ids %) :size)) @order)))
+    (reset! weights {:a 1 :c 1})
     (reset! order [:c :a :b])
     (ui/render! m)
+    (t/settle!)
+    (check "flow updates stretch after reorder" (= [145 145 100] (mapv #(:width (qt/get (ids %) :size)) @order)))
     (check "flow reconciles keyed order" (= [0 1 2] (mapv #(cpp/jqt.layout_index root (ids %)) [:c :a :b])))
     (ui/unmount! m))
   (let [{:keys [ids]} (ui/build [:QWidget {:layout [:flow {:spacing 0 :margins 0}] :id :root}
