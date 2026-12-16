@@ -450,6 +450,13 @@
              id
              (finally (when-not @complete? (cpp/jqt.destroy id))))))))
 
+(defn app
+  "Object id of the QApplication, created if needed. Its properties work with
+   get and set!: (set! (app) {:quit-on-last-window-closed false
+   :desktop-file-name \"org.example.App\"}). Window icons need native
+   interop."
+  [] (gui #(cpp/jqt.app_id)))
+
 (defn show! [id] (gui #(cpp/jqt.show id)) nil)
 (defn destroy!
   "Delete the object. Deletion is deferred to the event loop; with no loop

@@ -357,6 +357,9 @@ namespace jqt
     return conv::map({ { "row", make_box(i.row()) }, { "column", make_box(i.column()) },
                        { "model", make_box(id_of(const_cast<QAbstractItemModel *>(i.model()))) } });
   }
+  // The QApplication as an object id, so qt/get and qt/set! reach its properties
+  // (quitOnLastWindowClosed, desktopFileName, applicationName, ...).
+  inline long long app_id() { ensure_app(); return id_of(qApp); }
   inline QObject *object(long long id)
   {
     auto const it{ objects.find(id) };

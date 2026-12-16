@@ -203,6 +203,13 @@
               (check "off-event!" [] @seen)
               (qt/off-event! (:w @state) :resize)
               (qt/off-event! e :key-press)
+              (let [app (qt/app)]
+                (check "app id is stable" app (qt/app))
+                (check "quit on last window closed by default" true (qt/get app :quit-on-last-window-closed))
+                (qt/set! app {:quit-on-last-window-closed false :desktop-file-name "org.cljnqt.Test"})
+                (check "app properties" [false "org.cljnqt.Test"]
+                       [(qt/get app :quit-on-last-window-closed) (qt/get app :desktop-file-name)])
+                (qt/set! app {:quit-on-last-window-closed true :desktop-file-name ""}))
               (let [closing (qt/make :QWidget {})]
                 (qt/show! closing)
                 (qt/on-event! closing :close (fn [_] :ignore))

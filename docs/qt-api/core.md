@@ -16,6 +16,7 @@ values, replaceable handlers and synchronous GUI-thread calls.
 ## Functions
 
 - Lifecycle: `start!`, `run!`, `stop!`/`quit!`, `running?`.
+- Application: `(qt/app)` returns the `QApplication`'s object id, so `get` and `set!` reach its properties, e.g. `(qt/set! (qt/app) {:quit-on-last-window-closed false :desktop-file-name "org.example.App" :application-name "Example"})`. Keep a tray application running with no visible window, and let Wayland compositors match the window to its desktop entry.
 - Objects: `make`, `add!`, `show!`, `destroy!`, `alive?`, `info`, `tree`, `find`, `children`.
 - Properties: `get`, `set!`, `set-quiet!`, `props`, `describe`.
 - Items: `(qt/items combo)` reads the item texts of a `QComboBox` or `QListWidget`, and `(qt/set-items! combo ["a" "b"])` replaces them with signals blocked. It does nothing for an unchanged list, keeps the current item while its text is still listed (else the index is clamped), and returns whether anything changed. `ui` exposes the same thing as the `:items` prop.
