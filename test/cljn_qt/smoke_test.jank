@@ -203,6 +203,19 @@
               (check "off-event!" [] @seen)
               (qt/off-event! (:w @state) :resize)
               (qt/off-event! e :key-press)
+              (let [closing (qt/make :QWidget {})]
+                (qt/show! closing)
+                (qt/on-event! closing :close (fn [_] :ignore))
+                (check ":ignore vetoes a close" [false true]
+                       [(qt/invoke! closing :close) (qt/get closing :visible)])
+                (qt/on-event! closing :close (fn [_] true))
+                (check "true consumes without vetoing" false
+                       (do (qt/invoke! closing :close) (qt/get closing :visible)))
+                (qt/set! closing :visible true)
+                (qt/on-event! closing :close (fn [_] nil))
+                (check "nil lets the close happen" false
+                       (do (qt/invoke! closing :close) (qt/get closing :visible)))
+                (qt/destroy! closing))
               (check "hook object not a listed child" true
                      (every? qt/alive? (qt/children e))))
            #(let [seen (atom [])]

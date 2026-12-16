@@ -1167,8 +1167,10 @@ namespace jqt
       if(std::find(types.begin(), types.end(), t) == types.end()) return false;
       bool consumed = false;
       guard([&] {
-        consumed = jank::runtime::truthy(call_var("dispatch-event!", make_box(id),
-                                                 make_box(t), event_data(e)));
+        auto const r{ call_var("dispatch-event!", make_box(id), make_box(t), event_data(e)) };
+        consumed = jank::runtime::truthy(r);
+        // :ignore consumes the event and marks it ignored, so Qt vetoes it.
+        if(consumed && r.get_type() == jank::runtime::object_type::keyword) e->ignore();
       }, "event", id);
       return consumed;
     }

@@ -187,9 +187,10 @@
 (defn dispatch-event! [id type-int flat]
   (if-let [f (get-in @event-handlers [id type-int])]
     (let [e (event-map type-int flat)
-          consumed (true? (f e))]
-      (when (observing) (emit! {:kind :event :id id :event e :consumed consumed}))
-      consumed)
+          result (f e)
+          outcome (cond (true? result) true (= :ignore result) :ignore :else false)]
+      (when (observing) (emit! {:kind :event :id id :event e :consumed (boolean outcome)}))
+      outcome)
     false))
 
 ;; {key (fn [id])}: other namespaces' per-object cleanup on destruction.
@@ -622,7 +623,9 @@
    :mouse-button-press, :key-press, :resize, :close, :enter, :leave, :wheel.
    f receives a map with :type and, per event kind, :x :y :button :modifiers,
    :key :text :auto-repeat, :width :height, :delta-x :delta-y. Return true
-   (exactly) to consume the event. Replaces an existing handler; returns f."
+   (exactly) to consume the event, or :ignore to consume it and mark it
+   ignored, which is how Qt vetoes a close (:close) and similar events.
+   Replaces an existing handler; returns f."
   [id event f]
   (gui #(let [t (event-type event)]
           (when-not (ifn? f) (throw (ex-info "cljn-qt: handler is not callable" {:id id :event event})))
