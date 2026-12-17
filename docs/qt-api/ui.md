@@ -118,8 +118,15 @@ leave it as a stray top-level window.
 (qt/show! (ui/root @app))
 ```
 
-- Changing a watched atom schedules one render on the GUI thread. Several
-  changes in one turn cause one render.
+- Each `:watch` entry is an atom or `[atom selector]`. For example,
+  `{:watch [grid [state :layout]]}` schedules a render when `grid` changes
+  or when `(:layout @state)` changes, not when only `:note` changes.
+  A selector can also be a function, e.g. `[state #(select-keys % [:rows :busy])]`.
+  It runs on the thread changing the atom, on the old and new values. Keep it
+  pure and cheap. Equal results (`=`) skip scheduling entirely, so the view
+  doesn't run. Include every input the view reads from that atom.
+- Several changes in one turn cause one render on the GUI thread, even
+  when multiple selectors on the same atom change.
 - `(ui/render! m)` renders now. `(ui/ids m)`, `(ui/root m)` and
   `(ui/stats m)` (renders, created, destroyed, moved) inspect the mount.
   `(ui/unmount! m)` destroys the tree.

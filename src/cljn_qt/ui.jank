@@ -321,7 +321,17 @@
            (fn [index] (let [left (dissoc (get index id) (:serial m))]
                          (if (seq left) (assoc index id left) (dissoc index id)))))))
 
-(defn- unwatch! [m] (doseq [a (:watch m)] (remove-watch a [::mount m])))
+(defn- watch-spec [entry]
+  (let [[a select] (if (vector? entry) entry [entry identity])]
+    (when-not (and (or (not (vector? entry)) (= 2 (count entry)))
+                   (cpp/.has_behavior a cpp/jank.runtime.object_behavior.ref_like)
+                   (ifn? select))
+      (fail! "expected an atom or [atom selector] in :watch" {:entry entry}))
+    [a select]))
+
+(defn- unwatch! [m]
+  (doseq [[i a] (map-indexed vector (:watch m))]
+    (remove-watch a [::mount (:serial m) i])))
 
 (defn- retire!
   "Mark m unmounted and unfile it. Returns its last tree, or nil when m was
@@ -349,8 +359,9 @@
 
 (defn mount!
   "Render (view) into parent (nil for a top-level window) and keep it in sync.
-   Watched atoms (opts :watch) schedule a re-render; changes in one event
-   loop turn cause one render. Returns a mount; see render!, ids, unmount!.
+   Each :watch entry is an atom or [atom selector]. A change to the selected
+   value schedules a render; changes in one turn cause one render.
+   Returns a mount; see render!, ids, unmount!.
 
    The mount ends by itself when its root or parent is destroyed, or its
    opts :owner (an object id) is. An owner outside the tree also deletes the
@@ -359,12 +370,14 @@
    (def m (ui/mount! nil #(counter-view @state) {:watch [state]}))"
   ([parent view] (mount! parent view {}))
   ([parent view opts]
-   (let [m {:view view :parent (or parent 0) :watch (vec (:watch opts))
+   (let [specs (mapv watch-spec (:watch opts))
+         m {:view view :parent (or parent 0) :watch (mapv first specs)
             :owner (or (:owner opts) 0) :serial (swap! mount-serial inc)
             :tree (atom nil) :dirty (atom false) :ids (atom {}) :queued (atom false)
             :stats (atom {:renders 0 :created 0 :destroyed 0 :moved 0})}
-         schedule (fn [_ _ old new]
-                    (when (and @(:tree m) (not= old new) (compare-and-set! (:queued m) false true))
+         schedule (fn [select old new]
+                    (when (and @(:tree m) (not= (select old) (select new))
+                               (compare-and-set! (:queued m) false true))
                       (qt/later! 0 (fn []
                                      (reset! (:queued m) false)
                                      (when @(:tree m)
@@ -381,7 +394,9 @@
                 (doseq [id [(:id tree) (:parent m) (:owner m)]] (file! id m))
                 ;; Here, not after qt/gui returns: an anchor destroyed in
                 ;; between would retire the mount before its watches exist.
-                (doseq [a (:watch m)] (add-watch a [::mount m] schedule))
+                (doseq [[i [a select]] (map-indexed vector specs)]
+                  (add-watch a [::mount (:serial m) i]
+                             (fn [_ _ old new] (schedule select old new))))
                 (reset! (:ids m) (:ids tree))
                 (swap! (:stats m) update :renders inc)))
      m)))

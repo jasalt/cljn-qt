@@ -431,6 +431,35 @@ namespace cljn_qt_ui_test {
         (ui/unmount! m)
         (next)))))
 
+(defn- selector-tests []
+  (let [state (atom {:layout {:size 1} :note 0})
+        grid (atom 0)
+        view (fn [] [:QLabel {:text (str (:note @state))}])
+        opts {:watch [[state :layout] [state #(get-in % [:pattern :id])] grid]}
+        m (ui/mount! nil view opts)
+        renders (fn [] (t/settle!) (:renders (ui/stats m)))]
+    (dotimes [_ 100] (swap! state update :note inc))
+    (swap! state assoc :layout {:size 1})
+    (check "equal selections skip rendering" (= 1 (renders)))
+    (swap! state assoc-in [:layout :size] 2)
+    (check "keyword selector renders" (= 2 (renders)))
+    (swap! state assoc-in [:pattern :id] 1)
+    (check "second selector on same atom renders" (= 3 (renders)))
+    (swap! grid inc)
+    (check "bare watch alongside selectors" (= 4 (renders)))
+    (swap! grid inc)
+    (swap! state assoc :layout nil)
+    (check "mixed watches coalesce" (= 5 (renders)))
+    (ui/unmount! m)
+    (check "unmount removes all selectors" (zero? (watches state)))
+    (let [other (ui/mount! nil view opts)]
+      (qt/destroy! (ui/root other))
+      (deleted!)
+      (check "destroy removes mixed watches" (= 0 (watches state) (watches grid))))
+    (doseq [bad [[state] [state :layout :note] [state 1] [nil :layout] :layout]]
+      (check "reject invalid watch before setup" (rejects? #(ui/mount! nil view {:watch [grid bad]}))))
+    (check "invalid watch leaves no registrations" (zero? (watches grid)))))
+
 (defn- watch-tests [m next]
   (let [state-before (ui/stats m)]
     ;; Three changes in one turn: one render.
@@ -507,6 +536,7 @@ namespace cljn_qt_ui_test {
           (qt/show! @survivor)
           (container-tests)
           (lifetime-tests)
+          (selector-tests)
           (let [m (mount-tests)]
             (handler-tests
               (fn [] (controlled-input-tests
