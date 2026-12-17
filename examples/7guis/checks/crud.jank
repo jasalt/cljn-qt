@@ -1,14 +1,8 @@
 (ns checks.crud
   (:require [handles.crud :as h] [mounted.crud :as m] [reactive.crud :as r] [checks.user :as u]
-            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.model :as model]
-            [cljn-qt.native :as n]))
-
-(n/defnative QAbstractItemView)
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.model :as model]))
 
 (def ^:private items model/texts)
-
-(defn- list-model [root]
-  (n/with [v QAbstractItemView (u/find! root "people")] (cpp/.model v)))
 
 (def ^:private select-row! model/set-current!)
 
@@ -19,7 +13,7 @@
         enabled? #(qt/get (w %) :enabled)
         step! (fn [f] (f) (render!))]
     (when incremental?
-      (let [mdl (n/with [v QListView (w "people")] (cpp/.model v))]
+      (let [mdl (u/view-model (w "people"))]
         (qt/on! mdl :data-changed (fn [from to] (swap! notifications conj [:change (:row from) (:row to)])))
         (qt/on! mdl :rows-removed (fn [_ a b] (swap! notifications conj [:remove a b])))
         (qt/on! mdl :rows-inserted (fn [_ a b] (swap! notifications conj [:insert a b])))
@@ -123,7 +117,7 @@
         ;; The cljn-qt.model lists only. QListWidget's internal model emits
         ;; modelReset from its own destructor, where the tester's probe of
         ;; the half-destroyed model crashes; that model isn't under test.
-        (doseq [mt [mount inc-mount]] (u/attach-tester! (list-model (ui/root mt))))
+        (doseq [mt [mount inc-mount]] (u/attach-tester! (u/view-model (u/find! (ui/root mt) "people"))))
         (try (check! win (fn [] nil) false)
              (check! (ui/root mount) #(ui/render! mount) false)
              (check! (ui/root inc-mount) #(ui/render! inc-mount) true)

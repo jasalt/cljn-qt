@@ -2,7 +2,10 @@
   "Offscreen check support. User input comes from cljn-qt.test (re-exported
    here under the names the checks use), Qt's item-model tester from
    cljn-qt.model-tester (needs Qt6Test), and the run/step helpers."
-  (:require [cljn-qt.core :as qt] [cljn-qt.model-tester :as mt] [cljn-qt.test :as t]))
+  (:require [cljn-qt.core :as qt] [cljn-qt.model-tester :as mt] [cljn-qt.native :as n]
+            [cljn-qt.test :as t]))
+
+(n/defnative QAbstractItemView)
 
 (def find! t/find!)
 (def type! t/type!)
@@ -17,6 +20,11 @@
 (def key! t/key!)
 
 (def attach-tester! mt/attach!)
+
+(defn view-model
+  "The id of the model shown by item view, for signals and the model tester."
+  [view]
+  (n/with [v QAbstractItemView view] (cpp/.model v)))
 
 (defn steps!
   "Run (f) for each f with delay-ms between them on the GUI thread, then
