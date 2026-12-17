@@ -27,7 +27,7 @@
   (:require [cljn-qt.core :as qt])
   (:include "cljn_qt/kernel.hpp"))
 
-(def ^:private reserved #{:id :key :layout :on :on-create :quiet :cell :stretch :items :tab-title})
+(def ^:private reserved #{:id :key :layout :on :on-create :quiet :cell :stretch :items :tab-title :window-type})
 
 (defn- fail! [message data] (throw (ex-info (str "cljn-qt.ui: " message) data)))
 
@@ -57,13 +57,12 @@
     (when (and (contains? props :tab-title) (not (string? (:tab-title props))))
       (fail! ":tab-title must be a string" {:class cls}))
     (qt/validate-layout! cls (:layout props))
+    (qt/window-type-code (:window-type props))
     (when-let [id (:id props)]
       (when (contains? @ids id) (fail! "duplicate :id" {:id id}))
       (swap! ids conj id))
     (let [nodes (if (seq children) (mapv #(parse-node % ids mounted?) (flatten-children children)) [])]
       (when (next nodes)
-        (when (= cls :QScrollArea)
-          (fail! "QScrollArea accepts one content widget" {:class cls}))
         (let [ks (map #(get-in % [:props :key]) (filter #(contains? (:props %) :key) nodes))]
           (when-not (= (count ks) (count (distinct ks)))
             (fail! "duplicate :key among siblings" {:keys (vec ks)}))))
@@ -153,16 +152,16 @@
 ;; that don't mention it.
 
 (defn- node-key
-  "Identity among siblings: [class key] for keyed nodes, else [class n] where
-   n counts earlier unkeyed siblings of the same class."
+  "Identity among siblings, including the construction-only window type."
   [nodes]
   (let [counts (atom {})]
     (mapv (fn [{:keys [class props]}]
-            (if (contains? props :key)
-              [class :key (:key props)]
-              (let [n (get @counts class 0)]
-                (swap! counts assoc class (inc n))
-                [class :pos n])))
+            (let [kind [class (:window-type props)]]
+              (if (contains? props :key)
+                [kind :key (:key props)]
+                (let [n (get @counts kind 0)]
+                  (swap! counts assoc kind (inc n))
+                  [kind :pos n]))))
           nodes)))
 
 (defn- rendered [node id children]
@@ -179,7 +178,7 @@
    (let [stage? (and (pos? parent) (cpp/jqt.container parent))
          pages? (#{:QStackedWidget :QTabWidget} class)
          initial (if pages? (update node :props dissoc :current-index :on) node)
-         id (create! initial (if stage? 0 parent))
+         id (create! (cond-> initial stage? (assoc-in [:props ::qt/stage] true)) parent)
          complete (atom false)]
      (try
        (let [tree (rendered node id (mapv #(create-tree! % id) (:children node)))]
@@ -239,6 +238,12 @@
   (let [old-keys (node-key old-children)
         old-by-key (zipmap old-keys old-children)
         new-keys (node-key new-children)
+        kept (set new-keys)
+        scroll-content (when (cpp/jqt.scroll_area id)
+                         (some (fn [[k child]]
+                                 (when (and (not (kept k)) (zero? (cpp/jqt.child_index id (:id child))))
+                                   (:id child)))
+                               old-by-key))
         result (mapv (fn [k node]
                        (if-let [old (get old-by-key k)]
                          (let [child (if (unchanged? (:source old) (:source node))
@@ -257,9 +262,8 @@
                              (cpp/jqt.layout_stretch id cid (cpp/cast cpp/int (or (:stretch props) 0))))
                            child)
                          (do (swap! stats update :created inc)
-                             (create-tree! node id (when (cpp/jqt.scroll_area id) (:id (first old-children)))))))
-                     new-keys new-children)
-        kept (set new-keys)]
+                             (create-tree! node id scroll-content))))
+                     new-keys new-children)]
     (doseq [[k old] old-by-key :when (not (kept k))]
       (swap! stats update :destroyed inc)
       ;; Out of the layout or slot now; deletion is deferred.
@@ -267,7 +271,7 @@
     ;; Layout order follows the description. Same keys in the same order
     ;; means nothing moved, so skip asking Qt.
     (when (and (not= old-keys new-keys) (cpp/jqt.places_children id))
-      (doseq [[i child] (map-indexed vector result)
+      (doseq [[i child] (map-indexed vector (filter #(not= -1 (cpp/jqt.child_index id (:id %))) result))
               :let [cid (:id child) props (:props child)]
               :when (and (or (nil? (:cell props)) (cpp/jqt.container id)) (not= i (cpp/jqt.child_index id cid)))]
         (when (cpp/jqt.child_move id cid (cpp/cast cpp/int i) (cpp/cast cpp/int (or (:stretch props) 0)))

@@ -32,6 +32,7 @@
 #include <QListView>
 #include <QListWidget>
 #include <QMainWindow>
+#include <QMenu>
 #include <QMetaMethod>
 #include <QModelIndex>
 #include <QMetaProperty>
@@ -231,7 +232,7 @@ namespace jqt
   X(QListView) X(QListWidget) X(QPlainTextEdit) X(QProgressBar) X(QPushButton)              \
   X(QRadioButton) X(QScrollArea) X(QScrollBar) X(QSlider) X(QSpinBox)          \
   X(QSplitter) X(QStackedWidget) X(QTabWidget) X(QTextEdit) X(QTimeEdit)       \
-  X(QToolButton) X(QWidget) X(QMainWindow) X(QDialog) X(QTimer)
+  X(QToolButton) X(QWidget) X(QMainWindow) X(QDialog) X(QMenu) X(QTimer)
 
   // Mirror ClojureNative's promise::deref until timed deref is available.
   inline object_ref await_promise(object_ref value, double timeout_ms, object_ref timeout)
@@ -382,7 +383,21 @@ namespace jqt
 #undef JQT_IS
     return !std::strcmp(name, "QObject");
   }
-  inline long long make(char const *name, long long parent)
+  // A fresh parentless QWidget reports Qt::Window even when it is meant
+  // to become an ordinary child. Specialized window types and explicitly
+  // requested window types instead retain their flags when parented.
+  inline bool owned_window(QWidget *w)
+  {
+    auto const type = w->windowType();
+    return w->property("_jqt_owned_window").toBool() || qobject_cast<QMainWindow *>(w)
+        || (type != Qt::Widget && type != Qt::Window);
+  }
+  inline bool is_owned_window(long long id)
+  {
+    auto *w = qobject_cast<QWidget *>(object(id));
+    return w && owned_window(w);
+  }
+  inline long long make(char const *name, long long parent, int window_type = -1, bool stage = false)
   {
     ensure_app();
     auto *p{ parent ? object(parent) : nullptr };
@@ -399,16 +414,25 @@ namespace jqt
         if(o) o->setProperty("_jqt_class", name);
       }
     if(!o) return 0;
-    if(parent)
+    if(auto *w{ qobject_cast<QWidget *>(o) })
     {
-      if(auto *w{ qobject_cast<QWidget *>(o) })
+      auto *pw{ qobject_cast<QWidget *>(p) };
+      if(parent && !pw) { delete o; throw std::runtime_error{ "cljn-qt: widget parent is not a widget" }; }
+      if(window_type >= 0)
       {
-        auto *pw{ qobject_cast<QWidget *>(p) };
-        if(!pw) { delete o; throw std::runtime_error{ "cljn-qt: widget parent is not a widget" }; }
-        w->setParent(pw);
+        w->setProperty("_jqt_owned_window", true);
+        auto const flags = (w->windowFlags() & ~Qt::WindowType_Mask) | static_cast<Qt::WindowType>(window_type);
+        w->setParent(pw, flags);
       }
-      else o->setParent(p);
+      else if(parent && owned_window(w)) w->setParent(pw, w->windowFlags());
+      else if(parent && !stage) w->setParent(pw);
     }
+    else if(window_type >= 0)
+    {
+      delete o;
+      throw std::runtime_error{ "cljn-qt: :window-type requires a QWidget" };
+    }
+    else if(parent) o->setParent(p);
     return id_of(o);
   }
   inline bool alive(long long id)
@@ -987,7 +1011,7 @@ namespace jqt
     auto *p{ qobject_cast<QWidget *>(object(parent)) };
     auto *w{ qobject_cast<QWidget *>(object(child)) };
     auto *l{ p ? p->layout() : nullptr };
-    if(!w) return false;
+    if(!w || owned_window(w)) return false;
     auto *old = replacing ? qobject_cast<QWidget *>(object(replacing)) : nullptr;
     if(auto *area = qobject_cast<QScrollArea *>(p))
     {
@@ -1030,7 +1054,8 @@ namespace jqt
     {
       auto *pw{ qobject_cast<QWidget *>(p) };
       if(!pw) throw std::runtime_error{ "cljn-qt: widget parent is not a widget" };
-      w->setParent(pw);
+      if(owned_window(w)) w->setParent(pw, w->windowFlags());
+      else w->setParent(pw);
     }
     else o->setParent(p);
   }
@@ -1044,7 +1069,7 @@ namespace jqt
     auto *p{ qobject_cast<QWidget *>(object(parent)) };
     auto *w{ qobject_cast<QWidget *>(object(child)) };
     auto *g{ p ? qobject_cast<QGridLayout *>(p->layout()) : nullptr };
-    if(!g || !w) return false;
+    if(!g || !w || owned_window(w)) return false;
     g->removeWidget(w); // moving within the grid
     g->addWidget(w, row, col, rows, cols);
     return true;
@@ -1078,7 +1103,7 @@ namespace jqt
     auto *p{ qobject_cast<QWidget *>(object(parent)) };
     auto *w{ qobject_cast<QWidget *>(object(child)) };
     auto *l{ p ? p->layout() : nullptr };
-    if(!w) return false;
+    if(!w || owned_window(w) || child_index(parent, child) < 0) return false;
     if(auto *tabs = qobject_cast<QTabWidget *>(p))
       tabs->tabBar()->moveTab(tabs->indexOf(w), index);
     else if(auto *stack = qobject_cast<QStackedWidget *>(p))
@@ -1117,6 +1142,12 @@ namespace jqt
     if(!w)
     {
       o->deleteLater();
+      return;
+    }
+    if(owned_window(w))
+    {
+      w->hide();
+      w->deleteLater();
       return;
     }
     if(auto *area = qobject_cast<QScrollArea *>(p))

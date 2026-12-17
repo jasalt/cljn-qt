@@ -315,6 +315,45 @@ namespace cljn_qt_ui_test {
     (check "subscription rejects a dead owner" (rejects? #(ui/subscribe! owner state identity)))
     (check "rejected subscription leaves no watch" (zero? (watches state)))))
 
+(defn- owned-window-tests []
+  (doseq [parent-class [:QWidget :QTabWidget :QScrollArea]]
+    (let [owner (qt/make parent-class (if (= parent-class :QWidget) {:layout :grid} {}))
+          dialog (qt/make :QDialog {} owner)
+          menu (qt/make :QMenu {} owner)
+          {popup :root} (ui/build [:QFrame {:window-type :popup :cell [0 0]
+                                            :on-create (fn [id] (check "owned before initializer"
+                                                                       (= owner (:parent (qt/info id)))))}] owner)
+          child (qt/make :QLabel {:cell [0 0]} owner)]
+      (doseq [id [dialog menu popup]]
+        (check [parent-class :owned] (= owner (:parent (qt/info id))))
+        (check [parent-class :not-placed] (= -1 (ui/child-index owner id)))
+        (check [parent-class :window] (n/with [w QWidget id] (cpp/.isWindow w))))
+      (check "dialog preserves its native window type" (n/with [w QWidget dialog] (cpp/== (cpp/.windowType w) cpp/Qt.Dialog)))
+      (check "popup preserves explicit window type" (n/with [w QWidget popup] (cpp/== (cpp/.windowType w) cpp/Qt.Popup)))
+      (check "direct add cannot place an owned window" (rejects? #(qt/add! owner dialog)))
+      (check "ordinary child still placed" (= 0 (ui/child-index owner child)))
+      (qt/destroy! owner)
+      (deleted!)
+      (check "windows die with their owner" (not-any? qt/alive? [dialog menu popup child]))))
+  (check "invalid window type rejected" (rejects? #(ui/build [:QFrame {:window-type :invalid}])))
+  (let [order (atom [:a :popup :b]) window-type (atom :popup)
+        m (ui/mount! nil (fn [] [:QWidget {:layout :vbox}
+                                 (for [k @order]
+                                   (if (= k :popup)
+                                     [:QFrame {:id k :key k :window-type @window-type}]
+                                     [:QLabel {:id k :key k}]))]))
+        {:keys [a b popup]} (ui/ids m)]
+    (reset! order [:popup :b :a])
+    (ui/render! m)
+    (check "owned windows don't consume layout positions"
+           (= [0 1 -1] (mapv #(ui/child-index (ui/root m) %) [b a popup])))
+    (reset! window-type nil)
+    (ui/render! m)
+    (let [child (:popup (ui/ids m))]
+      (check "changing window type replaces and places the new child"
+             (and (not= popup child) (= 0 (ui/child-index (ui/root m) child)))))
+    (ui/unmount! m)))
+
 (defn- lifetime-tests []
   (let [state (atom 0) views (atom 0)
         view (fn [] (swap! views inc) [:QLabel {:text (str @state)}])
@@ -674,6 +713,7 @@ namespace cljn_qt_ui_test {
           (qt/show! @survivor)
           (shared-construction-tests)
           (container-tests)
+          (owned-window-tests)
           (creation-tests)
           (lifetime-tests)
           (subscription-tests)

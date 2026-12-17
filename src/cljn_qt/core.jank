@@ -463,13 +463,26 @@
                                    (cpp/cast cpp/int l) (cpp/cast cpp/int t)
                                    (cpp/cast cpp/int r) (cpp/cast cpp/int b))))))
 
+(defn window-type-code
+  "Validate a construction-only :window-type and return its native code."
+  [type]
+  (case type
+    nil -1
+    :window (cpp/int cpp/Qt.Window)
+    :dialog (cpp/int cpp/Qt.Dialog)
+    :tool (cpp/int cpp/Qt.Tool)
+    :popup (cpp/int cpp/Qt.Popup)
+    :tooltip (cpp/int cpp/Qt.ToolTip)
+    (throw (ex-info "cljn-qt: unsupported :window-type" {:window-type type}))))
+
 (defn place!
-  "Parent a new child, placing widgets in a layout or container if present.
+  "Parent a new child, placing non-window widgets in a layout or container if present.
    Accepts :cell [row column] or [row column row-span column-span] for grids,
    :stretch for box and flow layouts, and :tab-title for tabs."
   [parent child opts]
   (gui #(when (and parent (pos? parent))
-          (if (and (cpp/jqt.is_widget child) (cpp/jqt.places_children parent))
+          (if (and (cpp/jqt.is_widget child) (not (cpp/jqt.is_owned_window child))
+                   (cpp/jqt.places_children parent))
             (let [[row col rows cols] (:cell opts)]
               (when-not (and row (cpp/jqt.grid_add parent child (cpp/cast cpp/int row) (cpp/cast cpp/int col)
                                                    (cpp/cast cpp/int (or rows 1)) (cpp/cast cpp/int (or cols 1))))
@@ -480,17 +493,22 @@
 
 (defn make
   "Create an object. Configure :layout, populate :items, and apply Qt props
-   before placing it in its parent's layout or container."
+   before placing ordinary child widgets in their parent's layout or container.
+   Dialogs, menus and other windows are owned but not placed. Set the optional
+   construction-only :window-type (:window, :dialog, :tool, :popup, :tooltip)
+   to give a widget explicit window behavior."
   ([cls] (make cls {} 0))
   ([cls props] (make cls props 0))
   ([cls props parent]
-   (let [class (name cls) layout (:layout props)]
+   (let [class (name cls) layout (:layout props)
+         window-type (window-type-code (:window-type props))]
      (validate-layout! (keyword class) layout)
      (gui #(let [parent (or parent 0)
                  ;; Ordinary ownership is established before setting properties
                  ;; such as :visible; a container slot is committed afterward.
-                 owner (if (and (pos? parent) (cpp/jqt.container parent)) 0 parent)
-                 id (cpp/jqt.make class (cpp/cast cpp/long owner))
+                 stage? (and (pos? parent) (cpp/jqt.container parent))
+                 id (cpp/jqt.make class (cpp/cast cpp/long parent) (cpp/cast cpp/int window-type)
+                                  (cpp/cast cpp/bool stage?))
                  complete? (atom false)]
              (when (zero? id) (throw (ex-info (str "cljn-qt: unknown class " cls) {:class class})))
              (try
@@ -500,8 +518,9 @@
                  (cpp/jqt.set_layout id (name (layout-kind layout)))
                  (configure-layout! id layout))
                (when (contains? props :items) (set-items! id (:items props)))
-               (set! id (dissoc props :layout :items :cell :stretch :tab-title))
-               (place! parent id (select-keys props [:cell :stretch :tab-title]))
+               (set! id (dissoc props :layout :items :window-type :cell :stretch :tab-title ::stage))
+               (when-not (::stage props)
+                 (place! parent id (select-keys props [:cell :stretch :tab-title])))
                (reset! complete? true)
                id
                (finally

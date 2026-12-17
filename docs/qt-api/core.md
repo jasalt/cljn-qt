@@ -41,13 +41,25 @@ optionally paired with a map of `:spacing` and `:margins` (one integer or
 `[left top right bottom]`). `:items` populates a `QComboBox` or `QListWidget`
 before Qt properties are written, so initial selection can refer to an item.
 
-`make` places children through the parent's layout or container. Pass
+`make` places ordinary child widgets through the parent's layout or container. Pass
 `:stretch` for a box or flow layout, or `:cell [row column]` (optionally with
 row and column spans) for a grid. For an existing child, `place!` accepts
 those same placement options; `add!` accepts `{:stretch n}` or
 `{:row r :column c}`.
 
 For `QStackedWidget`, `QTabWidget` and `QSplitter`, `make` and `add!` append a page or pane instead. Supply a tab label with `(make :QWidget {:tab-title "Tasks"} tabs)` or `(add! tabs page {:tab-title "Tasks"})`. Set `:current-index` after adding pages. A `QScrollArea` takes one content widget; adding a different widget while occupied throws. Non-widget objects such as timers still use ordinary parent ownership with `make`.
+
+Windows such as `QDialog`, `QMenu`, and `QMainWindow` keep their window
+behavior when given a parent. The parent owns them, but they do not consume a
+layout position or a container slot. To create a window from an ordinary
+widget class, use the construction-only `:window-type` option (`:window`,
+`:dialog`, `:tool`, `:popup`, or `:tooltip`):
+
+```clojure
+(qt/make :QFrame {:window-type :popup :layout :vbox} win)
+```
+
+This does not show, position, or make the new window modal.
 
 A keyword signal selects the overload with fewest arguments, so `:clicked` selects `clicked()`. Use an exact signature such as `"clicked(bool)"` to select another overload. Handlers receive signal arguments positionally.
 

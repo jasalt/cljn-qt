@@ -36,6 +36,7 @@ function. The design and its rules are in the
 | `:cell` | `[row col]` or `[row col rows cols]` in a parent grid |
 | `:stretch` | stretch factor in a parent box layout or flow row |
 | `:tab-title` | string label for a page of a `QTabWidget` (default `""`) |
+| `:window-type` | construction-only `:window`, `:dialog`, `:tool`, `:popup`, or `:tooltip`; changing it replaces the node |
 | `:items` | item texts of a `QComboBox` or `QListWidget`, through `qt/set-items!`: applied before the other props (so `:current-index` or `:current-text` can pick one), with signals blocked |
 
 `:flow` arranges visible children at their size hints from left to right and wraps
@@ -112,6 +113,10 @@ to preserve identity when reordering. On stacks and tabs, `:current-index`
 is applied after the pages exist and reapplied when page membership or order
 changes. Omit it to let Qt track the selected page. Native Qt signals can
 fire during structural updates.
+
+A `QDialog`, `QMenu`, or node with `:window-type` is owned by its parent
+without occupying a layout position or container slot. This works for roots
+passed a parent through `ui/build` or `ui/mount!`, and for nested nodes.
 
 ### Child placement for other reconcilers
 
