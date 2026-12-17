@@ -7,7 +7,7 @@
    function that emits row notifications instead) and restores the current
    row."
   (:require [domain.crud :as crud] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]
-            [cljn-qt.model :as model] [cljn-qt.native :as n]))
+            [cljn-qt.model :as model]))
 
 (def initial {:db crud/initial :prefix "" :selected nil :name "" :surname ""})
 
@@ -51,25 +51,21 @@
    step, in both directions."
   [state view root update-rows!]
   (let [rows (atom (listed @state))
-        syncing (atom false)
         m (model/make {:row-count (fn [_] (count @rows))
                        :data (fn [_ {:keys [row]} role]
                                (when (= role :display) (crud/display (second (get @rows row)))))}
                       root)
         row-of (fn [id] (or (first (keep-indexed #(when (= id (first %2)) %1) @rows)) -1))
         sync! (fn [s]
-                (reset! syncing true)
-                (try (when (not= @rows (listed s))
-                       (update-rows! m rows (listed s)))
-                     (model/set-current! view (row-of (:selected s)))
-                     (finally (reset! syncing false))))]
+                (model/quietly view
+                               #(do (when (not= @rows (listed s))
+                                      (update-rows! m rows (listed s)))
+                                    (model/set-current! view (row-of (:selected s))))))]
     (model/attach! view m)
-    (let [selection (n/with [v QListView view] (cpp/.selectionModel v))]
-      (qt/on! selection :current-changed
-              (fn [current _]
-                (when-not @syncing
-                  (when-let [id (first (get @rows (:row current)))]
-                    (swap! state select id))))))
+    (model/on-current! view
+                       (fn [row]
+                         (when-let [id (first (get @rows row))]
+                           (swap! state select id))))
     (add-watch state ::list
                (fn [_ _ old new]
                  (when (or (not= (listed old) (listed new)) (not= (:selected old) (:selected new)))

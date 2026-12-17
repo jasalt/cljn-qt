@@ -19,8 +19,7 @@
    rows! turns old rows into new ones with one merge walk: remove, insert
    and change notifications, never a reset or a move."
   (:require [domain.tasks :as t] [domain.intentions :as i]
-            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.model :as model]
-            [cljn-qt.native :as n]))
+            [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.model :as model]))
 
 (def initial
   {:source t/initial
@@ -133,7 +132,6 @@
              [:QPushButton {:id :apply :object-name "apply" :text "Apply batch"}]
              [:QLabel {:id :status :object-name "status" :word-wrap true :stretch 1}]]])
          id-of #(ids (keyword (str (name %1) "-" %2)))
-         syncing (atom false)
          lists (into {} (for [v t/view-names]
                           (let [rows (atom (preview @state v))
                                 m (model/make {:row-count (fn [_] (count @rows))
@@ -145,20 +143,18 @@
                             [v {:rows rows :model m}])))
          row-of (fn [v id] (or (first (keep-indexed #(when (= id (:id %2)) %1) @(get-in lists [v :rows]))) -1))
          render! (fn [s]
-                   (reset! syncing true)
-                   (try
-                     (doseq [v t/view-names
-                             :let [{:keys [rows model]} (lists v)
-                                   target (preview s v)
-                                   sel? (some? (get-in s [:selected v]))]]
-                       (when (not= @rows target) (update-rows! model rows target))
-                       (model/set-current! (id-of v "list") (row-of v (get-in s [:selected v])))
-                       (doseq [b ["rename" "toggle-done" "postpone" "delete"]]
-                         (qt/set! (id-of v b) :enabled sel?))
-                       (qt/set! (id-of v "discard") :enabled (not (i/empty-intention? (get-in s [:pending v]))))
-                       (qt/set! (id-of v "pending") :text (pending-text (get-in s [:pending v]))))
-                     (qt/set! (:status ids) :text (:status s))
-                     (finally (reset! syncing false))))
+                   (doseq [v t/view-names
+                           :let [{:keys [rows model]} (lists v)
+                                 target (preview s v)
+                                 sel? (some? (get-in s [:selected v]))]]
+                     (model/quietly (id-of v "list")
+                                    #(do (when (not= @rows target) (update-rows! model rows target))
+                                         (model/set-current! (id-of v "list") (row-of v (get-in s [:selected v])))))
+                     (doseq [b ["rename" "toggle-done" "postpone" "delete"]]
+                       (qt/set! (id-of v b) :enabled sel?))
+                     (qt/set! (id-of v "discard") :enabled (not (i/empty-intention? (get-in s [:pending v]))))
+                     (qt/set! (id-of v "pending") :text (pending-text (get-in s [:pending v]))))
+                   (qt/set! (:status ids) :text (:status s)))
          send! (fn [f] (swap! state f))]
      (doseq [v t/view-names]
        (let [field #(qt/get (id-of v "name") :text)]
@@ -167,12 +163,10 @@
          (doseq [op [:toggle-done :postpone :delete]]
            (qt/on! (id-of v (name op)) :clicked #(send! (fn [s] (act s v [op])))))
          (qt/on! (id-of v "discard") :clicked #(send! (fn [s] (discard s v)))))
-       (let [selection (n/with [lv QListView (id-of v "list")] (cpp/.selectionModel lv))]
-         (qt/on! selection :current-changed
-                 (fn [current _]
-                   (when-not @syncing
-                     (let [id (:id (get @(get-in lists [v :rows]) (:row current)))]
-                       (send! #(assoc-in % [:selected v] id))))))))
+       (model/on-current! (id-of v "list")
+                          (fn [row]
+                            (let [id (:id (get @(get-in lists [v :rows]) row))]
+                              (send! #(assoc-in % [:selected v] id))))))
      (qt/on! (:apply ids) :clicked #(send! apply-batch))
      (add-watch state ::ui (fn [_ _ old new] (when (not= old new) (render! new))))
      (qt/assoc-state! root :state state)
