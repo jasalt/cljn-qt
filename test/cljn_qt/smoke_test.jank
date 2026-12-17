@@ -231,6 +231,16 @@
               (alter-var-root #'var-handler (fn [_] (fn [] (swap! seen conj :new))))
               (t/click! button)
               (check "var handler redefinition" [:new] @seen))
+           #(let [errors (atom []) previous @qt/on-error]
+              (reset! qt/on-error (fn [e _] (swap! errors conj e)))
+              (qt/on! slider :value-changed (fn [] nil))
+              (qt/set! slider :value 2)
+              (let [e (first @errors)]
+                (check "arity error names the signal" [:arity :value-changed 1]
+                       [(:kind (ex-data e)) (:signal (ex-data e)) (:args (ex-data e))])
+                (check "arity error keeps the cause" true (some? (ex-cause e))))
+              (qt/off! slider :value-changed)
+              (reset! qt/on-error previous))
            #(let [seen (atom 0)]
               (qt/on! slider :value-changed (fn [_] (swap! seen inc)))
               (qt/set! slider :value 6)
@@ -312,7 +322,7 @@
           ran)))
      {:on-error :print})
     (check "timed-out pending job never ran" nil (:late-job @state))
-    (check "all steps ran" 28 @ran))
+    (check "all steps ran" 29 @ran))
   (let [e (try (qt/run! (fn []
                           (let [b (qt/make :QPushButton {})]
                             (qt/on! b :clicked (fn [] (throw (ex-info "strict" {}))))

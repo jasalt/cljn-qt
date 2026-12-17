@@ -142,16 +142,34 @@
   (when-not (callback-error! e kind message signal id "handler")
     (throw e)))
 
+(defn- arity-hint
+  "When e is the runtime's \"Invalid call ... with `n` args provided\" and n is
+   the number of signal arguments, e is probably the handler not accepting
+   them: return an error naming the signal, keeping e as the cause.
+   Otherwise return e."
+  [e signal args]
+  (let [msg (ex-message e)
+        n (when (string? msg) (second (re-find #"^Invalid call to .* with `(\d+)` args provided" msg)))]
+    (if (and n (= n (str (count args))))
+      (ex-info (str "cljn-qt: handler for " (keyword (c/kebab signal)) " was called with " n
+                    " argument" (when (not= n "1") "s") " but does not accept that many (" msg ")")
+               {:kind :arity :signal (keyword (c/kebab signal)) :args (count args)} e)
+      e)))
+
 (defn dispatch! [id method-index args signal]
   (let [hs (get-in @live-handlers [id method-index])]
   (doseq [[_ f] hs]
     (try (apply f args)
          (catch cpp/jank.runtime.object_ref e
-           (report-handler-error! e "value" (or (ex-message e) (pr-str e)) signal id))
+           (let [e (arity-hint e signal args)]
+             (report-handler-error! e "value" (or (ex-message e) (pr-str e)) signal id)))
          (catch cpp/jqt.convert_error e
            (report-handler-error! (ex-info (cpp/.what e) {:kind :convert}) "convert" (cpp/.what e) signal id))
          (catch cpp/std.exception e
-           (report-handler-error! (ex-info (cpp/.what e) {:kind :exception}) "exception" (cpp/.what e) signal id))
+           (let [hinted (arity-hint (ex-info (cpp/.what e) {:kind :exception}) signal args)]
+             (if (= :arity (:kind (ex-data hinted)))
+               (report-handler-error! hinted "value" (ex-message hinted) signal id)
+               (report-handler-error! hinted "exception" (ex-message hinted) signal id))))
          (catch cpp/jank.error_ref _
            (report-handler-error! (ex-info "cljn-qt: ClojureNative runtime error in handler" {:kind :error})
                                   "error" "jank runtime error" signal id))))
