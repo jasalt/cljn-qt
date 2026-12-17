@@ -61,6 +61,16 @@ virtuals must return promptly and must not wait on workers needing Qt.
 ownership. Parent the model to the window or explicitly destroy it.
 `current-index`, `set-current!`, and `edit!` operate on the view.
 
+### Selection
+
+`(model/on-current! view f)` calls `(f row)` when the view's current row
+changes (`row` is `nil` when cleared). `(model/set-current! view row {:quiet
+true})` moves the current row without calling those handlers, so a view that
+mirrors state needs no "syncing" flag. The quiet window is the call itself:
+Qt reports the change synchronously. Both take an optional key
+(`(model/on-current! view key f)`) so several handlers can coexist; the same
+key replaces its handler. Call `on-current!` after `attach!`.
+
 ### Cells of any view
 
 These read and write through a view's model, whatever its type (cljn-qt

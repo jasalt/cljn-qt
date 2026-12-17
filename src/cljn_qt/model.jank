@@ -186,9 +186,37 @@
 (defn current-index [view]
   (qt/gui #(cpp/jqt_model.current_index view)))
 
-(defn set-current! [view row]
-  (qt/gui #(cpp/jqt_model.set_current_index view (cpp/cast cpp/int row)))
-  nil)
+;; Views whose current row is being set by the program (see set-current!).
+(defonce ^:private programmatic (atom #{}))
+
+(defn set-current!
+  "Make row the view's current row. With {:quiet true}, handlers registered
+   with on-current! are not called for this change (they are for the user's),
+   so a view mirroring state needs no \"syncing\" flag. The view still
+   repaints and scrolls. Qt emits the change synchronously, so the quiet
+   window is exactly this call. A row of -1 clears the current row."
+  ([view row] (set-current! view row nil))
+  ([view row {:keys [quiet]}]
+   (qt/gui #(let [was (contains? @programmatic view)]
+              (when quiet (swap! programmatic conj view))
+              (try (cpp/jqt_model.set_current_index view (cpp/cast cpp/int row))
+                   (finally (when (and quiet (not was)) (swap! programmatic disj view))))))
+   nil))
+
+(defn on-current!
+  "Call (f row) when the user changes the view's current row; row is nil when
+   it is cleared. Changes made by (set-current! view row {:quiet true}) are
+   not reported. Attach a model first: the selection model belongs to the
+   model; attaching another one needs a new on-current!. A second call with
+   the same key replaces the handler; key defaults to ::current."
+  ([view f] (on-current! view ::current f))
+  ([view key f]
+   (let [selection (qt/gui #(cpp/jqt_model.selection_model_id view))]
+     (qt/on! selection :current-changed key
+             (fn [current _]
+               (when-not (contains? @programmatic view)
+                 (f (:row current)))))
+     view)))
 
 (defn edit! [view row]
   (qt/gui #(cpp/jqt_model.edit_index view (cpp/cast cpp/int row)))

@@ -76,6 +76,12 @@ namespace jqt_model
       return {};
     return v->model()->index(static_cast<int>(row), static_cast<int>(col));
   }
+  inline object_ref selection_model_id(long long id)
+  {
+    auto *s{ item_view(id)->selectionModel() };
+    if(!s) throw std::runtime_error{ "cljn-qt: view has no selection model" };
+    return make_box(jqt::id_of(s));
+  }
   inline object_ref view_size(long long id)
   {
     auto *v{ item_view(id) };
