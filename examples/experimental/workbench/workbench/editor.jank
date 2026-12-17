@@ -247,7 +247,7 @@
                   (qt/set! (:accept ids) :enabled (not= (:saved s) (:draft s)))
                   (search! s)
                   (let [{gl :goal groups :groups} @goal-state]
-                    (qt/set-items! (:candidates ids) (mapv goal/label groups))
+                    (qt/set-items! (:candidates ids) (mapv (fn [g] {:text (goal/label g) :value (:rule g)}) groups))
                     (qt/set! (:use ids) :enabled (boolean (seq groups)))
                     (qt/set! (:clear-goal ids) :enabled (some? gl))
                     (qt/set! (:goal-status ids) :text
@@ -365,8 +365,8 @@
     (doseq [k [:lock-x :lock-y]] (qt/on! (ids k) :toggled (fn [_] (render! @state))))
     (qt/on! (:clear-goal ids) :clicked #(do (reset! goal-state nil) (render! @state)))
     (qt/on! (:use ids) :clicked
-            #(when-let [g (get (:groups @goal-state) (qt/get (:candidates ids) :current-index))]
-               (swap! state g/patch (:rule g))))
+            #(when-let [rule (qt/current-data (:candidates ids))]
+               (swap! state g/patch rule)))
     (doseq [[k delta] [[:prev -1] [:next 1]]]
       (qt/on! (ids k) :clicked #(swap! state (fn [s] (g/scrub s (+ (:cursor s) delta))))))
     (doseq [[k f] [[:prev-div d/prev-divergence] [:next-div d/next-divergence]]]
