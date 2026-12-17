@@ -64,12 +64,18 @@ ownership. Parent the model to the window or explicitly destroy it.
 ### Selection
 
 `(model/on-current! view f)` calls `(f row)` when the view's current row
-changes (`row` is `nil` when cleared). `(model/set-current! view row {:quiet
-true})` moves the current row without calling those handlers, so a view that
-mirrors state needs no "syncing" flag. The quiet window is the call itself:
-Qt reports the change synchronously. Both take an optional key
-(`(model/on-current! view key f)`) so several handlers can coexist; the same
-key replaces its handler. Call `on-current!` after `attach!`.
+changes (`row` is `nil` when cleared). A view that mirrors state needs no
+"syncing" flag: `(model/set-current! view row {:quiet true})` moves the row
+without calling those handlers, and `(model/quietly view f)` runs `f` with
+them suppressed. Wrap the whole update in `quietly` when it also resets or
+edits the model, because Qt moves the current row itself when rows are
+removed or the model is reset, and that is not the user choosing. It nests,
+and handlers resume when the outermost call ends, also if `f` throws. Qt
+reports current-row changes synchronously, so the quiet window is the call.
+
+`on-current!` takes an optional key, `(model/on-current! view key f)`, so
+several handlers can coexist; the same key replaces its handler. Call it
+after `attach!`.
 
 ### Cells of any view
 

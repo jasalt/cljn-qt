@@ -231,7 +231,8 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
     (qt/destroy! win)))
 
 (defn- selection-tests []
-  (let [m (model/make {:row-count (fn [_] 3)
+  (let [rows (atom 3)
+        m (model/make {:row-count (fn [_] @rows)
                        :data (fn [_ index role] (when (= role :display) (str "r" (:row index))))})
         view (qt/make :QListView {})
         seen (atom [])]
@@ -255,6 +256,18 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
     (assert (= [1 0 2 [:replaced 0] [:replaced 1] [:second 1]] @seen) "another key adds a handler")
     (model/set-current! view 2 {:quiet true})
     (assert (= 6 (count @seen)) "quiet reaches every handler")
+    (assert (= :done (model/quietly view #(do (model/set-current! view 0) (model/quietly view (fn [] (model/set-current! view 1)))
+                                                (model/set-current! view 2) :done)))
+            "quietly returns f's result and nests")
+    (assert (= 6 (count @seen)) "nothing is reported inside quietly, including after a nested call")
+    (assert (thrown (fn [] (model/quietly view (fn [] (throw (ex-info "boom" {})))))))
+    (model/set-current! view 0)
+    (assert (= 8 (count @seen)) "reporting resumes after a throwing quietly")
+    (model/set-current! view 2 {:quiet true})
+    (let [before (count @seen)]
+      (model/quietly view (fn [] (model/reset! m #(reset! rows 1))))
+      (assert (= before (count @seen)) "a model reset inside quietly is not reported")
+      (assert (nil? (model/current-index view)) "the reset cleared Qt's current row"))
     (assert (thrown (fn [] (model/on-current! (qt/make :QLabel {}) (fn [_] nil)))) "a non-view is rejected")
     (qt/destroy! view)
     (qt/destroy! m)))

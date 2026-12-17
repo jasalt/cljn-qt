@@ -186,27 +186,36 @@
 (defn current-index [view]
   (qt/gui #(cpp/jqt_model.current_index view)))
 
-;; Views whose current row is being set by the program (see set-current!).
+;; Views whose current-row changes are being made by the program (see quietly).
 (defonce ^:private programmatic (atom #{}))
 
+(defn quietly
+  "Run zero-arg f on the GUI thread with on-current! handlers of view
+   suppressed, returning f's result. Wrap whatever changes the view's model
+   and current row to mirror state: Qt moves the current row itself when
+   rows are removed or the model is reset, and that is not the user choosing.
+   Nests; handlers resume when the outermost call ends, even if f throws."
+  [view f]
+  (qt/gui #(let [was (contains? @programmatic view)]
+             (swap! programmatic conj view)
+             (try (f)
+                  (finally (when-not was (swap! programmatic disj view)))))))
+
 (defn set-current!
-  "Make row the view's current row. With {:quiet true}, handlers registered
-   with on-current! are not called for this change (they are for the user's),
-   so a view mirroring state needs no \"syncing\" flag. The view still
-   repaints and scrolls. Qt emits the change synchronously, so the quiet
-   window is exactly this call. A row of -1 clears the current row."
+  "Make row the view's current row; -1 clears it. With {:quiet true},
+   on-current! handlers are not called for this change (see quietly), so a
+   view mirroring state needs no \"syncing\" flag. The view still repaints
+   and scrolls."
   ([view row] (set-current! view row nil))
   ([view row {:keys [quiet]}]
-   (qt/gui #(let [was (contains? @programmatic view)]
-              (when quiet (swap! programmatic conj view))
-              (try (cpp/jqt_model.set_current_index view (cpp/cast cpp/int row))
-                   (finally (when (and quiet (not was)) (swap! programmatic disj view))))))
+   (let [set! #(cpp/jqt_model.set_current_index view (cpp/cast cpp/int row))]
+     (if quiet (quietly view set!) (qt/gui set!)))
    nil))
 
 (defn on-current!
-  "Call (f row) when the user changes the view's current row; row is nil when
-   it is cleared. Changes made by (set-current! view row {:quiet true}) are
-   not reported. Attach a model first: the selection model belongs to the
+  "Call (f row) when the view's current row changes; row is nil when it is
+   cleared. Changes made inside (quietly view f) or by (set-current! view row
+   {:quiet true}) are not reported. Attach a model first: the selection model belongs to the
    model; attaching another one needs a new on-current!. A second call with
    the same key replaces the handler; key defaults to ::current."
   ([view f] (on-current! view ::current f))
