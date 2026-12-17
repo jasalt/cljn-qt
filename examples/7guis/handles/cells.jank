@@ -11,34 +11,26 @@
    QTableWidget is not in cljn-qt's class list, and its items aren't
    QObjects, so they have no handles; the item operations below go
    through native/with."
-  (:require [domain.cells :as cells] [cljn-qt.core :as qt] [cljn-qt.native :as n])
+  (:require [domain.cells :as cells] [cljn-qt.core :as qt] [cljn-qt.model :as model]
+            [cljn-qt.native :as n])
   (:include "cljn_qt/kernel.hpp" "QTableWidget"))
 
 (n/defnative QTableWidget)
 (n/defctor QTableWidget [int int QWidget*])
 
 (defn- put-many!
-  "Set cells without emitting cellChanged. Bind the table/model once and
-   block signals for the whole update; Qt creates items through the model."
+  "Set cells without emitting cellChanged: one quiet batch through the model.
+   Cells are [col row]; model/set-cells! takes [row col value]."
   [table values]
-  (n/with [t QTableWidget table]
-    (let [m (cpp/.model t) was (cpp/.blockSignals t true)]
-      (try
-        (doseq [[[col row] text] values]
-          (cpp/.setData m (cpp/.index m (cpp/cast cpp/int row) (cpp/cast cpp/int col))
-                        (cpp/QVariant (cpp/cast cpp/QString (str text))) cpp/Qt.EditRole))
-        (finally (cpp/.blockSignals t was)))
-      nil)))
+  (model/set-cells! table (mapv (fn [[[col row] text]] [row col (str text)]) values) {:quiet true})
+  nil)
 
 (defn- put! [table cell text] (put-many! table [[cell text]]))
 
 (defn cell-text
   "What the table currently shows at [col row]."
   [table [col row]]
-  (n/with [t QTableWidget table]
-    (let [m (cpp/.model t)]
-      (cpp/jqt.str (cpp/.toString (cpp/.data m (cpp/.index m (cpp/cast cpp/int row) (cpp/cast cpp/int col))
-                                             cpp/Qt.DisplayRole))))))
+  (model/text table row col))
 
 (defn open-with! [edit]
   (let [win (qt/make :QWidget {:layout :vbox :window-title "Cells"})
