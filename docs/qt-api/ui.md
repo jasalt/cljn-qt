@@ -156,7 +156,8 @@ leave it as a stray top-level window.
 (qt/show! (ui/root @app))
 ```
 
-- Each `:watch` entry is an atom or `[atom selector]`. For example,
+- Each `:watch` entry is an atom or `[atom selector]` (also accepted by
+  [`ui/subscribe!`](#owner-bound-subscriptions)). For example,
   `{:watch [grid [state :layout]]}` schedules a render when `grid` changes
   or when `(:layout @state)` changes, not when only `:note` changes.
   A selector can also be a function, e.g. `[state #(select-keys % [:rows :busy])]`.
@@ -178,10 +179,9 @@ leave it as a stray top-level window.
   ```
 
   `ui/root` is then `nil`, and `unmount!` is a no-op. A dead owner or
-  parent makes `mount!` throw. The watches go on the next event-loop turn,
-  because ClojureNative deadlocks when a watch removes a watch on its own
-  atom. For the same reason, call `unmount!` from such a watch through
-  `qt/later!`.
+  parent makes `mount!` throw. Watches are silenced immediately and removed
+  asynchronously. From a background watch, post `unmount!` with `qt/later!`
+  rather than waiting synchronously for the GUI thread.
 - The view still runs on every render. An unchanged description skips parsing
   and reconciliation unless the mount needs recovery. For a changed root,
   the whole description is validated, but equal branches reuse their widgets
@@ -218,6 +218,33 @@ leave it as a stray top-level window.
 
 Redefining `view` at the REPL takes effect on the next render. Pass the var
 (`#'view`) to `mount!` so the newest definition is always used.
+
+## Owner-bound subscriptions
+
+Use `ui/subscribe!` for atom-driven side effects that should stop when a Qt
+object is destroyed, without mounting a view:
+
+```clojure
+(def cancel-status!
+  (ui/subscribe! window [state :status]
+    (fn [_ message] (log/record! message))))
+
+(cancel-status!) ; optional early cancellation; safe to repeat
+```
+
+Pass a live Qt object id and an atom or `[atom selector]`. There is no initial
+callback. When the selected value changes by `=`, `(f old new)` receives the
+selected values synchronously on the atom's updating thread. For a bare atom,
+it receives the entire old and new values. Post widget work with `qt/later!`
+and check that the owner is still live before using it. Unlike mount renders,
+subscriptions do not coalesce changes or cancel work the callback already
+queued.
+
+Cancellation can be called from within a watch. It and owner destruction
+silence further delivery immediately; an in-flight callback may finish. The
+underlying watch is removed on a worker so ClojureNative's atom watch lock
+cannot block the GUI thread during cleanup, even when no event loop is running.
+Hiding a window does not destroy it or end its subscriptions.
 
 ## Limits
 

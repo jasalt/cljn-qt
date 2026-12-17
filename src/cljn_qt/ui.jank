@@ -314,14 +314,51 @@
 (defn- watch-spec [entry]
   (let [[a select] (if (vector? entry) entry [entry identity])]
     (when-not (and (or (not (vector? entry)) (= 2 (count entry)))
-                   (cpp/.has_behavior a cpp/jank.runtime.object_behavior.ref_like)
+                   (= "atom" (type a))
                    (ifn? select))
-      (fail! "expected an atom or [atom selector] in :watch" {:entry entry}))
+      (fail! "expected an atom or [atom selector]" {:entry entry}))
     [a select]))
 
-(defn- unwatch! [m]
-  (doseq [[i a] (map-indexed vector (:watch m))]
-    (remove-watch a [::mount (:serial m) i])))
+(defonce ^:private subscriptions-by-owner (atom {})) ; owner id -> {watch key cancel!}
+
+(defn- install-watch! [owner [a select] f]
+  (let [key (gensym "cljn-qt.ui/watch-")
+        active? (atom true)
+        cancel! (fn []
+                  (when (compare-and-set! active? true false)
+                    (when owner
+                      (swap! subscriptions-by-owner
+                             (fn [index]
+                               (let [left (dissoc (get index owner) key)]
+                                 (if (seq left) (assoc index owner left) (dissoc index owner))))))
+                    ;; ClojureNative holds a read lock while notifying watches.
+                    ;; Remove on a worker even without an event loop: a watch
+                    ;; can itself cancel or synchronously destroy its owner.
+                    (future (remove-watch a key)))
+                  nil)]
+    (add-watch a key (fn [_ _ old new]
+                       (when @active?
+                         (let [before (select old) after (select new)]
+                           (when (and (not= before after) @active?)
+                             (f before after))))))
+    (when owner (swap! subscriptions-by-owner assoc-in [owner key] cancel!))
+    cancel!))
+
+(defn subscribe!
+  "Watch an atom or [atom selector] while the given Qt object id is alive.
+   Calls (f old new) synchronously on the atom's updating thread when the
+   selected values differ by =. Keep selectors pure; post UI work with
+   qt/later! and guard it against retirement if it can outlive the owner.
+   Returns an idempotent zero-arg cancellation function, safe even inside
+   a watch. Destruction or cancellation disables new delivery immediately
+   and removes the underlying watch asynchronously. It cannot stop a
+   callback already in flight."
+  [owner entry f]
+  (let [spec (watch-spec entry)]
+    (when-not (ifn? f) (fail! "subscription callback is not callable" {}))
+    (qt/gui #(do (when-not (and (integer? owner) (pos? owner) (qt/alive? owner))
+                   (fail! "subscription owner is not alive" {:owner owner}))
+                 (install-watch! owner spec f)))))
 
 (defn- retire!
   "Mark m unmounted and unfile it. Returns its last tree, or nil when m was
@@ -329,8 +366,15 @@
   [m]
   (when-let [t @(:tree m)]
     (reset! (:tree m) nil)
+    (doseq [cancel! @(:subscriptions m)] (cancel!))
+    (reset! (:subscriptions m) [])
     (doseq [id [(:id t) (:parent m) (:owner m)]] (unfile! id m))
     t))
+
+(swap! qt/forget-hooks assoc ::subscriptions
+       (fn [id]
+         (doseq [cancel! (vals (get @subscriptions-by-owner id))]
+           (cancel!))))
 
 (swap! qt/forget-hooks assoc ::mounts
        (fn [id]
@@ -341,11 +385,7 @@
                ;; owner does not. Deferred delete: this runs inside a
                ;; destructor.
                (when-not (#{(:id t) (:parent m)} id)
-                 (cpp/jqt.child_remove (:parent m) (:id t)))
-               ;; remove-watch inside a watch on the same atom deadlocks in
-               ;; ClojureNative, and a synchronous delete can happen inside
-               ;; one. Retired mounts schedule nothing in the meantime.
-               (if (qt/running?) (qt/later! 0 #(unwatch! m)) (unwatch! m)))))))
+                 (cpp/jqt.child_remove (:parent m) (:id t))))))))
 
 (defn mount!
   "Render (view) into parent (nil for a top-level window) and keep it in sync.
@@ -364,10 +404,10 @@
          m {:view view :parent (or parent 0) :watch (mapv first specs)
             :owner (or (:owner opts) 0) :serial (swap! mount-serial inc)
             :tree (atom nil) :dirty (atom false) :ids (atom {}) :queued (atom false)
+            :subscriptions (atom [])
             :stats (atom {:renders 0 :created 0 :destroyed 0 :moved 0})}
-         schedule (fn [select old new]
-                    (when (and @(:tree m) (not= (select old) (select new))
-                               (compare-and-set! (:queued m) false true))
+         schedule (fn [_ _]
+                    (when (and @(:tree m) (compare-and-set! (:queued m) false true))
                       (qt/later! 0 (fn []
                                      (reset! (:queued m) false)
                                      (when @(:tree m)
@@ -384,9 +424,7 @@
                 (doseq [id [(:id tree) (:parent m) (:owner m)]] (file! id m))
                 ;; Here, not after qt/gui returns: an anchor destroyed in
                 ;; between would retire the mount before its watches exist.
-                (doseq [[i [a select]] (map-indexed vector specs)]
-                  (add-watch a [::mount (:serial m) i]
-                             (fn [_ _ old new] (schedule select old new))))
+                (reset! (:subscriptions m) (mapv (fn [spec] (install-watch! nil spec schedule)) specs))
                 (reset! (:ids m) (:ids tree))
                 (swap! (:stats m) update :renders inc)))
      m)))
@@ -440,10 +478,8 @@
 
 (defn unmount!
   "Stop watching and destroy the tree. A no-op for a mount that already
-   ended. Watches are removed at once, so don't call this from a watch on
-   one of m's atoms (a ClojureNative deadlock); defer it with qt/later!."
+   ended. The watches become inactive immediately and are removed asynchronously."
   [m]
-  (unwatch! m)
   (qt/gui #(when-let [t (retire! m)]
              (remove-child! (:parent m) (:id t))))
   nil)

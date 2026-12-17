@@ -18,6 +18,13 @@ namespace cljn_qt_ui_test {
 
 (defn- watches [a] (cpp/cljn_qt_ui_test.watch_count a))
 
+(defn- watch-count-is? [a n]
+  (loop [tries 1000]
+    (cond
+      (= n (watches a)) true
+      (zero? tries) false
+      :else (do (cpp/usleep 1000) (recur (dec tries))))))
+
 (n/defnative QBoxLayout)
 (n/defnative QGridLayout)
 
@@ -240,7 +247,7 @@ namespace cljn_qt_ui_test {
       (ui/unmount! m))))
 
 (defn- deleted!
-  "Run pending deletes, then the deferred watch removals they queue."
+  "Run pending deletes and settle the event queue."
   []
   (top-levels)
   (t/settle!))
@@ -283,6 +290,31 @@ namespace cljn_qt_ui_test {
     (check "replace after initializer failure" (not= old (ui/root m)))
     (qt/destroy! area)))
 
+(defn- subscription-tests []
+  (let [owner (qt/make :QWidget)
+        state (atom {:count 0})
+        calls (atom [])
+        cancel! (ui/subscribe! owner [state :count] #(swap! calls conj [%1 %2]))
+        once! (atom nil)]
+    (reset! once! (ui/subscribe! owner state (fn [_ _] (@once!))))
+    (check "independent watches on the same atom" (= 2 (watches state)))
+    (swap! state assoc :other true)
+    (check "self-cancellation removes only its own watch" (watch-count-is? state 1))
+    (check "equal selections skip subscription delivery" (empty? @calls))
+    (swap! state update :count inc)
+    (check "subscription receives selected old and new values" (= [[0 1]] @calls))
+    (cancel!)
+    (cancel!)
+    (swap! state update :count inc)
+    (check "subscription cancellation silences immediately" (= [[0 1]] @calls))
+    (check "subscription cancellation unlinks the watch" (watch-count-is? state 0))
+    (ui/subscribe! owner state (fn [_ _] (qt/destroy! owner) (top-levels)))
+    (swap! state update :count inc)
+    (check "destroy from inside the subscription retires it" (not (qt/alive? owner)))
+    (check "owner destruction unlinks the watch" (watch-count-is? state 0))
+    (check "subscription rejects a dead owner" (rejects? #(ui/subscribe! owner state identity)))
+    (check "rejected subscription leaves no watch" (zero? (watches state)))))
+
 (defn- lifetime-tests []
   (let [state (atom 0) views (atom 0)
         view (fn [] (swap! views inc) [:QLabel {:text (str @state)}])
@@ -295,7 +327,7 @@ namespace cljn_qt_ui_test {
       (check "mount watches" (= 1 (watches state)))
       (qt/destroy! (ui/root m))
       (deleted!)
-      (check "dead root ends the mount" (= 0 (watches state)))
+      (check "dead root ends the mount" (watch-count-is? state 0))
       (check "ended mount does not render" (quiet? m))
       (check "unmount! after the end is a no-op" (not (rejects? #(ui/unmount! m)))))
     ;; Parent destroyed: Qt deletes the tree with it.
@@ -304,7 +336,7 @@ namespace cljn_qt_ui_test {
           root (ui/root m)]
       (qt/destroy! parent)
       (deleted!)
-      (check "dead parent ends the mount" (and (= 0 (watches state)) (not (qt/alive? root))))
+      (check "dead parent ends the mount" (and (watch-count-is? state 0) (not (qt/alive? root))))
       (check "dead parent mount does not render" (quiet? m)))
     ;; A separate :owner takes the tree along; two mounts share it.
     (let [owner (qt/make :QWidget)
@@ -314,7 +346,7 @@ namespace cljn_qt_ui_test {
       (check "owned mounts watch" (= 2 (watches state)))
       (qt/destroy! owner)
       (deleted!)
-      (check "dead owner ends its mounts" (= 0 (watches state)))
+      (check "dead owner ends its mounts" (watch-count-is? state 0))
       (check "dead owner deletes the trees" (not-any? qt/alive? roots)))
     (let [owner (qt/make :QWidget)]
       (qt/destroy! owner)
@@ -332,7 +364,7 @@ namespace cljn_qt_ui_test {
                                                   (some? (ui/root m))))
       (qt/destroy! (ui/root m))
       (deleted!)
-      (check "new root anchors the mount" (= 0 (watches state))))
+      (check "new root anchors the mount" (watch-count-is? state 0)))
     ;; Explicit unmount! unfiles the mount from its owner.
     (let [owner (qt/make :QWidget)
           m (ui/mount! nil view {:watch [state] :owner owner})]
@@ -340,7 +372,7 @@ namespace cljn_qt_ui_test {
       (ui/unmount! m)
       (qt/destroy! owner)
       (deleted!)
-      (check "unmount! is idempotent" (= 0 (watches state))))
+      (check "unmount! is idempotent" (watch-count-is? state 0)))
     ;; Destroying the owner from a watch on a watched atom must not deadlock
     ;; on remove-watch.
     (let [owner (qt/make :QWidget)
@@ -349,7 +381,7 @@ namespace cljn_qt_ui_test {
       (swap! state inc)
       (t/settle!)
       (remove-watch state ::closer)
-      (check "owner destroyed inside a watch" (and (= 0 (watches state)) (nil? (ui/root m)))))))
+      (check "owner destroyed inside a watch" (and (watch-count-is? state 0) (nil? (ui/root m)))))))
 
 (defn- mount-tests []
   (let [cell (atom [0 0]) grid (ui/mount! nil (fn [] [:QWidget {:layout :grid} [:QLabel {:id :l :cell @cell}]]))
@@ -557,11 +589,11 @@ namespace cljn_qt_ui_test {
     (swap! state assoc :layout nil)
     (check "mixed watches coalesce" (= 5 (renders)))
     (ui/unmount! m)
-    (check "unmount removes all selectors" (zero? (watches state)))
+    (check "unmount removes all selectors" (and (watch-count-is? state 0) (watch-count-is? grid 0)))
     (let [other (ui/mount! nil view opts)]
       (qt/destroy! (ui/root other))
       (deleted!)
-      (check "destroy removes mixed watches" (= 0 (watches state) (watches grid))))
+      (check "destroy removes mixed watches" (and (watch-count-is? state 0) (watch-count-is? grid 0))))
     (doseq [bad [[state] [state :layout :note] [state 1] [nil :layout] :layout]]
       (check "reject invalid watch before setup" (rejects? #(ui/mount! nil view {:watch [grid bad]}))))
     (check "invalid watch leaves no registrations" (zero? (watches grid)))))
@@ -644,6 +676,7 @@ namespace cljn_qt_ui_test {
           (container-tests)
           (creation-tests)
           (lifetime-tests)
+          (subscription-tests)
           (selector-tests)
           (quiet-tests)
           (let [m (mount-tests)]
@@ -651,9 +684,12 @@ namespace cljn_qt_ui_test {
               (fn [] (controlled-input-tests
                        (fn [] (watch-tests m (fn [] (flow-tests #(qt/later! 10 qt/stop!))))))))))))
     {:on-error :print})
-  ;; After run! returns there is no loop to run a deferred delete.
-  (qt/destroy! @survivor)
-  (check "destroy! after run! deletes now" (not (qt/alive? @survivor)))
+  ;; Without an event loop, destroying an owner inside its watch deletes now.
+  (let [state (atom 0)]
+    (ui/subscribe! @survivor state (fn [_ _] (qt/destroy! @survivor)))
+    (swap! state inc)
+    (check "destroy! after run! deletes now" (not (qt/alive? @survivor)))
+    (check "watch removal works without an event loop" (watch-count-is? state 0)))
   (if (seq @failures)
     (do (println "ui test failed:" (pr-str @failures)) (cpp/exit 1))
     (println "declarative ui build and mount passed")))
