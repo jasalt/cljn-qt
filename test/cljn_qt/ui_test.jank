@@ -216,6 +216,44 @@ namespace cljn_qt_ui_test {
   (top-levels)
   (t/settle!))
 
+(defn- creation-tests []
+  (check "reject invalid initializer" (rejects? #(ui/build [:QLabel {:on-create 42}])))
+  (let [seen (atom [])
+        init (fn [id] (swap! seen conj [id (qt/get id :text)]))
+        area (qt/make :QScrollArea)
+        built (ui/build [:QLabel {:text "ready" :on-create init}] area)]
+    (check "build initializes configured widget" (= [[(:root built) "ready"]] @seen))
+    (qt/destroy! area))
+  (let [calls (atom []) keys (atom [:a :b])
+        m (ui/mount! nil (fn [] [:QWidget {:layout :vbox}
+                                 (for [k @keys]
+                                   [:QLabel {:key k :id k :on-create #(swap! calls conj [k %])}])]))
+        {:keys [a b]} (ui/ids m)]
+    (check "initialize mounted children" (= [[:a a] [:b b]] @calls))
+    (reset! keys [:b :c :a])
+    (ui/render! m)
+    (ui/render! m)
+    (check "initialize only inserted child despite fresh hooks and moves"
+           (= [[:a a] [:b b] [:c (:c (ui/ids m))]] @calls))
+    (ui/unmount! m))
+  (let [area (qt/make :QScrollArea) key (atom :old) failed (atom nil)
+        m (ui/mount! area (fn [] [:QLabel {:key @key
+                                           :on-create (fn [id]
+                                                        (check "hook sees attached content" (= 0 (ui/child-index area id)))
+                                                        (when (= :bad @key)
+                                                          (reset! failed id)
+                                                          (throw (ex-info "init failed" {}))))}]))
+        old (ui/root m)]
+    (reset! key :bad)
+    (check "initializer error propagates" (rejects? #(ui/render! m)))
+    (deleted!)
+    (check "failed initialization restores previous content"
+           (and @failed (not (qt/alive? @failed)) (= 0 (ui/child-index area old))))
+    (reset! key :new)
+    (ui/render! m)
+    (check "replace after initializer failure" (not= old (ui/root m)))
+    (qt/destroy! area)))
+
 (defn- lifetime-tests []
   (let [state (atom 0) views (atom 0)
         view (fn [] (swap! views inc) [:QLabel {:text (str @state)}])
@@ -535,6 +573,7 @@ namespace cljn_qt_ui_test {
           (reset! survivor (qt/make :QWidget {}))
           (qt/show! @survivor)
           (container-tests)
+          (creation-tests)
           (lifetime-tests)
           (selector-tests)
           (let [m (mount-tests)]

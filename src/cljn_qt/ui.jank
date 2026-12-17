@@ -15,6 +15,7 @@
    :layout   :vbox :hbox :grid :flow, or [:grid {:spacing n :margins [l t r b]}]
    :on       {signal handler}: qt/on!; signal is a keyword or a signature
              string such as \"clicked(bool)\"
+   :on-create  (fn [id] ...) run once after the new widget is attached
    :cell     [row column] or [row column row-span column-span] in a grid
    :tab-title  label on a QTabWidget page
    :stretch  stretch factor in a parent box layout or flow row
@@ -25,7 +26,7 @@
   (:require [cljn-qt.core :as qt])
   (:include "cljn_qt/kernel.hpp"))
 
-(def ^:private reserved #{:id :key :layout :on :cell :stretch :items :tab-title})
+(def ^:private reserved #{:id :key :layout :on :on-create :cell :stretch :items :tab-title})
 
 (defn- fail! [message data] (throw (ex-info (str "cljn-qt.ui: " message) data)))
 
@@ -44,6 +45,8 @@
     (when-let [on (:on props)]
       (when-not (and (map? on) (every? #(or (keyword? %) (string? %)) (keys on)) (every? ifn? (vals on)))
         (fail! ":on must map signal keywords or signatures to functions" {:class cls :on on})))
+    (when (and (contains? props :on-create) (not (ifn? (:on-create props))))
+      (fail! ":on-create must be callable" {:class cls}))
     (when-let [cell (:cell props)]
       (when-not (and (vector? cell) (contains? #{2 4} (count cell)) (every? integer? cell))
         (fail! ":cell must be [row column] or [row column row-span column-span]" {:class cls :cell cell})))
@@ -214,9 +217,17 @@
            (if (cpp/jqt.is_widget id)
              (attach! parent id (assoc props ::qt/replacing replacing))
              (cpp/jqt.reparent id parent)))
+         (when-let [init (:on-create props)] (init id))
          (reset! complete true)
          tree)
-       (finally (when-not @complete (qt/destroy! id)))))))
+       (finally
+         (when-not @complete
+           (if (and stage? (not= -1 (cpp/jqt.child_index parent id)))
+             (do (remove-child! parent id)
+                 ;; Attaching a scroll replacement took the old content out.
+                 (when (and replacing (cpp/jqt.scroll_area parent))
+                   (qt/add! parent replacing)))
+             (qt/destroy! id))))))))
 
 (defn- update-props-changed! [id old new]
   (let [old-qt (qt-props old) new-qt (qt-props new)

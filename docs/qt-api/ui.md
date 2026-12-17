@@ -31,6 +31,7 @@ function. The design and its rules are in the
 | `:key` | identity among siblings, for `mount!` |
 | `:layout` | `:vbox`, `:hbox`, `:grid`, `:flow`, or `[kind {:spacing n :margins n-or-[l t r b]}]` |
 | `:on` | `{signal handler}`, connected with `qt/on!`. A keyword picks the overload with the fewest arguments (`:clicked` gets none); a signature string picks one exactly (`"clicked(bool)"` gets the checked state) |
+| `:on-create` | `(fn [id] ...)` for one-time setup of a new widget in `build` or `mount!` |
 | `:cell` | `[row col]` or `[row col rows cols]` in a parent grid |
 | `:stretch` | stretch factor in a parent box layout or flow row |
 | `:tab-title` | string label for a page of a `QTabWidget` (default `""`) |
@@ -48,6 +49,21 @@ Props may be omitted (`[:QLabel]`). Children can be seqs (`(for …)`) and
 
 A bad class, property, value or node shape throws. Everything already created
 for that build is destroyed first.
+
+## One-time setup
+
+```clojure
+[:QPushButton {:text "Continue" :on-create #(icons/install! % :continue)}]
+```
+
+`:on-create` runs on the GUI thread after the widget has its properties,
+handlers and children and is attached to its immediate parent (if any).
+An ancestor may still be under construction. The return value is ignored.
+If the hook throws, creation fails and the new subtree is destroyed.
+
+New and replacement widgets run the hook. Reusing or moving a widget does
+not, even if the view supplies a different function. Use ordinary props for
+values that need to change on later renders.
 
 ## Containers
 
