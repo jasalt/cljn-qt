@@ -62,7 +62,7 @@
   ([runner {history :history step-fn :step draw-fn :draw move-command :move-command}]
   (let [history (or history (atom c/initial))
         step (or step-fn step)
-        draw (or draw-fn c/draw-commands)
+        draw (if draw-fn (fn [h] (draw-fn h)) #'c/draw-commands)
         {:keys [root ids]} (ui/build widgets/layout)
         canvas (paint/make (fn [_ _ _] (draw @history))
                            {:object-name "canvas" :mouse-tracking true :focus-policy :click-focus
@@ -77,7 +77,14 @@
     (qt/set! menu :object-name "menu")
     (qt/set! action :object-name "adjust-action")
     (qt/add! root canvas {:stretch 1})
-    (add-watch history ::ui (fn [_ _ old new] (when (not= old new) (render! new))))
+    ;; Pointer position matters to future edits, but not to the standard
+    ;; drawing unless it changes selection or moves a dragged circle.
+    (add-watch history ::ui
+               (fn [_ _ old new]
+                 (when (and (not= old new)
+                            (not= (select-keys old [:selected :preview :drag :present])
+                                 (select-keys new [:selected :preview :drag :present])))
+                   (render! new))))
     (qt/on-event! canvas :mouse-move (fn [{:keys [x y] :as event}] (send! (if move-command (move-command event) [:hover x y])) nil))
     (qt/on-event! canvas :leave (fn [_] (send! [:leave]) nil))
     (qt/on-event! canvas :mouse-button-press

@@ -212,7 +212,9 @@
           (assert (nil? (get-in m [:drag :nearest])) (str label ": no hit test during a drag"))
           (assert (= moves (get-in m [:hover :hover])) label)
           (assert (= moves (get-in m [:hover :nearest])) (str label ": one hit test per hover move"))
-          ;; Paint requests are per event; Qt merges them into one paint.
+          ;; Hover crosses several boundaries but most moves keep the selection.
+          (assert (< 0 (get-in m [:hover :update-requests] 0) moves) label)
+          ;; Drag requests are per event; Qt merges them into one paint.
           (assert (= moves (get-in m [:drag :update-requests])) label)
           (assert (<= (get-in m [:drag :paint] 0) 2) (str label ": paints are coalesced by Qt")))
         (assert (= moves (get-in r [:drag :step])) "reactive: one step per move")

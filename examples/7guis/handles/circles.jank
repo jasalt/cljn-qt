@@ -56,7 +56,11 @@
     (qt/set! adjust :object-name "adjust-action")
     (qt/add! root canvas {:stretch 1})
     (qt/on-event! canvas :mouse-move
-                  (fn [{:keys [x y]}] (swap! history circles/hover x y) (paint/update! canvas) nil))
+                  (fn [{:keys [x y]}]
+                    (let [[old new] (swap-vals! history circles/hover x y)]
+                      (when (or (:drag new) (not= (:selected old) (:selected new)))
+                        (paint/update! canvas)))
+                    nil))
     (qt/on-event! canvas :leave
                   (fn [_] (swap! history circles/leave) (refresh!) nil))
     (qt/on-event! canvas :mouse-button-release
