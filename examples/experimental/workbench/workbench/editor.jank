@@ -224,9 +224,10 @@
         render! (fn [s]
                   (qt/set-items! (:branch ids)
                                  (vec (map-indexed (fn [i [parent event]]
-                                                     (if parent (str "Branch " i " (from " parent ", event " event ")") "0: Main"))
+                                                     {:text (if parent (str "Branch " i " (from " parent ", event " event ")") "0: Main")
+                                                      :value i})
                                                    (:lineage s))))
-                  (qt/set-quiet! (:branch ids) :current-index (:branch s))
+                  (qt/quietly (:branch ids) #(qt/select-value! (:branch ids) (:branch s)))
                   (doseq [k [:sx :sy]] (qt/set-quiet! (ids k) :value (get-in s [:draft k])))
                   (qt/set! (:saved ids) :text (str "Saved snap: x " (get-in s [:saved :sx]) ", y " (get-in s [:saved :sy]) " px"))
                   (let [{:keys [rows cursors]} (index! s) c (:cursor s)
@@ -284,7 +285,8 @@
                           (swap! state g/record [:press x y])))) true))
     (qt/on-event! draft :mouse-move (fn [{:keys [x y]}] (when (and (not (qt/get (:goal-mode ids) :checked)) (= (:cursor @state) (count (:trace @state))) (active?)) (swap! state g/record [:move x y])) nil))
     (qt/on-event! draft :key-press (fn [{:keys [key]}] (when (and (= :escape key) (active?)) (swap! state g/record [:cancel])) nil))
-    (qt/on! (:branch ids) :current-index-changed #(swap! state g/switch-branch %))
+    (qt/on! (:branch ids) :current-index-changed
+            (fn [_] (when-let [id (qt/current-data (:branch ids))] (swap! state g/switch-branch id))))
     (doseq [k [:sx :sy]]
       (qt/on! (ids k) :value-changed #(swap! state (fn [s] (g/patch s (assoc (:draft s) k %))))))
     (qt/on! (:position ids) :value-changed
