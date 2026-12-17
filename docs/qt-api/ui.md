@@ -123,6 +123,20 @@ leave it as a stray top-level window.
 - `(ui/render! m)` renders now. `(ui/ids m)`, `(ui/root m)` and
   `(ui/stats m)` (renders, created, destroyed, moved) inspect the mount.
   `(ui/unmount! m)` destroys the tree.
+- A mount ends by itself when its root or parent is destroyed, or the
+  object passed as `{:owner id}` is. Ending removes its watches, so
+  long-lived atoms stop scheduling renders for dead widgets, and a render
+  already queued does nothing. A separate owner also deletes the tree:
+
+  ```clojure
+  (ui/mount! nil #'inspector-view {:owner editor-window :watch [synth/state]})
+  ```
+
+  `ui/root` is then `nil`, and `unmount!` is a no-op. A dead owner or
+  parent makes `mount!` throw. The watches go on the next event-loop turn,
+  because ClojureNative deadlocks when a watch removes a watch on its own
+  atom. For the same reason, call `unmount!` from such a watch through
+  `qt/later!`.
 - The view still runs on every render. An unchanged description skips parsing
   and reconciliation unless the mount needs recovery. For a changed root,
   the whole description is validated, but equal branches reuse their widgets

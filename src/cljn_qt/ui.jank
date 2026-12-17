@@ -302,19 +302,69 @@
         (qt/set! id :current-index (:current-index props)))
       (rendered new id children))))
 
+;; --- Mount lifetime.
+;;
+;; A live mount is filed under its anchors: its current root, its parent and
+;; its :owner. Destroying any of them retires the mount: its tree is dropped
+;; (and deleted unless already dying) and its watches are removed, so
+;; long-lived atoms stop scheduling renders for dead widgets.
+
+(defonce ^:private mount-serial (atom 0))
+(defonce ^:private mounts-by-anchor (atom {})) ; object id -> {serial mount}
+
+(defn- file! [id m]
+  (when (pos? id) (swap! mounts-by-anchor assoc-in [id (:serial m)] m)))
+
+(defn- unfile! [id m]
+  (when (pos? id)
+    (swap! mounts-by-anchor
+           (fn [index] (let [left (dissoc (get index id) (:serial m))]
+                         (if (seq left) (assoc index id left) (dissoc index id)))))))
+
+(defn- unwatch! [m] (doseq [a (:watch m)] (remove-watch a [::mount m])))
+
+(defn- retire!
+  "Mark m unmounted and unfile it. Returns its last tree, or nil when m was
+   already retired. GUI thread."
+  [m]
+  (when-let [t @(:tree m)]
+    (reset! (:tree m) nil)
+    (doseq [id [(:id t) (:parent m) (:owner m)]] (unfile! id m))
+    t))
+
+(swap! qt/forget-hooks assoc ::mounts
+       (fn [id]
+         (when-let [ms (vals (get @mounts-by-anchor id))]
+           (doseq [m ms]
+             (when-let [t (retire! m)]
+               ;; A dying root or parent takes the tree with it; a separate
+               ;; owner does not. Deferred delete: this runs inside a
+               ;; destructor.
+               (when-not (#{(:id t) (:parent m)} id)
+                 (cpp/jqt.child_remove (:parent m) (:id t)))
+               ;; remove-watch inside a watch on the same atom deadlocks in
+               ;; ClojureNative, and a synchronous delete can happen inside
+               ;; one. Retired mounts schedule nothing in the meantime.
+               (if (qt/running?) (qt/later! 0 #(unwatch! m)) (unwatch! m)))))))
+
 (defn mount!
   "Render (view) into parent (nil for a top-level window) and keep it in sync.
    Watched atoms (opts :watch) schedule a re-render; changes in one event
    loop turn cause one render. Returns a mount; see render!, ids, unmount!.
 
+   The mount ends by itself when its root or parent is destroyed, or its
+   opts :owner (an object id) is. An owner outside the tree also deletes the
+   tree, so a popup can live as long as the window that opened it.
+
    (def m (ui/mount! nil #(counter-view @state) {:watch [state]}))"
   ([parent view] (mount! parent view {}))
   ([parent view opts]
    (let [m {:view view :parent (or parent 0) :watch (vec (:watch opts))
+            :owner (or (:owner opts) 0) :serial (swap! mount-serial inc)
             :tree (atom nil) :dirty (atom false) :ids (atom {}) :queued (atom false)
             :stats (atom {:renders 0 :created 0 :destroyed 0 :moved 0})}
          schedule (fn [_ _ old new]
-                    (when (and (not= old new) (compare-and-set! (:queued m) false true))
+                    (when (and @(:tree m) (not= old new) (compare-and-set! (:queued m) false true))
                       (qt/later! 0 (fn []
                                      (reset! (:queued m) false)
                                      (when @(:tree m)
@@ -323,11 +373,17 @@
                                               (when-not (qt/callback-error! e "value" (or (ex-message e) "render failed")
                                                                             "render" 0 "render")
                                                 (throw e)))))))))]
-     (qt/gui #(let [tree (create-tree! (parse-view (view)) (:parent m))]
+     (qt/gui #(let [_ (doseq [[k id] {:parent (:parent m) :owner (:owner m)}]
+                        (when (and (pos? id) (not (qt/alive? id)))
+                          (fail! (str (name k) " is not alive") {k id})))
+                    tree (create-tree! (parse-view (view)) (:parent m))]
                 (reset! (:tree m) tree)
+                (doseq [id [(:id tree) (:parent m) (:owner m)]] (file! id m))
+                ;; Here, not after qt/gui returns: an anchor destroyed in
+                ;; between would retire the mount before its watches exist.
+                (doseq [a (:watch m)] (add-watch a [::mount m] schedule))
                 (reset! (:ids m) (:ids tree))
                 (swap! (:stats m) update :renders inc)))
-     (doseq [a (:watch m)] (add-watch a [::mount m] schedule))
      m)))
 
 (defn render!
@@ -352,9 +408,13 @@
                       (qt/get (:id old) :visible)
                       (contains? (:props (qt/describe (:id tree))) :visible))
              (qt/show! (:id tree)))
-           (remove-child! parent (:id old))
+           ;; Re-file before the old root goes: with no event loop its
+           ;; deletion (and the forget hook) runs synchronously.
+           (unfile! (:id old) m)
+           (file! (:id tree) m)
            (reset! (:tree m) tree)
-           (reset! (:dirty m) false))
+           (reset! (:dirty m) false)
+           (remove-child! parent (:id old)))
          new
          (do (reset! (:dirty m) true)
              (when (and (pos? (:parent m))
@@ -374,10 +434,11 @@
 (defn stats "Render, create, destroy and move counts." [m] @(:stats m))
 
 (defn unmount!
-  "Stop watching and destroy the tree."
+  "Stop watching and destroy the tree. A no-op for a mount that already
+   ended. Watches are removed at once, so don't call this from a watch on
+   one of m's atoms (a ClojureNative deadlock); defer it with qt/later!."
   [m]
-  (doseq [a (:watch m)] (remove-watch a [::mount m]))
-  (qt/gui #(when-let [t @(:tree m)]
-             (reset! (:tree m) nil)
+  (unwatch! m)
+  (qt/gui #(when-let [t (retire! m)]
              (remove-child! (:parent m) (:id t))))
   nil)

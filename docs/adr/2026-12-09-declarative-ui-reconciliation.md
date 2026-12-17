@@ -156,6 +156,29 @@ three runs after pruning) measured 7.71 → 1.29 ms unchanged and 7.69 →
 of 100 rows, render time instead rose from 9.70 to 10.46 ms (about 8%).
 These are workload-specific timings, not a guarantee of faster rendering.
 
+## Update 2026-12-17: mounts end with their widgets
+
+Ending a mount used to require `unmount!`. Applications rarely call it,
+so a closed window's mounts kept watching long-lived atoms and queued
+renders against dead widgets.
+
+A mount is now filed under its anchors: its current root, its parent, and
+an optional `:owner` object id. A `qt/forget-hooks` entry (the same pattern
+as owned tasks) retires the mount when any anchor is destroyed:
+
+- Its tree reference is cleared first, so watches and queued renders do
+  nothing from then on.
+- A separate owner also deletes the tree. A root or parent takes the tree
+  with it.
+- Watches are removed on the next event-loop turn while the loop runs.
+  ClojureNative deadlocks when a watch removes a watch on the atom that
+  invoked it. With no running loop, deletion is synchronous and no watch
+  can be on the stack, so removal is immediate.
+
+Root replacement re-files the mount under its new root before the old one
+is deleted. `:owner` is the only new option. A general on-dispose hook
+or owned watch has no workload that needs it yet.
+
 ## Alternatives considered
 
 - **Diff against live Qt values:** rejected. It would overwrite user edits on
@@ -176,4 +199,6 @@ These are workload-specific timings, not a guarantee of faster rendering.
 - omitted props left as they are;
 - handler replacement without stacking;
 - coalesced watched renders;
-- render errors reported with the tree kept.
+- render errors reported with the tree kept;
+- mounts ending with their root, parent or owner, with no watches left,
+  including when an owner is destroyed inside a watch.

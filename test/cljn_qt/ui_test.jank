@@ -6,6 +6,18 @@
             [cljn-qt.ui :as ui])
   (:include "cljn_qt/kernel.hpp" "cstdlib" "QApplication" "QBoxLayout" "QGridLayout"))
 
+(cpp/raw "#include <jank/runtime/obj/atom.hpp>
+#include <jank/runtime/obj/persistent_hash_map.hpp>
+namespace cljn_qt_ui_test {
+  inline long long watch_count(jank::runtime::object_ref const a) {
+    auto const at{ jank::runtime::try_object<jank::runtime::obj::atom>(a) };
+    auto const locked{ at->watches.rlock() };
+    return static_cast<long long>((*locked)->count());
+  }
+}")
+
+(defn- watches [a] (cpp/cljn_qt_ui_test.watch_count a))
+
 (n/defnative QBoxLayout)
 (n/defnative QGridLayout)
 
@@ -197,6 +209,80 @@
       (when-not (= cls :QSplitter)
         (check [cls :controlled-index] (= 1 (qt/get root :current-index))))
       (ui/unmount! m))))
+
+(defn- deleted!
+  "Run pending deletes, then the deferred watch removals they queue."
+  []
+  (top-levels)
+  (t/settle!))
+
+(defn- lifetime-tests []
+  (let [state (atom 0) views (atom 0)
+        view (fn [] (swap! views inc) [:QLabel {:text (str @state)}])
+        quiet? (fn [m] (let [before @views]
+                         (swap! state inc)
+                         (t/settle!)
+                         (and (= before @views) (nil? (ui/root m)))))]
+    ;; Root destroyed (a closed window with delete-on-close does this).
+    (let [m (ui/mount! nil view {:watch [state]})]
+      (check "mount watches" (= 1 (watches state)))
+      (qt/destroy! (ui/root m))
+      (deleted!)
+      (check "dead root ends the mount" (= 0 (watches state)))
+      (check "ended mount does not render" (quiet? m))
+      (check "unmount! after the end is a no-op" (not (rejects? #(ui/unmount! m)))))
+    ;; Parent destroyed: Qt deletes the tree with it.
+    (let [parent (qt/make :QWidget {:layout :vbox})
+          m (ui/mount! parent view {:watch [state]})
+          root (ui/root m)]
+      (qt/destroy! parent)
+      (deleted!)
+      (check "dead parent ends the mount" (and (= 0 (watches state)) (not (qt/alive? root))))
+      (check "dead parent mount does not render" (quiet? m)))
+    ;; A separate :owner takes the tree along; two mounts share it.
+    (let [owner (qt/make :QWidget)
+          a (ui/mount! nil view {:watch [state] :owner owner})
+          b (ui/mount! nil view {:watch [state] :owner owner})
+          roots [(ui/root a) (ui/root b)]]
+      (check "owned mounts watch" (= 2 (watches state)))
+      (qt/destroy! owner)
+      (deleted!)
+      (check "dead owner ends its mounts" (= 0 (watches state)))
+      (check "dead owner deletes the trees" (not-any? qt/alive? roots)))
+    (let [owner (qt/make :QWidget)]
+      (qt/destroy! owner)
+      (top-levels)
+      (check "dead owner rejected" (rejects? #(ui/mount! nil view {:watch [state] :owner owner})))
+      (check "rejected mount leaves no watch" (= 0 (watches state))))
+    ;; Root replacement keeps the mount; the new root becomes its anchor.
+    (let [cls (atom :QLabel)
+          m (ui/mount! nil (fn [] [@cls {}]) {:watch [state]})
+          old (ui/root m)]
+      (reset! cls :QPushButton)
+      (ui/render! m)
+      (deleted!)
+      (check "replaced root keeps the mount" (and (not (qt/alive? old)) (= 1 (watches state))
+                                                  (some? (ui/root m))))
+      (qt/destroy! (ui/root m))
+      (deleted!)
+      (check "new root anchors the mount" (= 0 (watches state))))
+    ;; Explicit unmount! unfiles the mount from its owner.
+    (let [owner (qt/make :QWidget)
+          m (ui/mount! nil view {:watch [state] :owner owner})]
+      (ui/unmount! m)
+      (ui/unmount! m)
+      (qt/destroy! owner)
+      (deleted!)
+      (check "unmount! is idempotent" (= 0 (watches state))))
+    ;; Destroying the owner from a watch on a watched atom must not deadlock
+    ;; on remove-watch.
+    (let [owner (qt/make :QWidget)
+          m (ui/mount! nil view {:watch [state] :owner owner})]
+      (add-watch state ::closer (fn [_ _ _ _] (when (qt/alive? owner) (qt/destroy! owner) (top-levels))))
+      (swap! state inc)
+      (t/settle!)
+      (remove-watch state ::closer)
+      (check "owner destroyed inside a watch" (and (= 0 (watches state)) (nil? (ui/root m)))))))
 
 (defn- mount-tests []
   (let [cell (atom [0 0]) grid (ui/mount! nil (fn [] [:QWidget {:layout :grid} [:QLabel {:id :l :cell @cell}]]))
@@ -420,6 +506,7 @@
           (reset! survivor (qt/make :QWidget {}))
           (qt/show! @survivor)
           (container-tests)
+          (lifetime-tests)
           (let [m (mount-tests)]
             (handler-tests
               (fn [] (controlled-input-tests
