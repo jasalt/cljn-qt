@@ -193,3 +193,58 @@
 (defn edit! [view row]
   (qt/gui #(cpp/jqt_model.edit_index view (cpp/cast cpp/int row)))
   nil)
+
+;; Cell access through a view's model. These work for any model type
+;; (cljn-qt models, QTableWidget, QStandardItemModel, custom models), unlike
+;; qt/items and qt/item-data, which are for combos and QListWidget.
+
+(defn size
+  "{:rows n :columns n} of the model shown by view."
+  [view]
+  (qt/gui #(cpp/jqt_model.view_size view)))
+
+(defn cell
+  "The data of the cell at row, col (column default 0) for role (default
+   :display) as a ClojureNative value, or nil outside the model. Roles are
+   keywords as in qt/item-data (:edit, :tool-tip, :user-role) or integers."
+  ([view row] (cell view row 0 :display))
+  ([view row col] (cell view row col :display))
+  ([view row col role]
+   (qt/gui #(cpp/jqt_model.cell_data view (cpp/cast cpp/long row) (cpp/cast cpp/long col) role))))
+
+(defn text
+  "The display text of the cell at row, col (column default 0): \"\" when the
+   cell has none, nil outside the model."
+  ([view row] (text view row 0))
+  ([view row col]
+   (qt/gui #(cpp/jqt_model.cell_text view (cpp/cast cpp/long row) (cpp/cast cpp/long col)))))
+
+(defn texts
+  "Display texts of column col (default 0) for every row, as a vector."
+  ([view] (texts view 0))
+  ([view col]
+   (qt/gui #(mapv (fn [row] (cpp/jqt_model.cell_text view (cpp/cast cpp/long row) (cpp/cast cpp/long col)))
+                  (range (:rows (cpp/jqt_model.view_size view)))))))
+
+(defn set-cells!
+  "Write cells, [[row col value] ...], with the edit role, through the model's
+   setData. Throws if a cell is outside the model or refuses the value.
+   Returns the number of cells written.
+
+   With :quiet true the view's own signals are blocked for the whole batch, so
+   a QTableWidget does not emit cellChanged for programmatic writes; the
+   view still repaints. Without it every write notifies as a user edit would."
+  ([view cells] (set-cells! view cells nil))
+  ([view cells {:keys [quiet]}]
+   (qt/gui #(cpp/jqt_model.set_cells view cells (boolean quiet)))))
+
+(defn visible?
+  "True when the cell's rectangle intersects the view's viewport."
+  [view row col]
+  (qt/gui #(cpp/jqt_model.cell_visible view (cpp/cast cpp/long row) (cpp/cast cpp/long col))))
+
+(defn scroll-to!
+  "Scroll the view so the cell is at the top of the viewport."
+  [view row col]
+  (qt/gui #(cpp/jqt_model.scroll_to_cell view (cpp/cast cpp/long row) (cpp/cast cpp/long col)))
+  nil)

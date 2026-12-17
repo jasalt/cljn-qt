@@ -10,6 +10,8 @@
 inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e->message); } }")
 
 (n/defnative QAbstractItemModel)
+(n/defnative QTableWidget)
+(n/defctor QTableWidget [int int QWidget*])
 
 (defmacro ^:private with-index
   "Bind m to model id and i to its index at row, column 0, on the GUI thread."
@@ -183,9 +185,54 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
                                   (assert (not (contains? @@#'qt/object-state model)))
                                   (reset! passed true) (qt/stop!)))))))
 
+(defn- cell-tests []
+  (let [values (atom ["a" "b" "c"])
+        m (model/make {:row-count (fn [_] (count @values))
+                       :data (fn [_ index role]
+                               (case role
+                                 :display (nth @values (:row index))
+                                 :tool-tip (str "tip " (:row index))
+                                 nil))})
+        view (qt/make :QListView {})]
+    (model/attach! view m)
+    (assert (= {:rows 3 :columns 1} (model/size view)))
+    (assert (= ["a" "b" "c"] (model/texts view)))
+    (assert (= "b" (model/text view 1)))
+    (assert (= "b" (model/cell view 1)))
+    (assert (= "tip 2" (model/cell view 2 0 :tool-tip)))
+    (assert (nil? (model/text view 3)) "outside the model")
+    (assert (nil? (model/text view 0 1)) "no such column")
+    (assert (nil? (model/cell view -1)))
+    (assert (thrown (fn [] (model/set-cells! view [[0 0 "x"]]))) "a read-only model refuses writes")
+    (assert (thrown (fn [] (model/texts (qt/make :QLabel {})))) "a non-view is rejected")
+    (qt/destroy! view)
+    (qt/destroy! m))
+  (let [win (qt/make :QWidget {})
+        table (n/make QTableWidget (cpp/cast cpp/int 3) (cpp/cast cpp/int 2) win)
+        changed (atom [])]
+    (qt/on! table :cell-changed (fn [row col] (swap! changed conj [row col])))
+    (assert (= {:rows 3 :columns 2} (model/size table)))
+    (assert (= 2 (model/set-cells! table [[0 0 "x"] [1 1 "y"]] {:quiet true})))
+    (assert (empty? @changed) "quiet writes emit no cellChanged")
+    (assert (= ["x" "" ""] (model/texts table 0)))
+    (assert (= "y" (model/text table 1 1)))
+    (assert (= 1 (model/set-cells! table [[2 0 "z"]])))
+    (assert (= [[2 0]] @changed) "loud writes notify as a user edit would")
+    (assert (= "z" (model/cell table 2 0 :edit)))
+    (model/set-cells! table [[0 1 42]] {:quiet true})
+    (assert (= "42" (model/text table 0 1)) "numbers are shown as text")
+    (assert (thrown (fn [] (model/set-cells! table [[9 0 "no"]]))) "writing outside the model throws")
+    (assert (thrown (fn [] (model/set-cells! table [[0 0]]))) "a cell needs row, col and value")
+    (assert (= "x" (model/text table 0 0)) "failed batches leave earlier cells as written")
+    (assert (boolean? (model/visible? table 0 0)))
+    (assert (false? (model/visible? table 9 0)))
+    (model/scroll-to! table 2 0)
+    (assert (thrown (fn [] (model/scroll-to! table 9 0))))
+    (qt/destroy! win)))
+
 (defn -main [& _]
   (let [passed (atom false)]
-    (qt/run! (fn [] (checked (fn [] (println "model: API tests") (api-tests) (move-tests)
+    (qt/run! (fn [] (checked (fn [] (println "model: API tests") (api-tests) (move-tests) (cell-tests)
     (opaque-value-tests) (println "model: demo tests") (demo-tests passed)))) {:on-error :quit})
     (assert (zero? @failures))
     (assert @passed)

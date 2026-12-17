@@ -61,4 +61,78 @@ namespace jqt_model
     if(!v->model()) throw std::runtime_error{ "cljn-qt: view has no model" };
     v->edit(v->model()->index(row, 0));
   }
+
+  // Cell access through a view's model, for any model type.
+  inline QAbstractItemView *item_view(long long id)
+  {
+    auto *v{ qobject_cast<QAbstractItemView *>(jqt::object(id)) };
+    if(!v) throw std::runtime_error{ "cljn-qt: model view must be a QAbstractItemView" };
+    if(!v->model()) throw std::runtime_error{ "cljn-qt: view has no model" };
+    return v;
+  }
+  inline QModelIndex cell_index(QAbstractItemView *v, long long row, long long col)
+  {
+    if(row < 0 || col < 0 || row > std::numeric_limits<int>::max() || col > std::numeric_limits<int>::max())
+      return {};
+    return v->model()->index(static_cast<int>(row), static_cast<int>(col));
+  }
+  inline object_ref view_size(long long id)
+  {
+    auto *v{ item_view(id) };
+    return jqt::conv::map({ { "rows", make_box(v->model()->rowCount()) }, { "columns", make_box(v->model()->columnCount()) } });
+  }
+  // The cell's data for role as a ClojureNative value; nil outside the model.
+  inline object_ref cell_data(long long id, long long row, long long col, object_ref role)
+  {
+    auto *v{ item_view(id) };
+    auto const r{ jqt::item_role(role) };
+    auto const i{ cell_index(v, row, col) };
+    return i.isValid() ? jqt::to_jank(v->model()->data(i, r)) : jank_nil;
+  }
+  // The cell's display text; "" for a cell without display data, nil outside the model.
+  inline object_ref cell_text(long long id, long long row, long long col)
+  {
+    auto *v{ item_view(id) };
+    auto const i{ cell_index(v, row, col) };
+    return i.isValid() ? jqt::str(v->model()->data(i, Qt::DisplayRole).toString()) : jank_nil;
+  }
+  // Write cells = [[row col value] ...] with EditRole. Signals of the view
+  // (not of its model) are blocked, so a QTableWidget does not emit
+  // cellChanged while the view still repaints. Returns the count written.
+  inline int set_cells(long long id, object_ref cells, bool quiet)
+  {
+    using namespace jank::runtime;
+    auto *v{ item_view(id) };
+    if(cells.is_nil() || !is_sequential(cells)) jqt::conv::fail("a sequence of [row col value]", cells);
+    std::optional<QSignalBlocker> blocker;
+    if(quiet) blocker.emplace(v);
+    int written{};
+    for(auto it{ seq(cells) }; it.is_some(); it = next(it))
+    {
+      auto const cell{ first(it) };
+      if(!is_sequential(cell) || sequence_length(cell, 4) != 3) jqt::conv::fail("[row col value]", cell);
+      auto const row{ to_int(nth(cell, make_box(0))) };
+      auto const col{ to_int(nth(cell, make_box(1))) };
+      auto const i{ cell_index(v, row, col) };
+      if(!i.isValid() || !v->model()->setData(i, jqt::to_variant(nth(cell, make_box(2))), Qt::EditRole))
+        throw std::runtime_error{ "cljn-qt: cell [" + std::to_string(row) + " " + std::to_string(col) + "] is not writable" };
+      ++written;
+    }
+    return written;
+  }
+  inline bool cell_visible(long long id, long long row, long long col)
+  {
+    auto *v{ item_view(id) };
+    auto const i{ cell_index(v, row, col) };
+    if(!i.isValid()) return false;
+    auto const r{ v->visualRect(i) };
+    return r.isValid() && v->viewport()->rect().intersects(r);
+  }
+  inline void scroll_to_cell(long long id, long long row, long long col)
+  {
+    auto *v{ item_view(id) };
+    auto const i{ cell_index(v, row, col) };
+    if(!i.isValid()) throw std::runtime_error{ "cljn-qt: no such cell" };
+    v->scrollTo(i, QAbstractItemView::PositionAtTop);
+  }
 }

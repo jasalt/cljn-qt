@@ -61,6 +61,23 @@ virtuals must return promptly and must not wait on workers needing Qt.
 ownership. Parent the model to the window or explicitly destroy it.
 `current-index`, `set-current!`, and `edit!` operate on the view.
 
+### Cells of any view
+
+These read and write through a view's model, whatever its type (cljn-qt
+models, `QTableWidget`, `QStandardItemModel`, custom models). `qt/items` and
+`qt/item-data` cover only combo boxes and `QListWidget`.
+
+| Call | Result |
+|---|---|
+| `(model/size view)` | `{:rows n :columns n}` |
+| `(model/text view row)`, `(model/text view row col)` | display text, `""` when the cell has none, `nil` outside the model |
+| `(model/texts view)`, `(model/texts view col)` | display texts of one column, all rows |
+| `(model/cell view row col role)` | data for a role (`:display` default, `:edit`, `:tool-tip`, `:user-role`, or an integer) as a value, `nil` outside the model |
+| `(model/set-cells! view [[row col value] ...])` | writes with the edit role through `setData`; returns the count. Throws for a cell outside the model or one that refuses the value; earlier cells in the batch stay written |
+| `(model/set-cells! view cells {:quiet true})` | the same with the view's signals blocked for the batch, so a `QTableWidget` emits no `cellChanged` for programmatic writes |
+| `(model/visible? view row col)` | the cell's rectangle intersects the viewport |
+| `(model/scroll-to! view row col)` | scroll the cell to the top of the viewport |
+
 The inherited model signals work with `qt/on!`. Its keyword form selects
 the shortest overload: `:data-changed` supplies two indexes. Use the exact
 Qt signature when needing a different overload (not all Qt container types
