@@ -23,32 +23,31 @@
     [:QWidget {:stretch 1}]]])
 
 (defn- fill-list!
-  "Replace the list items and current row without emitting selection
-   signals: repopulating is not the user choosing someone."
-  [list labels current-row]
-  (qt/quietly list #(do (qt/set-items! list labels)
-                        (qt/set! list :current-row current-row))))
+  "Replace the list items and select the person with id selected-id (none
+   when nil) without emitting selection signals: repopulating is not the
+   user choosing someone. Each item carries its person id as a stable value."
+  [list items selected-id]
+  (qt/quietly list #(do (qt/set-items! list items)
+                        (qt/select-value! list selected-id))))
 
 (defn open! []
   (let [{:keys [root ids]} (ui/build layout)
         {:keys [prefix list name surname create update delete]} ids
         db (atom crud/initial)
         selected (atom nil)
-        rows (atom [])                  ; person ids in list order
         refresh! (fn []
                    (let [p (qt/get prefix :text)
                          people (crud/filtered @db p)
                          sel (reset! selected (crud/visible-selection @db p @selected))]
-                     (reset! rows (mapv first people))
-                     (fill-list! list (mapv (comp crud/display second) people)
-                                 (or (first (keep-indexed #(when (= sel %2) %1) @rows)) -1))
+                     (fill-list! list (mapv (fn [[id person]] {:text (crud/display person) :value id}) people)
+                                 sel)
                      (qt/set! update :enabled (some? sel))
                      (qt/set! delete :enabled (some? sel))))
         person (fn [] {:name (qt/get name :text) :surname (qt/get surname :text)})]
     (qt/on! prefix :text-changed (fn [_] (refresh!)))
     (qt/on! list :current-row-changed
-            (fn [row]
-              (when-let [id (get @rows row)]
+            (fn [_]
+              (when-let [id (qt/current-data list)]
                 (reset! selected id)
                 (let [p (get-in @db [:people id])]
                   (qt/set! name :text (:name p))
