@@ -1,12 +1,10 @@
-(ns checks.grid (:require [reactive.grid :as grid] [cljn-qt.core :as qt] [cljn-qt.native :as n]
+(ns checks.grid (:require [reactive.grid :as grid] [cljn-qt.core :as qt] [cljn-qt.model :as model] [cljn-qt.native :as n]
                           [domain.grades :as g]))
 
 (defn -main [& _]
   (qt/run! (fn []
              (let [{:keys [root reads ids st]} (grid/open!)
-                   read-row (fn [i] (n/with [v QListView (:list ids)]
-                                      (let [m (cpp/.model v)]
-                                        (cpp/jqt.str (cpp/.toString (cpp/.data (cpp/.index m (cpp/cast cpp/int i) (cpp/cast cpp/int 0))))))))
+                   read-row (fn [i] (model/text (:list ids) i))
                    check (fn [i node] (assert (= (str (pr-str node) "  " (pr-str (g/fresh (:book @st) node))) (read-row i))))]
                (reset! reads 0)
                (check 0 [:row 0]) (check 16 [:col-mean 0])

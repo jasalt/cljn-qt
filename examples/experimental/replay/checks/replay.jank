@@ -28,13 +28,7 @@
             [cljn-qt.core :as qt] [cljn-qt.model :as model] [cljn-qt.native :as n]
             [clojure.string :as string]))
 
-(n/defnative QAbstractItemView)
-
-(defn- items [list]
-  (n/with [lv QAbstractItemView list]
-    (let [mdl (cpp/.model lv)]
-      (mapv (fn [i] (cpp/jqt.str (cpp/.toString (cpp/.data (cpp/.index mdl (cpp/cast cpp/int i) (cpp/cast cpp/int 0))))))
-            (range (cpp/.rowCount mdl))))))
+(def ^:private items model/texts)
 
 (defn- timed [f] (let [t0 (clock/now-seconds) r (f)] [r (- (clock/now-seconds) t0)]))
 

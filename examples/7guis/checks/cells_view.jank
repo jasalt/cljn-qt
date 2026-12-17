@@ -5,7 +5,8 @@
    that an edit whose dependents are scrolled out of view evaluates none
    of them until they are shown."
   (:require [pull.cells :as pc] [checks.user :as u] [domain.cells :as cells]
-            [support.table-model :as tm] [cljn-qt.core :as qt] [cljn-qt.native :as n])
+            [support.table-model :as tm] [cljn-qt.core :as qt] [cljn-qt.model :as model]
+            [cljn-qt.native :as n])
   (:include "QApplication"))
 
 (n/defnative QAbstractItemView)
@@ -17,9 +18,7 @@
   `(let [[col# row#] ~cell]
      (cpp/.index (cpp/.model ~v) (cpp/cast cpp/int row#) (cpp/cast cpp/int col#))))
 
-(defn- shown [view cell]
-  (n/with [v QAbstractItemView view]
-    (cpp/jqt.str (cpp/.toString (cpp/.data (cpp/.model v) (index v cell) cpp/Qt.DisplayRole)))))
+(defn- shown [view [col row]] (model/text view row col))
 
 (defn- open-editor! [view cell]
   (or (n/with [v QAbstractItemView view]
@@ -43,16 +42,12 @@
     (cpp/QApplication.processEvents)
     nil))
 
-(defn- scroll-to! [view cell]
-  (n/with [v QAbstractItemView view]
-    (cpp/.scrollTo v (index v cell) cpp/QAbstractItemView.PositionAtTop)
-    (cpp/QApplication.processEvents)
-    nil))
+(defn- scroll-to! [view [col row]]
+  (model/scroll-to! view row col)
+  (cpp/QApplication.processEvents)
+  nil)
 
-(defn- visible? [view cell]
-  (n/with [v QAbstractItemView view]
-    (let [r (cpp/.visualRect v (index v cell))]
-      (and (cpp/.isValid r) (cpp/.intersects (cpp/.rect (cpp/.viewport v)) r)))))
+(defn- visible? [view [col row]] (model/visible? view row col))
 
 (defn- evaluations [st cell] (get-in @st [:stats :evaluations cell] 0))
 

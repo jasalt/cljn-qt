@@ -17,15 +17,9 @@
             [reactive.tasks :as r] [support.user :as u]
             [cljn-qt.core :as qt] [cljn-qt.model :as model] [cljn-qt.native :as n]))
 
-(n/defnative QAbstractItemView)
-
-(defn- items
+(def ^:private items
   "The display texts a list view's model reports through Qt."
-  [list]
-  (n/with [v QAbstractItemView list]
-    (let [mdl (cpp/.model v)]
-      (mapv (fn [i] (cpp/jqt.str (cpp/.toString (cpp/.data (cpp/.index mdl (cpp/cast cpp/int i) (cpp/cast cpp/int 0))))))
-            (range (cpp/.rowCount mdl))))))
+  model/texts)
 
 (defn- open [opts]
   (let [state (atom r/initial)

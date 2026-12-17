@@ -110,15 +110,8 @@
 (defn- list-model [root]
   (n/with [v QAbstractItemView (u/find! root "people")] (cpp/.model v)))
 
-(defn- items [list]
-  (n/with [v QAbstractItemView list]
-    (let [mdl (cpp/.model v)]
-      (mapv (fn [i] (cpp/jqt.str (cpp/.toString (cpp/.data (cpp/.index mdl (cpp/cast cpp/int i) (cpp/cast cpp/int 0))))))
-            (range (cpp/.rowCount mdl))))))
-
-(defn- select-row! [list row]
-  (n/with [v QAbstractItemView list]
-    (cpp/.setCurrentIndex v (cpp/.index (cpp/.model v) (cpp/cast cpp/int row) (cpp/cast cpp/int 0)))))
+(def ^:private items model/texts)
+(def ^:private select-row! model/set-current!)
 
 (defn record-notifications! [mdl log]
   (qt/on! mdl :data-changed ::trace (fn [from to] (swap! log conj [:change (:row from) (:row to)])))
