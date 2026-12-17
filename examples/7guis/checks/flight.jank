@@ -19,7 +19,7 @@
     ;; One-way ignores an invalid (disabled) return date.
     (step! #(u/type! (w :return) "nonsense"))
     (assert (enabled? :book))
-    (step! #(u/choose! (w :kind) 1))
+    (step! #(u/choose-value! (w :kind) :return))
     (assert (and (enabled? :return) (invalid? :return) (not (enabled? :book))))
     (step! #(u/type! (w :return) "27.02.2014"))
     (assert (not (enabled? :book)) "return before start")
@@ -31,7 +31,7 @@
                (qt/get (w :message) :text)))
     ;; Switch to one-way and book in the same turn, with no render between:
     ;; Book must read the current kind, not the last rendered one.
-    (step! #(do (u/choose! (w :kind) 0) (u/click! (w :book))))
+    (step! #(do (u/choose-value! (w :kind) :one-way) (u/click! (w :book))))
     (assert (= "You have booked a one-way flight on 28.02.2014." (qt/get (w :message) :text)))))
 
 (defn -main [& _]

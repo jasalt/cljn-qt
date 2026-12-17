@@ -20,7 +20,7 @@
    ["temperature" temperature/open!
     [#(u/type! (w % "celsius") "100") #(u/type! (w % "fahrenheit") "-40") #(u/type! (w % "celsius") "-")]]
    ["flight" flight/open!
-    [#(u/choose! (w % "kind") 1) #(u/type! (w % "return") "nonsense")
+    [#(u/choose-value! (w % "kind") :return) #(u/type! (w % "return") "nonsense")
      #(u/type! (w % "return") "28.02.2030") #(u/click! (w % "book"))]]
    ["crud" crud/open!
     [#(u/type! (w % "name") "Hans") #(u/type! (w % "surname") "Adler") #(u/click! (w % "create"))

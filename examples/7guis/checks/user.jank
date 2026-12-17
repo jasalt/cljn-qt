@@ -10,6 +10,7 @@
 (def click! t/click!)
 (def drag! t/drag!)
 (def choose! t/choose!)
+(def choose-value! t/choose-value!)
 (def mouse! t/mouse!)
 (def leave! t/leave!)
 (def press! t/press!)

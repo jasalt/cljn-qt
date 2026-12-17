@@ -283,7 +283,7 @@
         (u/mouse! canvas :move x y :none)
         (u/mouse! canvas :press x y :left)
         (u/mouse! canvas :move x (- y 100) :left)
-        (u/choose! (u/find! root "day") 3)
+        (u/choose-value! (u/find! root "day") 3)
         (u/mouse! canvas :release x (- y 100) :left)
         (assert (= 3 (:day @state)))
         (assert (= before (:days @state)) "no day changed")

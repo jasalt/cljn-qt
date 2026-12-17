@@ -393,7 +393,7 @@
           (qt/set! (:show-machine ids) :checked false)
           ;; Shrink: preview, then save as a new branch; the parent keeps its trace.
           (let [parent (:branch @state) parent-trace (:trace @state) n-branches (count (:lineage @state))]
-            (qt/select-value! (:shrink-kind ids) :any)
+            (u/choose-value! (:shrink-kind ids) :any)
             (u/click! (:shrink ids))
             (assert (qt/get (:shrink-save ids) :enabled) (qt/get (:shrink-preview ids) :text))
             (u/click! (:shrink-save ids))
