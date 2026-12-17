@@ -27,6 +27,7 @@ with `:helper` and `:id`.
 | `(t/click! button)` | `QAbstractButton::click`: pressed, released, clicked, toggled |
 | `(t/drag! slider v)` | slider down, position `v`, slider up: `valueChanged` while down |
 | `(t/choose! combo i)` | `QComboBox` current index |
+| `(t/choose-value! combo v)` | the `QComboBox` or `QListWidget` entry whose `:value` is `v` (see `qt/set-items!`); throws when none matches |
 | `(t/mouse! id kind x y button)`, `… {:modifiers #{:shift}}` | one mouse event. `kind` is `:press` `:release` `:double-click` or `:move`; `button` is `:none` `:left` `:right` or `:middle` and is what handlers read as `:button`, also for moves |
 | `(t/press! id x y button)` | move, press, release at one point |
 | `(t/leave! id)` | the pointer leaves the widget |

@@ -112,6 +112,15 @@
   (qt/set! id :current-index index)
   nil)
 
+(defn choose-value!
+  "Pick the entry of a QComboBox or QListWidget whose :value equals value
+   (see qt/set-items!), as selecting it does. Throws when no entry has it, so
+   a check can't pass by selecting nothing."
+  [id value]
+  (when-not (qt/select-value! id value)
+    (throw (ex-info "cljn-qt.test: no item has that value" {:id id :value value})))
+  nil)
+
 (def ^:private mouse-types {:press 2 :release 3 :double-click 4 :move 5})
 (def ^:private button-bits {:none 0 :left 1 :right 2 :middle 4})
 

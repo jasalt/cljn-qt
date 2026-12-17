@@ -55,6 +55,13 @@
     (t/choose! combo 2)
     (check "choose!" [[:index 2]] @log)
 
+    (qt/set-items! combo [{:text "a" :value :first} {:text "b" :value :second}])
+    (reset! log [])
+    (t/choose-value! combo :first)
+    (t/choose-value! combo :second)
+    (check "choose-value!" [[:index 0] [:index 1]] @log)
+    (check "choose-value! unknown value" true (rejects? #(t/choose-value! combo :missing)))
+
     (reset! log [])
     (t/press! canvas 10 20 :left)
     (check "press! is move, press, release"
