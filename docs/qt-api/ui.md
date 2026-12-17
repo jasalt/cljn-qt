@@ -37,7 +37,8 @@ function. The design and its rules are in the
 | `:stretch` | stretch factor in a parent box layout or flow row |
 | `:tab-title` | string label for a page of a `QTabWidget` (default `""`) |
 | `:window-type` | construction-only `:window`, `:dialog`, `:tool`, `:popup`, or `:tooltip`; changing it replaces the node |
-| `:items` | item texts of a `QComboBox` or `QListWidget`, through `qt/set-items!`: applied before the other props (so `:current-index` or `:current-text` can pick one), with signals blocked |
+| `:items` | strings or [item descriptors](core.md#item-values-and-roles) for `QComboBox` or `QListWidget`; applied before other props with signals blocked |
+| `:current-value` | select by an item's `:value`; `nil` or a missing value clears selection. Use instead of `:current-index`, `:current-row`, or `:current-text` |
 
 `:flow` arranges visible children at their size hints from left to right and wraps
 onto additional rows as the available width narrows. After wrapping, each row
@@ -214,10 +215,12 @@ leave it as a stray top-level window.
   A mount inside a parent layout is re-added at the end of that layout.
 - `:cell` applies only to children of a `:grid` layout; elsewhere it is
   ignored.
-- `:items` is written only when the described list changes, with the
-  widget's signals blocked. The current item stays current while its text is
-  still listed (otherwise the index is kept, clamped), so repopulating is not
-  reported as a user choice.
+- `:items` is written only when the described list changes, with signals
+  blocked. The current item stays selected by value (or by text for items
+  without a value), otherwise the old index is clamped. If `:current-value`
+  is supplied, it is applied after items on creation and whenever the
+  described items or value change. Add it to `:quiet` to suppress selection
+  signals for that write.
 - For widget-owned background work, pass `{:owner id}` to `task/start!`. The
   task is cancelled when a render removes the widget.
 
@@ -256,8 +259,8 @@ Hiding a window does not destroy it or end its subscriptions.
 - A node's layout kind can't change in place; give it a new `:key` to replace
   it.
 - Moving a widget to another parent recreates it.
-- Items are not children. Simple text lists use `:items`; anything richer
-  (icons, data roles, `QListView`/`QTableView`) uses a [model](model.md).
+- Items are not children. Use `:items` for `QComboBox` and `QListWidget`,
+  or a [model](model.md) for model-driven views such as `QListView` and `QTableView`.
 - In a closure that is the value of a `let` in a view, write
   `(fn [] …)` instead of `(fn [& _] …)`. A ClojureNative bug rejects variadic closures
   there ([ClojureNative issues](../clojurenative-issues.md)).

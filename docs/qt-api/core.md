@@ -19,7 +19,7 @@ values, replaceable handlers and synchronous GUI-thread calls.
 - Application: `(qt/app)` returns the `QApplication`'s object id, so `get` and `set!` reach its properties, e.g. `(qt/set! (qt/app) {:quit-on-last-window-closed false :desktop-file-name "org.example.App" :application-name "Example"})`. Keep a tray application running with no visible window, and let Wayland compositors match the window to its desktop entry.
 - Objects: `make`, `add!`, `show!`, `destroy!`, `alive?`, `info`, `tree`, `find`, `children`.
 - Properties: `get`, `set!`, `set-quiet!`, `props`, `describe`.
-- Items: `(qt/items combo)` reads the item texts of a `QComboBox` or `QListWidget`, and `(qt/set-items! combo ["a" "b"])` replaces them with signals blocked. It does nothing for an unchanged list, keeps the current item while its text is still listed (else the index is clamped), and returns whether anything changed. `ui` exposes the same thing as the `:items` prop.
+- Items: `items`, `set-items!`, `item-data`, `current-data`, `select-value!` for `QComboBox` and `QListWidget`. See [item values and roles](#item-values-and-roles).
 - Quiet sections: `(qt/quietly id f)` runs `f` on the GUI thread with `id`'s signals blocked and restores the previous state, even when `f` throws. Use it for several writes that are not user input, e.g. `(qt/quietly list #(do (qt/set-items! list labels) (qt/set! list :current-row row)))`. Other objects still emit.
 - Methods: `(qt/invoke! id :start)`, `(qt/invoke! timer :start 250)`, `(qt/invoke! combo :item-text 1)` call a public slot or `Q_INVOKABLE` method on the GUI thread and return its result (nil for void). Method names are kebab-case keywords (`:select-all`, `:set-current-index`), or an exact signature string (`"start(int)"`). A keyword picks the overloads that take this many arguments and tries them in declaration order until one accepts the values, so `(qt/invoke! label :set-num 3)` calls `setNum(int)` and `2.5` calls `setNum(double)`. Arguments convert as for `set!`, plus registered enums and flags as keywords and `QModelIndex` as `{:row :column :model}`. Enum results come back as keywords, as `get` reads enum properties. `describe` lists methods under `:methods`. Unknown names throw with `:suggestions`, a wrong argument count with `:signatures`, and values no overload accepts with `:phase :convert`. Plain C++ member functions that are not slots (`QComboBox::addItems`, `QWidget::update(QRect)`) are not reachable by reflection; use [`native/with`](native.md). `invoke!` calls are not reported to `observe!`, but signals and property changes they cause through handlers are.
 - Events: `(on-event! id :mouse-button-press f)` handles any QEvent type (kebab-case name) on any object through an event filter, before the object sees it. `f` gets a map (`:type`, plus `:x :y :button :modifiers` for mouse, `:key :text :auto-repeat :modifiers` for keys, `:width :height` for resize, `:delta-x :delta-y` for wheel); returning exactly `true` consumes the event, and `:ignore` consumes it and marks it ignored, which vetoes a `:close` (`(on-event! win :close (fn [_] (hide-to-tray!) :ignore))`). `off-event!` removes it. This replaces common PySide `mousePressEvent`/`keyPressEvent`/`closeEvent` overrides. To draw, use [`cljn-qt.paint`](paint.md); for other virtual overrides, [`defwidget`](widget.md).
@@ -83,6 +83,33 @@ A keyword signal selects the overload with fewest arguments, so `:clicked` selec
 | unsupported readable value | its string, or `nil` |
 
 Read-only properties (`describe` reports them as `:read-only`) read with the same conversions and throw on write. Writing `nil` resets a resettable property and otherwise throws. `set!` preserves Qt signal behavior and skips the write when Qt already holds an equal value (setters such as `QLineEdit::setText` would otherwise reset the cursor); `set-quiet!` uses `QSignalBlocker`. Writes from a map occur in key order. Unknown properties and invalid values throw `ex-info` with `:class`, `:prop`, and `:suggestions`.
+
+## Item values and roles
+
+```clojure
+(qt/make :QComboBox
+  {:items [{:text "Studio" :value :north :roles {:tool-tip "North entrance"}}
+           {:text "Studio" :value :south}]
+   :current-value :south})
+```
+
+`qt/items` still returns the text labels. `qt/set-items!` accepts strings and
+item maps in the same list. It keeps the selection by stable value, or by
+text when the old item has no value. If there is no match, it clamps the old
+index to the new list size. It blocks selection signals and returns `false`
+without rebuilding when text and data are unchanged.
+
+`:value` is stored in Qt's `UserRole` and round-trips as a ClojureNative value;
+use unique non-`nil` values for items you want to distinguish. `:roles` takes
+Qt role keywords (such as `:tool-tip`) or non-negative integer role IDs. Role
+payloads use the normal `QVariant` conversions. Use `:text` for display/edit
+roles and `:value` for `:user-role`, rather than putting them in `:roles`.
+
+`(qt/item-data id index)` and `(qt/current-data id)` read `:value`; add a role
+argument to read other data. Missing rows, selections and data return `nil`.
+`(qt/select-value! id value)` selects the first match, or clears selection for
+`nil` or a missing value. It returns whether an item matched and emits normal
+selection signals unless the widget is quieted.
 
 ## Threading and REPL rules
 

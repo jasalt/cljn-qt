@@ -415,14 +415,37 @@
                (throw (ex-info (cpp/.what e) {:id id :phase :convert}))))))
 
 (defn set-items!
-  "Replace the item texts of a QComboBox or QListWidget, with its signals
-   blocked. Unchanged items leave the widget alone. The current item stays
-   current when its text is still listed; otherwise the current index is
-   kept, clamped to the new count. Returns true when the items changed."
-  [id texts]
-  (gui #(try (cpp/jqt.set_items id texts)
+  "Replace the items of a QComboBox or QListWidget with signals blocked.
+   Each entry is a string or {:text string :value stable-id :roles {...}}.
+   A non-nil :value is preserved as a ClojureNative value in Qt::UserRole.
+   Other roles use QVariant conversion. Keep the current item by value (or
+   by text if it had no value), otherwise clamp the old index. Returns true
+   if the items changed."
+  [id entries]
+  (gui #(try (cpp/jqt.set_items id entries)
              (catch cpp/jqt.convert_error e
-               (throw (ex-info (cpp/.what e) {:id id :items texts :phase :convert}))))))
+               (throw (ex-info (cpp/.what e) {:id id :items entries :phase :convert}))))))
+
+(defn item-data
+  "Read an item's data by zero-based index and Qt role (keyword or integer).
+   The default :user-role reads its stable :value. Missing data returns nil."
+  ([id index] (item-data id index :user-role))
+  ([id index role] (gui #(cpp/jqt.item_data id (cpp/cast cpp/long index) role))))
+
+(defn current-data
+  "Read the current item's role data (default :user-role), or nil."
+  ([id] (current-data id :user-role))
+  ([id role] (gui #(cpp/jqt.current_data id role))))
+
+(defn select-value!
+  "Select the first item whose :value equals value. A nil or missing value
+   clears selection. Returns true if an item matched. Emits ordinary Qt
+   selection signals unless quieted, e.g. with qt/quietly."
+  [id value]
+  (gui #(let [index (cpp/jqt.find_item_value id value)
+              prop (if (cpp/jqt.is_list_widget id) :current-row :current-index)]
+          (set! id prop index)
+          (not= -1 index))))
 
 (defn add!
   ([parent child] (add! parent child {}))
@@ -518,7 +541,8 @@
                  (cpp/jqt.set_layout id (name (layout-kind layout)))
                  (configure-layout! id layout))
                (when (contains? props :items) (set-items! id (:items props)))
-               (set! id (dissoc props :layout :items :window-type :cell :stretch :tab-title ::stage))
+               (set! id (dissoc props :layout :items :current-value :window-type :cell :stretch :tab-title ::stage))
+               (when (contains? props :current-value) (select-value! id (:current-value props)))
                (when-not (::stage props)
                  (place! parent id (select-keys props [:cell :stretch :tab-title])))
                (reset! complete? true)

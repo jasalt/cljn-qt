@@ -354,6 +354,43 @@ namespace cljn_qt_ui_test {
              (and (not= popup child) (= 0 (ui/child-index (ui/root m) child)))))
     (ui/unmount! m)))
 
+(defn- item-data-tests []
+  (doseq [[cls prop signal] [[:QComboBox :current-index :current-index-changed]
+                             [:QListWidget :current-row :current-row-changed]]]
+    (let [a {:text "Same" :value :alpha}
+          b {:text "Same" :value [:beta 2] :roles {:tool-tip "Second" 300 42}}
+          id (qt/make cls {:items [a b] :current-value [:beta 2]})
+          events (atom [])
+          reordered [(assoc b :text "Renamed") a]]
+      (qt/on! id signal #(swap! events conj %))
+      (check [cls :initial-value] (= [:beta 2] (qt/current-data id)))
+      (check [cls :roles] (= ["Second" 42 :alpha nil]
+                             [(qt/current-data id :tool-tip) (qt/item-data id 1 300)
+                              (qt/item-data id 0) (qt/item-data id 999)]))
+      (check [cls :unchanged] (false? (qt/set-items! id [a b])))
+      (qt/set-items! id reordered)
+      (check [cls :stable] (= [0 [:beta 2] ["Renamed" "Same"]]
+                              [(qt/get id prop) (qt/current-data id) (qt/items id)]))
+      (check [cls :quiet] (empty? @events))
+      (check [cls :bad-role-is-atomic]
+             (and (rejects? #(qt/set-items! id [a (assoc b :roles {:user-role 0})]))
+                  (= [:beta 2] (qt/current-data id))))
+      (check [cls :role-only-change] (qt/set-items! id [(assoc b :text "Renamed" :roles {:tool-tip "Updated"}) a]))
+      (check [cls :removed-role] (nil? (qt/item-data id 0 300)))
+      (check [cls :select-value] (and (qt/select-value! id :alpha) (= :alpha (qt/current-data id))))
+      (check [cls :missing-value] (and (not (qt/select-value! id :missing)) (nil? (qt/current-data id))))
+      (qt/destroy! id)))
+  (let [entries (atom [{:text "x" :value :x} {:text "y" :value :y}])
+        m (ui/mount! nil (fn [] [:QComboBox {:items @entries :current-value :y :quiet #{:current-value}}]))
+        id (ui/root m) events (atom [])]
+    (qt/select-value! id :x)
+    (qt/on! id :current-index-changed #(swap! events conj %))
+    (swap! entries (fn [xs] (vec (reverse xs))))
+    (ui/render! m)
+    (check "controlled value reapplied after reorder" (= :y (qt/current-data id)))
+    (check "controlled value can be quiet" (empty? @events))
+    (ui/unmount! m)))
+
 (defn- lifetime-tests []
   (let [state (atom 0) views (atom 0)
         view (fn [] (swap! views inc) [:QLabel {:text (str @state)}])
@@ -714,6 +751,13 @@ namespace cljn_qt_ui_test {
           (shared-construction-tests)
           (container-tests)
           (owned-window-tests)
+          (try (item-data-tests)
+               (catch cpp/jank.runtime.object_ref e
+                 (swap! failures conj [:item-data (ex-message e)])
+                 (qt/stop!))
+               (catch cpp/std.exception e
+                 (swap! failures conj [:item-data (cpp/.what e)])
+                 (qt/stop!)))
           (creation-tests)
           (lifetime-tests)
           (subscription-tests)

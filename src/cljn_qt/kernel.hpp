@@ -749,44 +749,161 @@ namespace jqt
     else throw convert_error{ std::string{ "cljn-qt: items needs a QComboBox or QListWidget, not " } + o->metaObject()->className() };
     return conv::strings(out);
   }
-  // Replace the items with signals blocked. The current item stays when its
-  // text is still present, else the current index is kept, clamped to the new
-  // count. Returns false (touching nothing) when the items are unchanged.
+  struct item_widget
+  {
+    QComboBox *combo;
+    QListWidget *list;
+
+    explicit item_widget(QObject *o) : combo(qobject_cast<QComboBox *>(o)), list(qobject_cast<QListWidget *>(o))
+    {
+      if(!combo && !list)
+        throw convert_error{ std::string{ "cljn-qt: items needs a QComboBox or QListWidget, not " } + o->metaObject()->className() };
+    }
+    int count() const { return combo ? combo->count() : list->count(); }
+    int current() const { return combo ? combo->currentIndex() : list->currentRow(); }
+    QString text(int i) const { return combo ? combo->itemText(i) : list->item(i)->text(); }
+    QMap<int, QVariant> roles(int i) const
+    {
+      auto data = combo ? combo->model()->itemData(combo->model()->index(i, combo->modelColumn(), combo->rootModelIndex()))
+                        : list->model()->itemData(list->model()->index(i, 0));
+      data.remove(Qt::DisplayRole);
+      data.remove(Qt::EditRole);
+      return data;
+    }
+    QVariant data(int i, int role) const
+    {
+      if(i < 0 || i >= count()) return {};
+      return combo ? combo->itemData(i, role) : list->item(i)->data(role);
+    }
+  };
+
+  inline int item_role(object_ref role)
+  {
+    if(conv::is_int(role))
+    {
+      auto const n = jank::runtime::to_int(role);
+      if(n < 0 || n > std::numeric_limits<int>::max()) conv::fail("a non-negative Qt item role", role);
+      return static_cast<int>(n);
+    }
+    auto const e = QMetaEnum::fromType<Qt::ItemDataRole>();
+    if(role.get_type() == jank::runtime::object_type::keyword)
+    {
+      auto const key = jank::runtime::to_string(role);
+      // Qt's role names end in Role. Allow both :tool-tip and :tool-tip-role.
+      auto const name = conv::pascal(key.c_str() + 1);
+      bool ok{};
+      auto const n = e.keyToValue((name + "Role").c_str(), &ok);
+      if(ok) return n;
+    }
+    return conv::enum_value(e, role);
+  }
+  inline bool is_list_widget(long long id) { return qobject_cast<QListWidget *>(object(id)); }
+  inline object_ref item_data(long long id, long long index, object_ref role)
+  {
+    item_widget const w{ object(id) };
+    auto const r = item_role(role);
+    return index >= 0 && index < w.count() ? to_jank(w.data(static_cast<int>(index), r)) : jank_nil;
+  }
+  inline object_ref current_data(long long id, object_ref role)
+  {
+    item_widget const w{ object(id) };
+    return to_jank(w.data(w.current(), item_role(role)));
+  }
+  // Use ClojureNative equality, not QVariant's coercing comparison.
+  inline int find_item_value(long long id, object_ref value)
+  {
+    item_widget const w{ object(id) };
+    if(!value.is_nil())
+      for(int i = 0; i < w.count(); ++i)
+        if(jank::runtime::equal(value, to_jank(w.data(i, Qt::UserRole)))) return i;
+    return -1;
+  }
+
+  struct item_spec
+  {
+    QString text;
+    QMap<int, QVariant> roles;
+  };
+  inline item_spec read_item(object_ref item)
+  {
+    using namespace jank::runtime;
+    if(!is_map(item)) return { conv::to_qstring(item), {} };
+    item_spec out{ conv::to_qstring(get(item, conv::kw("text"))), {} };
+    auto const value = get(item, conv::kw("value"));
+    if(!value.is_nil()) out.roles.insert(Qt::UserRole, QVariant::fromValue(rooted_value{ value }));
+    auto const roles = get(item, conv::kw("roles"));
+    if(roles.is_nil()) return out;
+    conv::require_map(roles, "a map of Qt item roles");
+    for(auto it = seq(roles); it.is_some(); it = next(it))
+    {
+      auto const e = first(it);
+      auto const role = item_role(nth(e, make_box(0)));
+      if(role == Qt::DisplayRole || role == Qt::EditRole || role == Qt::UserRole)
+        throw convert_error{ "cljn-qt: use :text for display/edit roles and :value for Qt::UserRole" };
+      auto const data = to_variant(nth(e, make_box(1)));
+      if(data.isValid()) out.roles.insert(role, data);
+    }
+    return out;
+  }
+
   inline bool set_items(long long id, object_ref value)
   {
-    auto *o{ object(id) };
-    auto const next{ conv::to_qstringlist(value) };
-    auto const place{ [&](int old_index, QString const &old_text) {
-      auto const by_text{ old_index < 0 ? -1 : static_cast<int>(next.indexOf(old_text)) };
-      return by_text >= 0 ? by_text : std::min(old_index, static_cast<int>(next.size()) - 1);
-    } };
-    if(auto *c{ qobject_cast<QComboBox *>(o) })
+    using namespace jank::runtime;
+    auto *o = object(id);
+    item_widget const w{ o };
+    if(value.is_nil() || is_map(value) || !is_sequential(value)) conv::fail("a sequence of strings or item descriptors", value);
+    std::vector<item_spec> specs;
+    for(auto it = seq(value); it.is_some(); it = next(it)) specs.push_back(read_item(first(it)));
+    int const count = static_cast<int>(specs.size());
+    bool same = w.count() == count;
+    for(int i = 0; same && i < count; ++i)
+      same = w.text(i) == specs[i].text && w.roles(i) == specs[i].roles;
+    if(same) return false;
+
+    int const old = w.current();
+    int selected = std::min(old, count - 1);
+    auto const old_value = to_jank(w.data(old, Qt::UserRole));
+    if(old >= 0)
     {
-      QStringList now;
-      for(int i{}; i < c->count(); ++i) now.push_back(c->itemText(i));
-      if(now == next) return false;
-      QSignalBlocker const blocker{ c };
-      auto const i{ place(c->currentIndex(), c->currentText()) };
-      c->clear();
-      c->addItems(next);
-      c->setCurrentIndex(c->count() ? std::max(i, 0) : -1);
-      return true;
+      auto const label = w.combo ? w.combo->currentText() : w.text(old);
+      for(int i = 0; i < count; ++i)
+      {
+        bool const match = old_value.is_nil()
+          ? specs[i].text == label
+          : equal(old_value, to_jank(specs[i].roles.value(Qt::UserRole)));
+        if(match) { selected = i; break; }
+      }
     }
-    if(auto *l{ qobject_cast<QListWidget *>(o) })
+    QSignalBlocker const blocker{ o };
+    if(w.combo)
     {
-      QStringList now;
-      for(int i{}; i < l->count(); ++i) now.push_back(l->item(i)->text());
-      if(now == next) return false;
-      QSignalBlocker const blocker{ l };
-      QSignalBlocker const selection{ l->selectionModel() };
-      auto const row{ l->currentRow() };
-      auto const i{ place(row, row < 0 ? QString{} : l->item(row)->text()) };
-      l->clear();
-      l->addItems(next);
-      l->setCurrentRow(i);
-      return true;
+      w.combo->clear();
+      for(auto const &s : specs)
+      {
+        int const i = w.combo->count();
+        w.combo->addItem(s.text);
+        for(auto it = s.roles.cbegin(); it != s.roles.cend(); ++it) w.combo->setItemData(i, it.value(), it.key());
+      }
+      w.combo->setCurrentIndex(count ? std::max(selected, 0) : -1);
     }
-    throw convert_error{ std::string{ "cljn-qt: :items needs a QComboBox or QListWidget, not " } + o->metaObject()->className() };
+    else
+    {
+      QSignalBlocker const selection{ w.list->selectionModel() };
+      w.list->clear();
+      // Set data before insertion (a sorted list can move items on insertion).
+      QListWidgetItem *selected_item{};
+      for(int i = 0; i < count; ++i)
+      {
+        auto const &s = specs[i];
+        auto *item = new QListWidgetItem(s.text);
+        for(auto it = s.roles.cbegin(); it != s.roles.cend(); ++it) item->setData(it.key(), it.value());
+        w.list->addItem(item);
+        if(i == selected) selected_item = item;
+      }
+      if(selected_item) w.list->setCurrentItem(selected_item);
+      else w.list->setCurrentRow(-1);
+    }
+    return true;
   }
   inline bool block_signals(long long id, bool block) { return object(id)->blockSignals(block); }
 
