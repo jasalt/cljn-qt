@@ -29,13 +29,13 @@
          render! (fn [s]
                    (qt/set! (:remove ids) :enabled (some? (:selected s)))
                    (qt/set! (:info ids) :text (describe s))
-                   (when (not= (:day s) (qt/get (:day ids) :current-index))
-                     (qt/set! (:day ids) :current-index (:day s)))
+                   (when (not= (:day s) (qt/current-data (:day ids)))
+                     (qt/quietly (:day ids) #(qt/select-value! (:day ids) (:day s))))
                    (paint/update! canvas))]
-     (qt/set-items! (:day ids) v/day-names)
+     (qt/set-items! (:day ids) (vec (map-indexed (fn [i name] {:text name :value i}) v/day-names)))
      (qt/add! root canvas {:stretch 1})
      (add-watch state ::ui (fn [_ _ old new] (when (not= old new) (render! new))))
-     (qt/on! (:day ids) :current-index-changed #(when (<= 0 %) (send! [:day %])))
+     (qt/on! (:day ids) :current-index-changed (fn [_] (when-let [d (qt/current-data (:day ids))] (send! [:day d]))))
      (qt/on! (:remove ids) :clicked #(send! [:remove]))
      (qt/on-event! canvas :mouse-move (fn [{:keys [x y]}] (send! [:hover x y]) nil))
      (qt/on-event! canvas :mouse-button-press
