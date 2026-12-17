@@ -17,17 +17,20 @@
 (n/defnative QTableWidget)
 (n/defctor QTableWidget [int int QWidget*])
 
-(defn- put!
-  "Set the cell's text without emitting cellChanged, so a display update is
-   not read back as an edit. Writing through the model creates the item if
-   needed (Qt deletes items with the table)."
-  [table [col row] text]
+(defn- put-many!
+  "Set cells without emitting cellChanged. Bind the table/model once and
+   block signals for the whole update; Qt creates items through the model."
+  [table values]
   (n/with [t QTableWidget table]
     (let [m (cpp/.model t) was (cpp/.blockSignals t true)]
-      (cpp/.setData m (cpp/.index m (cpp/cast cpp/int row) (cpp/cast cpp/int col))
-                    (cpp/QVariant (cpp/cast cpp/QString (str text))) cpp/Qt.EditRole)
-      (cpp/.blockSignals t was)
+      (try
+        (doseq [[[col row] text] values]
+          (cpp/.setData m (cpp/.index m (cpp/cast cpp/int row) (cpp/cast cpp/int col))
+                        (cpp/QVariant (cpp/cast cpp/QString (str text))) cpp/Qt.EditRole))
+        (finally (cpp/.blockSignals t was)))
       nil)))
+
+(defn- put! [table cell text] (put-many! table [[cell text]]))
 
 (defn cell-text
   "What the table currently shows at [col row]."
@@ -42,14 +45,16 @@
         table (n/make QTableWidget (cpp/cast cpp/int cells/rows) (cpp/cast cpp/int cells/columns) win)
         sheet (atom (cells/load-cells cells/empty-sheet cells/example))
         editing (atom nil)
-        show-value! (fn [cell] (put! table cell (cells/display (cells/value @sheet cell))))]
+        show-value! (fn [cell] (put! table cell (cells/display (cells/value @sheet cell))))
+        show-values! (fn [cells]
+                       (put-many! table (mapv (fn [cell] [cell (cells/display (cells/value @sheet cell))]) cells)))]
     (qt/set! table :object-name "cells")
     (qt/add! win table {:stretch 1})
     (n/with [t QTableWidget table]
       (cpp/.setEditTriggers t cpp/QAbstractItemView.NoEditTriggers)
       (cpp/.setHorizontalHeaderLabels t (mapv cells/col-name (range cells/columns)))
       (cpp/.setVerticalHeaderLabels t (mapv str (range cells/rows))))
-    (qt/gui #(doseq [cell (keys (:values @sheet))] (show-value! cell)))
+    (show-values! (keys (:values @sheet)))
     (qt/on! table :cell-double-clicked
             (fn [row col]
               (let [cell [col row]]
@@ -63,7 +68,7 @@
                     result (edit @sheet cell (cell-text table cell))]
                 (reset! sheet (:sheet result))
                 (reset! editing nil)
-                (doseq [c (conj (:changed result) cell)] (show-value! c)))))
+                (show-values! (conj (:changed result) cell)))))
     (let [delegate (n/with [t QTableWidget table] (cpp/.itemDelegate t))]
       (qt/on! delegate :close-editor
               (fn [_] (when-let [cell @editing]
