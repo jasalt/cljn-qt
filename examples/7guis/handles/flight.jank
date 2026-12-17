@@ -11,7 +11,7 @@
         book (qt/make :QPushButton {:object-name "book" :text "Book"} win)
         message (qt/make :QLabel {:object-name "message" :word-wrap true} win)
         ;; The domain view of what the widgets currently show.
-        current (fn [] {:kind (get flight/kinds (qt/get kind :current-index) :one-way)
+        current (fn [] {:kind (or (qt/current-data kind) :one-way)
                         :start (qt/get start :text)
                         :return (qt/get return :text)})
         refresh! (fn []
@@ -21,7 +21,8 @@
                      (qt/set! return {:enabled return-enabled?
                                       :style-sheet (if return-valid? "" flight/invalid-style)})
                      (qt/set! book :enabled bookable?)))]
-    (qt/set-items! kind (mapv flight/kind-labels flight/kinds))
+    (qt/set-items! kind (mapv (fn [k] {:text (flight/kind-labels k) :value k}) flight/kinds))
+    (qt/select-value! kind (:kind flight/initial))
     (qt/on! kind :current-index-changed (fn [_] (refresh!)))
     (qt/on! start :text-changed (fn [_] (refresh!)))
     (qt/on! return :text-changed (fn [_] (refresh!)))

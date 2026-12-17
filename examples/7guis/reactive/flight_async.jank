@@ -54,14 +54,15 @@
                :style-sheet (if valid? "" flight/invalid-style)
                :on {:text-edited #(send! [:edit k %])}}])
 
-(defn view [state send!]
+(defn view [state send! kind-widget]
   (let [s @state
         {:keys [start-valid? return-enabled? return-valid? bookable?]} (flight/status s)]
     [:QWidget {:layout :vbox :window-title "Book Flight"}
      [:QComboBox {:id :kind :object-name "kind"
-                  :items (mapv flight/kind-labels flight/kinds)
+                  :items (mapv (fn [k] {:text (flight/kind-labels k) :value k}) flight/kinds)
+                  :current-value (:kind s)
                   :on {:current-index-changed
-                       (fn [i] (when-let [k (get flight/kinds i)]
+                       (fn [_] (when-let [k (qt/current-data @kind-widget)]
                                  (when (not= k (:kind @state)) (send! [:edit :kind k]))))}}]
      (date-field state send! :start true start-valid?)
      (date-field state send! :return return-enabled? return-valid?)
@@ -85,8 +86,10 @@
   ([runner session]
    (let [state (atom (assoc initial :session session))
          log (atom [])
+         kind-widget (atom nil)
          send! (fn [command] (swap! log conj command) (swap! state step command))
-         mount (ui/mount! nil #(view state send!) {:watch [state]})]
+         mount (ui/mount! nil #(view state send! kind-widget) {:watch [state]})]
+     (reset! kind-widget (:kind (ui/ids mount)))
      (fx/bind! runner (ui/root mount) state effects send!)
      (qt/show! (ui/root mount))
      {:mount mount :state state :send! send! :runner runner :log log :session session})))
