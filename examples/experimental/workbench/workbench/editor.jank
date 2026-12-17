@@ -296,9 +296,9 @@
             (fn [on?] (qt/set! (:landscape-box ids) :visible on?) (qt/set! (:pin ids) :visible on?) (render! @state)))
     (let [kinds [[:keys "same first changed keys"] [:final "final state differs"] [:any "any divergence"]]
           result (atom nil)]
-      (qt/set-items! (:shrink-kind ids) (mapv second kinds))
+      (qt/set-items! (:shrink-kind ids) (mapv (fn [[k label]] {:text label :value k}) kinds))
       (qt/on! (:shrink ids) :clicked
-              #(let [s @state kind (first (kinds (qt/get (:shrink-kind ids) :current-index)))
+              #(let [s @state kind (qt/current-data (:shrink-kind ids))
                      ctx {:saved (:saved s) :draft (:draft s) :origin (first (:before s)) :trace (:trace s)}
                      keep? (shrink/predicate kind ctx)]
                  (if-not (and (seq (:trace s)) (keep? (:trace s)))
