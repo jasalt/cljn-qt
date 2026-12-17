@@ -429,7 +429,7 @@
   ([parent child opts]
    (when (and (contains? opts :tab-title) (not (string? (:tab-title opts))))
      (throw (ex-info "cljn-qt: :tab-title must be a string" {:child child})))
-   (gui #(when-not (cpp/jqt.layout_add parent child (cpp/cast cpp/int (or (:stretch opts) 0))
+   (gui #(when-not (cpp/jqt.child_add parent child (cpp/cast cpp/int (or (:stretch opts) 0))
                                        (cpp/cast cpp/int (or (:row opts) 0))
                                        (cpp/cast cpp/int (or (:column opts) 0))
                                        (or (:tab-title opts) "") (or (::replacing opts) 0))
@@ -454,7 +454,7 @@
              ;; Non-widget children (e.g. timers) only need QObject ownership.
              (when (and parent (pos? parent))
                (cond
-                 (not container?) (cpp/jqt.layout_add parent id 0 0 0 "" 0)
+                 (not container?) (cpp/jqt.child_add parent id 0 0 0 "" 0)
                  (cpp/jqt.is_widget id) (add! parent id (select-keys props [:tab-title]))
                  :else (cpp/jqt.reparent id parent)))
              (reset! complete? true)

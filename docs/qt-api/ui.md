@@ -75,6 +75,22 @@ is applied after the pages exist and reapplied when page membership or order
 changes. Omit it to let Qt track the selected page. Native Qt signals can
 fire during structural updates.
 
+### Child placement for other reconcilers
+
+These work for layouts and containers alike, so a reconciler outside
+`mount!` doesn't need to know which kind a parent is:
+
+| Function | Meaning |
+|---|---|
+| `(ui/places-children? id)` | `id` has a layout or is a container |
+| `(ui/child-index parent child)` | position among placed children (layout order, page, tab or pane), or `-1` |
+| `(ui/move-child! parent child i)` | move to position `i`; `false` where order isn't positional (grid, scroll area) |
+| `(ui/remove-child! parent child)` | take out of the layout or slot, hide and delete in one step |
+
+`remove-child!` has no keep-alive variant. A splitter pane can only leave
+its splitter by losing its parent, so detaching without deleting would
+leave it as a stray top-level window.
+
 ## `mount!`: keep a tree in sync
 
 ```clojure

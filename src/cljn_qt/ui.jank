@@ -90,6 +90,40 @@
                              (cpp/cast cpp/int l) (cpp/cast cpp/int t)
                              (cpp/cast cpp/int r) (cpp/cast cpp/int b)))))
 
+;; --- Child placement, shared with other reconcilers (e.g. kmetia's hikap).
+;; A parent places children through its layout or, for QScrollArea,
+;; QStackedWidget, QTabWidget and QSplitter, through the container's slots.
+
+(defn places-children?
+  "True when id places child widgets: it has a layout or is a container."
+  [id]
+  (qt/gui #(boolean (cpp/jqt.places_children id))))
+
+(defn child-index
+  "Position of child among parent's placed children (layout order, page,
+   tab or pane index), or -1."
+  [parent child]
+  (qt/gui #(cpp/jqt.child_index parent child)))
+
+(defn move-child!
+  "Move an already placed child to position i. opts :stretch applies in box
+   and flow layouts. False when parent can't order children (grid, scroll
+   area, no layout)."
+  ([parent child i] (move-child! parent child i {}))
+  ([parent child i opts]
+   (qt/gui #(boolean (cpp/jqt.child_move parent child (cpp/cast cpp/int i)
+                                         (cpp/cast cpp/int (or (:stretch opts) 0)))))))
+
+(defn remove-child!
+  "Take child out of parent's layout or container slot, hide it and delete
+   it, in one step (deferred like qt/destroy!; immediate after run!
+   returns). Removing without deleting is not offered, so a removed widget
+   is never left as a stray top-level. parent may be 0 or already dead."
+  [parent child]
+  (qt/gui #(do (cpp/jqt.child_remove parent child)
+               (when-not (qt/running?) (cpp/jqt.drain_deletes))))
+  nil)
+
 (defn attach!
   "Put child into a layout or container according to its props."
   [parent child props]
@@ -112,7 +146,7 @@
         (if (and (cpp/jqt.is_widget id) (cpp/jqt.container parent))
           (attach! parent id props)
           (do (cpp/jqt.reparent id parent)
-              (when (and (cpp/jqt.is_widget id) (cpp/jqt.has_layout parent)) (attach! parent id props)))))
+              (when (and (cpp/jqt.is_widget id) (cpp/jqt.places_children parent)) (attach! parent id props)))))
       ;; Items first, so :current-index in the same props has rows to pick.
       (when (contains? props :items) (qt/set-items! id (:items props)))
       (qt/set! id (qt-props props))
@@ -238,16 +272,15 @@
         kept (set new-keys)]
     (doseq [[k old] old-by-key :when (not (kept k))]
       (swap! stats update :destroyed inc)
-      ;; Out of the layout now; deletion is deferred.
-      (cpp/jqt.layout_remove id (:id old))
-      (qt/destroy! (:id old)))
+      ;; Out of the layout or slot now; deletion is deferred.
+      (remove-child! id (:id old)))
     ;; Layout order follows the description. Same keys in the same order
     ;; means nothing moved, so skip asking Qt.
-    (when (and (not= old-keys new-keys) (cpp/jqt.has_layout id))
+    (when (and (not= old-keys new-keys) (cpp/jqt.places_children id))
       (doseq [[i child] (map-indexed vector result)
               :let [cid (:id child) props (:props child)]
-              :when (and (or (nil? (:cell props)) (cpp/jqt.container id)) (not= i (cpp/jqt.layout_index id cid)))]
-        (when (cpp/jqt.layout_insert id cid (cpp/cast cpp/int i) (cpp/cast cpp/int (or (:stretch props) 0)))
+              :when (and (or (nil? (:cell props)) (cpp/jqt.container id)) (not= i (cpp/jqt.child_index id cid)))]
+        (when (cpp/jqt.child_move id cid (cpp/cast cpp/int i) (cpp/cast cpp/int (or (:stretch props) 0)))
           (swap! stats update :moved inc))))
     result))
 
@@ -314,14 +347,12 @@
          replaced?
          (let [parent (:parent m)
                tree (create-tree! new parent (:id old))]
-           (when (and (pos? parent) (cpp/jqt.container parent))
-             (cpp/jqt.layout_remove parent (:id old)))
            (when (and (zero? (:parent m))
                       (contains? (:props (qt/describe (:id old))) :visible)
                       (qt/get (:id old) :visible)
                       (contains? (:props (qt/describe (:id tree))) :visible))
              (qt/show! (:id tree)))
-           (qt/destroy! (:id old))
+           (remove-child! parent (:id old))
            (reset! (:tree m) tree)
            (reset! (:dirty m) false))
          new
@@ -348,8 +379,5 @@
   (doseq [a (:watch m)] (remove-watch a [::mount m]))
   (qt/gui #(when-let [t @(:tree m)]
              (reset! (:tree m) nil)
-             (when (and (qt/alive? (:id t)) (pos? (:parent m)) (qt/alive? (:parent m))
-                        (cpp/jqt.container (:parent m)))
-               (cpp/jqt.layout_remove (:parent m) (:id t)))
-             (qt/destroy! (:id t))))
+             (remove-child! (:parent m) (:id t))))
   nil)

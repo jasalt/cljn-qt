@@ -979,8 +979,10 @@ namespace jqt
     if(auto *tabs = qobject_cast<QTabWidget *>(object(parent)))
       tabs->setTabText(tabs->indexOf(widget(child)), qstr(title));
   }
-  inline bool layout_add(long long parent, long long child, int stretch, int row, int col,
-                         char const *title, long long replacing)
+  // Child placement: a layout or a container's own slots (scroll content,
+  // stack and tab pages, splitter panes). Public through cljn-qt.ui.
+  inline bool child_add(long long parent, long long child, int stretch, int row, int col,
+                        char const *title, long long replacing)
   {
     auto *p{ qobject_cast<QWidget *>(object(parent)) };
     auto *w{ qobject_cast<QWidget *>(object(child)) };
@@ -1032,7 +1034,7 @@ namespace jqt
     }
     else o->setParent(p);
   }
-  inline bool has_layout(long long id)
+  inline bool places_children(long long id)
   {
     auto *w{ qobject_cast<QWidget *>(object(id)) };
     return w && (w->layout() || container(id));
@@ -1048,7 +1050,7 @@ namespace jqt
     return true;
   }
   // Logical child index, not the index of a container's internal widgets.
-  inline int layout_index(long long parent, long long child)
+  inline int child_index(long long parent, long long child)
   {
     auto *p{ qobject_cast<QWidget *>(object(parent)) };
     auto *w{ qobject_cast<QWidget *>(object(child)) };
@@ -1071,7 +1073,7 @@ namespace jqt
     }
   }
   // Move an existing child without losing the current page or tab metadata.
-  inline bool layout_insert(long long parent, long long child, int index, int stretch)
+  inline bool child_move(long long parent, long long child, int index, int stretch)
   {
     auto *p{ qobject_cast<QWidget *>(object(parent)) };
     auto *w{ qobject_cast<QWidget *>(object(child)) };
@@ -1101,12 +1103,22 @@ namespace jqt
     else return false;
     return true;
   }
-  // Take child out of parent's layout and hide it, ahead of deleteLater.
-  inline void layout_remove(long long parent, long long child)
+  /* Take child out of its layout or container slot, hide it and schedule its
+   * deletion, in one step. Detaching without deleting is not offered: a
+   * splitter pane can only leave by losing its parent, and a scroll area's
+   * content by takeWidget, so a separate delete would leave a window where
+   * the widget is an orphaned top-level. */
+  inline void child_remove(long long parent, long long child)
   {
-    auto *p{ qobject_cast<QWidget *>(object(parent)) };
-    auto *w{ qobject_cast<QWidget *>(object(child)) };
-    if(!w) return;
+    if(!alive(child)) return;
+    auto *o{ object(child) };
+    auto *p{ alive(parent) ? qobject_cast<QWidget *>(object(parent)) : nullptr };
+    auto *w{ qobject_cast<QWidget *>(o) };
+    if(!w)
+    {
+      o->deleteLater();
+      return;
+    }
     if(auto *area = qobject_cast<QScrollArea *>(p))
     {
       if(area->widget() == w) area->takeWidget();
@@ -1116,6 +1128,7 @@ namespace jqt
     else if(qobject_cast<QSplitter *>(p)) w->setParent(nullptr);
     else if(p && p->layout()) p->layout()->removeWidget(w);
     w->hide();
+    w->deleteLater();
   }
   inline void layout_config(long long id, int spacing, int left, int top, int right, int bottom)
   {

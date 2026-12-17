@@ -55,10 +55,10 @@
     (check "build parent" (= 5 (count (filter #(not= "QVBoxLayout" (:class (qt/info %))) (qt/children root)))))
     (t/click! (:b1 ids))
     (check "build :on" (= 1 @clicks))
-    (check "build layout order" (= [0 1 2 3 4] (mapv #(cpp/jqt.layout_index root %)
+    (check "build layout order" (= [0 1 2 3 4] (mapv #(ui/child-index root %)
                                                   (concat [(:label ids)] (map ids [:b0 :b1 :b2])
                                                           [(:grid ids)]))))
-    (check "build grid cell" (<= 0 (cpp/jqt.layout_index (:grid ids) (:cell ids))))
+    (check "build grid cell" (<= 0 (ui/child-index (:grid ids) (:cell ids))))
     (qt/destroy! root))
   ;; Errors: nothing created stays alive.
   (let [before (top-levels)]
@@ -129,7 +129,7 @@
         m (ui/mount! nil (fn [] [:QScrollArea @child])) area (ui/root m)]
     (reset! child [:QLabel {:id :content}])
     (ui/render! m)
-    (check "nested scroll replacement" (= 0 (cpp/jqt.layout_index area (:content (ui/ids m)))))
+    (check "nested scroll replacement" (= 0 (ui/child-index area (:content (ui/ids m)))))
     (reset! child nil)
     (ui/render! m)
     (check "nested scroll removal" (n/with [a QScrollArea area] (not (cpp/cast cpp/bool (cpp/.widget a)))))
@@ -155,8 +155,27 @@
     (check "replacement preserves tab position and selection"
            (and (= ["First" "Replacement" "Last"] (titles)) (= 1 (qt/get tabs :current-index))))
     (ui/unmount! m)
-    (check "remaining tabs" (= [0 1] (mapv #(cpp/jqt.layout_index tabs %) [page last-page])))
+    (check "remaining tabs" (= [0 1] (mapv #(ui/child-index tabs %) [page last-page])))
     (qt/destroy! tabs))
+  ;; remove-child! detaches and deletes in one step, so a splitter pane
+  ;; (which can only leave by losing its parent) is never a stray top-level.
+  (let [split (qt/make :QSplitter)
+        a (qt/make :QLabel {} split) b (qt/make :QLabel {} split)
+        timer (qt/make :QTimer {} split)
+        before (top-levels)]
+    (check "splitter places children" (and (ui/places-children? split)
+                                            (not (ui/places-children? a))))
+    (check "move-child! reorders panes" (and (ui/move-child! split b 0)
+                                             (= [0 1] (mapv #(ui/child-index split %) [b a]))))
+    (ui/remove-child! split a)
+    (check "removed pane leaves the splitter" (= -1 (ui/child-index split a)))
+    (check "removed pane is not a top-level" (= before (top-levels)))
+    (check "removed pane deleted" (not (qt/alive? a)))
+    (ui/remove-child! split timer)
+    (check "remove-child! deletes non-widgets" (do (top-levels) (not (qt/alive? timer))))
+    (ui/remove-child! split a)
+    (check "remove-child! of a dead child is a no-op" (= 0 (ui/child-index split b)))
+    (qt/destroy! split))
   (doseq [cls [:QStackedWidget :QTabWidget :QSplitter]]
     (let [pages (atom [:a :b :c]) title (atom "B")
           m (ui/mount! nil (fn [] [cls (if (= cls :QSplitter) {} {:current-index 1})
@@ -169,12 +188,12 @@
       (reset! title "Updated")
       (ui/render! m)
       (check [cls :identity] (= (:b ids) (:b (ui/ids m))))
-      (check [cls :order] (= [0 1 2] (mapv #(cpp/jqt.layout_index root ((ui/ids m) %)) @pages)))
+      (check [cls :order] (= [0 1 2] (mapv #(ui/child-index root ((ui/ids m) %)) @pages)))
       (when (= cls :QTabWidget)
         (check "tab title" (= "Updated" (n/with [t QTabWidget root] (cpp/jqt.conv.string (cpp/.tabText t 0))))))
       (reset! pages [:d :b :c])
       (ui/render! m)
-      (check [cls :move] (= [1 2] (mapv #(cpp/jqt.layout_index root (ids %)) [:b :c])))
+      (check [cls :move] (= [1 2] (mapv #(ui/child-index root (ids %)) [:b :c])))
       (when-not (= cls :QSplitter)
         (check [cls :controlled-index] (= 1 (qt/get root :current-index))))
       (ui/unmount! m))))
@@ -232,8 +251,8 @@
         {:keys [a b]} (ui/ids box) bare-root (ui/root bare)]
     (reset! cell [1 0])
     (ui/render! box)
-    (check "box :cell keeps order" (= [0 1] [(cpp/jqt.layout_index (ui/root box) a)
-                                             (cpp/jqt.layout_index (ui/root box) b)]))
+    (check "box :cell keeps order" (= [0 1] [(ui/child-index (ui/root box) a)
+                                             (ui/child-index (ui/root box) b)]))
     (check "layoutless :cell render" (not (rejects? #(ui/render! bare))))
     (check "layoutless :cell keeps root" (= bare-root (ui/root bare)))
     (ui/unmount! box) (ui/unmount! bare))
@@ -278,13 +297,13 @@
     (ui/render! m)
     (let [ids2 (ui/ids m) root (ui/root m)]
       (check "keyed identity" (= b (:b ids2)))
-      (check "keyed order" (= [2 3 4] (mapv #(cpp/jqt.layout_index root (ids2 %)) [:c :a :b])))
+      (check "keyed order" (= [2 3 4] (mapv #(ui/child-index root (ids2 %)) [:c :a :b])))
       (check "no creates on reorder" (= 0 (:created (ui/stats m)))))
     ;; Removal and insertion.
     (swap! state assoc :items ["c" "d"])
     (ui/render! m)
     (check "removed id not retained" (not (contains? (ui/ids m) :b)))
-    (check "removed from layout" (= -1 (cpp/jqt.layout_index (ui/root m) b)))
+    (check "removed from layout" (= -1 (ui/child-index (ui/root m) b)))
     (qt/later! 0 (fn [] (check "removed" (not (qt/alive? b)))))
     (check "created" (= 1 (:created (ui/stats m))))
     ;; Omitted = leave as is; nil = reset.
@@ -366,7 +385,7 @@
     (ui/render! m)
     (t/settle!)
     (check "flow updates stretch after reorder" (= [145 145 100] (mapv #(:width (qt/get (ids %) :size)) @order)))
-    (check "flow reconciles keyed order" (= [0 1 2] (mapv #(cpp/jqt.layout_index root (ids %)) [:c :a :b])))
+    (check "flow reconciles keyed order" (= [0 1 2] (mapv #(ui/child-index root (ids %)) [:c :a :b])))
     (ui/unmount! m))
   (let [{:keys [ids]} (ui/build [:QWidget {:layout [:flow {:spacing 0 :margins 0}] :id :root}
                                  [:QLabel {:text "aaaa" :minimum-width 100 :maximum-width 100 :id :a}]
