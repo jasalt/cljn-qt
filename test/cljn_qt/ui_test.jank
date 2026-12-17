@@ -439,6 +439,45 @@ namespace cljn_qt_ui_test {
     (check "omitted prop left" (= "tip" (qt/get (:title (ui/ids m)) :tool-tip)))
     m))
 
+(defn- quiet-tests []
+  (check "quiet must be a set of property keywords"
+         (every? (fn [q] (rejects? #(ui/build [:QSlider {:quiet q}]))) [true [:value] #{1}]))
+  (let [seen (atom []) external (atom [])
+        slider (fn [v quiet] [:QSlider {:value v :quiet quiet
+                                        :on {:value-changed #(swap! seen conj [v %])}}])
+        node (atom (slider 1 #{}))
+        m (ui/mount! nil #(deref node)) id (ui/root m)]
+    (qt/on! id :value-changed ::external #(swap! external conj %))
+    (reset! node (slider 2 #{}))
+    (ui/render! m)
+    (check "ordinary write reaches new closure" (= [[2 2]] @seen))
+    (reset! node (slider 3 #{:value}))
+    (ui/render! m)
+    (check "quiet sync writes without signaling" (and (= 3 (qt/get id :value)) (= [[2 2]] @seen) (= [2] @external)))
+    (qt/set! id :value 4)
+    (t/drag! id 5)
+    (check "imperative and user input still signal" (= [[2 2] [3 4] [3 5]] @seen))
+    (reset! node [:QSlider {:value 6}])
+    (ui/render! m)
+    (check "removed handler misses write, external handler survives"
+           (and (= 3 (count @seen)) (= [2 4 5 6] @external)))
+    (ui/unmount! m))
+  (let [seen (atom []) props (atom {:minimum 0 :value 2})
+        m (ui/mount! nil (fn [] [:QSpinBox (assoc @props :quiet #{:value}
+                                                  :on {:value-changed #(swap! seen conj %)})]))]
+    (reset! props {:minimum 5 :value 7})
+    (ui/render! m)
+    (check "mixed writes keep key order and only silence value" (and (= [5] @seen) (= 7 (qt/get (ui/root m) :value))))
+    (ui/unmount! m))
+  (let [seen (atom []) index (atom 0)
+        m (ui/mount! nil (fn [] [:QTabWidget {:current-index @index :quiet #{:current-index}
+                                              :on {:current-changed #(swap! seen conj %)}}
+                                 [:QWidget] [:QWidget]]))]
+    (reset! index 1)
+    (ui/render! m)
+    (check "deferred page index write respects quiet" (and (= 1 (qt/get (ui/root m) :current-index)) (empty? @seen)))
+    (ui/unmount! m)))
+
 (defn- handler-tests [next]
   (let [n (atom 0) seen (atom [])
         m (ui/mount! nil (fn [] [:QPushButton {:text "x" :on {:clicked (let [k @n] (fn [] (swap! seen conj k)))}}]))
@@ -576,6 +615,7 @@ namespace cljn_qt_ui_test {
           (creation-tests)
           (lifetime-tests)
           (selector-tests)
+          (quiet-tests)
           (let [m (mount-tests)]
             (handler-tests
               (fn [] (controlled-input-tests

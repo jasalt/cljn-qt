@@ -31,6 +31,7 @@ function. The design and its rules are in the
 | `:key` | identity among siblings, for `mount!` |
 | `:layout` | `:vbox`, `:hbox`, `:grid`, `:flow`, or `[kind {:spacing n :margins n-or-[l t r b]}]` |
 | `:on` | `{signal handler}`, connected with `qt/on!`. A keyword picks the overload with the fewest arguments (`:clicked` gets none); a signature string picks one exactly (`"clicked(bool)"` gets the checked state) |
+| `:quiet` | set of property keywords to write with signals blocked during reconciliation, e.g. `#{:value}` |
 | `:on-create` | `(fn [id] ...)` for one-time setup of a new widget in `build` or `mount!` |
 | `:cell` | `[row col]` or `[row col rows cols]` in a parent grid |
 | `:stretch` | stretch factor in a parent box layout or flow row |
@@ -49,6 +50,24 @@ Props may be omitted (`[:QLabel]`). Children can be seqs (`(for …)`) and
 
 A bad class, property, value or node shape throws. Everything already created
 for that build is destroyed first.
+
+## Controlled widgets
+
+```clojure
+[:QSpinBox {:minimum 30 :maximum 300 :value bpm
+            :quiet #{:value}
+            :on {:value-changed set-bpm!}}]
+```
+
+When `bpm` changes, the render updates the spin box without calling
+`set-bpm!` again. User edits and explicit `qt/set!` calls still signal.
+By default, property changes emit signals as usual.
+
+`:quiet` lists **properties**, not signals. Each listed write blocks all
+signals from that widget, including those connected with `qt/on!`, only for
+that write. Other writes keep their usual order and behavior. For example,
+changing `:minimum` can clamp the value and signal even with `:quiet #{:value}`;
+include `:minimum` in the set to silence that write too.
 
 ## One-time setup
 
@@ -174,7 +193,9 @@ leave it as a stray top-level window.
   recreating them. Keys must be unique among siblings (a duplicate throws), so
   use a stable id rather than display text.
 - An omitted prop is left as it is; `nil` resets it to Qt's default.
-- Changed `:on` handlers replace previous handlers, never stack. A fresh
+- Reconciliation removes stale `:on` handlers and installs new ones before
+  writing that widget's properties, so synchronous signals reach the new
+  handlers. Changed handlers replace previous handlers, never stack. A fresh
   closure makes its branch unequal even when other props are unchanged.
   Handlers added with `qt/on!` under your own keys are left alone.
 - A throwing view goes to `qt/on-error` with `:phase :render`, and the tree

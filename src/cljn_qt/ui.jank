@@ -15,6 +15,7 @@
    :layout   :vbox :hbox :grid :flow, or [:grid {:spacing n :margins [l t r b]}]
    :on       {signal handler}: qt/on!; signal is a keyword or a signature
              string such as \"clicked(bool)\"
+   :quiet    set of property keywords to write with signals blocked on reconciliation
    :on-create  (fn [id] ...) run once after the new widget is attached
    :cell     [row column] or [row column row-span column-span] in a grid
    :tab-title  label on a QTabWidget page
@@ -26,7 +27,7 @@
   (:require [cljn-qt.core :as qt])
   (:include "cljn_qt/kernel.hpp"))
 
-(def ^:private reserved #{:id :key :layout :on :on-create :cell :stretch :items :tab-title})
+(def ^:private reserved #{:id :key :layout :on :on-create :quiet :cell :stretch :items :tab-title})
 
 (defn- fail! [message data] (throw (ex-info (str "cljn-qt.ui: " message) data)))
 
@@ -45,6 +46,9 @@
     (when-let [on (:on props)]
       (when-not (and (map? on) (every? #(or (keyword? %) (string? %)) (keys on)) (every? ifn? (vals on)))
         (fail! ":on must map signal keywords or signatures to functions" {:class cls :on on})))
+    (when (and (contains? props :quiet)
+               (not (and (set? (:quiet props)) (every? keyword? (:quiet props)))))
+      (fail! ":quiet must be a set of property keywords" {:class cls :quiet (:quiet props)}))
     (when (and (contains? props :on-create) (not (ifn? (:on-create props))))
       (fail! ":on-create must be callable" {:class cls}))
     (when-let [cell (:cell props)]
@@ -229,24 +233,32 @@
                    (qt/add! parent replacing)))
              (qt/destroy! id))))))))
 
+(defn- sync-props! [id props quiet]
+  (if (seq quiet)
+    ;; Preserve qt/set! key order even when only some writes are quiet.
+    (doseq [[k v] (sort-by (comp str key) props)]
+      (if (contains? quiet k) (qt/set-quiet! id k v) (qt/set! id k v)))
+    (qt/set! id props)))
+
 (defn- update-props-changed! [id old new]
   (let [old-qt (qt-props old) new-qt (qt-props new)
         changed (into {} (remove (fn [[k v]] (and (contains? old-qt k) (= v (get old-qt k))))) new-qt)]
+    ;; Writes may signal synchronously. Remove stale handlers first, even
+    ;; when a new signature names the same signal under a different key.
+    (when (not= (:on old) (:on new))
+      (doseq [signal (keys (:on old)) :when (not (contains? (:on new) signal))]
+        (qt/off! id signal ::on))
+      (doseq [[signal f] (:on new)] (qt/on! id signal ::on f)))
     ;; Like other props: compared with the previous description, and left
     ;; alone when omitted. set-items! also skips texts Qt already shows.
     (when (and (contains? new :items) (not= (:items old) (:items new)))
       (qt/set-items! id (:items new)))
     ;; Omitted props are left as they are; nil resets (qt/set! semantics).
-    (when (seq changed) (qt/set! id changed))
+    (when (seq changed) (sync-props! id changed (:quiet new)))
     (when (not= (:layout old) (:layout new))
       (when (not= (layout-kind (:layout old)) (layout-kind (:layout new)))
         (fail! "a node's layout kind can't change; give it a new :key" {:id id :old (:layout old) :new (:layout new)}))
-      (configure-layout! id (:layout new)))
-    ;; Handlers live under ::on, so renders replace them instead of
-    ;; stacking, and handlers added with qt/on! elsewhere are untouched.
-    (doseq [[signal f] (:on new)] (qt/on! id signal ::on f))
-    (doseq [signal (keys (:on old)) :when (not (contains? (:on new) signal))]
-      (qt/off! id signal ::on))))
+      (configure-layout! id (:layout new)))))
 
 (defn- update-props! [id old new]
   (when-not (= old new)
@@ -310,7 +322,7 @@
       (when (and controlled?
                  (or (not= (:current-index prev) (:current-index props))
                      (not= (mapv :id (:children old)) (mapv :id children))))
-        (qt/set! id :current-index (:current-index props)))
+        (sync-props! id (select-keys props [:current-index]) (:quiet props)))
       (rendered new id children))))
 
 ;; --- Mount lifetime.
