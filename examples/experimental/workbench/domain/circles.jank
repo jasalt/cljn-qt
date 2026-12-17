@@ -233,13 +233,19 @@
 
 (def circle-segments 48)
 
+(def ^:private unit-outline
+  (let [step (/ (* 2.0 3.141592653589793) circle-segments)]
+    (mapv (fn [i]
+            (let [angle (cpp/cast cpp/double (* i step))]
+              [(cpp/std.cos angle) (cpp/std.sin angle)]))
+          (range (inc circle-segments)))))
+
 (defn outline
   "Closed polyline approximating a circle: [[x y] ...].
    cljn-qt.paint has polylines only, no ellipse or fill command."
   [{:keys [x y d]}]
-  (let [r (/ d 2.0) step (/ (* 2.0 3.141592653589793) circle-segments)]
-    (mapv (fn [i] [(+ x (* r (cpp/std.cos (* i step)))) (+ y (* r (cpp/std.sin (* i step))))])
-          (range (inc circle-segments)))))
+  (let [r (/ d 2.0)]
+    (mapv (fn [[dx dy]] [(+ x (* r dx)) (+ y (* r dy))]) unit-outline)))
 
 (defn draw-commands
   "Paint commands for history h. The selected circle is filled gray by a
