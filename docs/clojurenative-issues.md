@@ -193,6 +193,33 @@ Renaming either binding compiles. The common form is nested
 `(dotimes [_ 2] (dotimes [_ 3] (str "g")))` fails the same way, at
 `core.jank:2709`.
 
+## 8. `remove-watch` or `add-watch` inside a watch deadlocks
+
+**Status:** not verified. The full draft, with Qt-free repros and the cause,
+is in Time Tracker:
+[`docs/upstream-issues/2026-12-14-jank-remove-watch-in-watch`](../../jank-time-tracker/docs/upstream-issues/2026-12-14-jank-remove-watch-in-watch/README.md).
+It predates the rename, so it still says jank and `jank-lang/jank`.
+
+```clojure
+(ns i)
+(defn -main [& _]
+  (let [a (atom 0)]
+    (add-watch a :once (fn [k r _ _] (remove-watch r k) (println "removed")))
+    (swap! a inc)
+    (println "done")))
+```
+
+Actual: hangs with no output. Expected: `removed`, then `done`.
+`notify_watches` in `atom.cpp` holds the watches read lock while calling
+each watch, and `remove_watch`/`add_watch` wait for the write lock on the
+same thread. The code is unchanged in the checkout at `48fe7cb`.
+
+**Where it bites.** `ui/mount!` ends a mount when its root, parent or
+`:owner` is destroyed, and that can happen inside a watch on one of the
+mount's atoms. **Workaround:** while the event loop runs, the mount removes
+its watches on the next turn through `qt/later!`. Call `ui/unmount!` from
+such a watch the same way.
+
 ## Already reported
 
 - Integer arithmetic wraps silently: `(+ 2147483647 1)` is `-2147483648`.
