@@ -31,6 +31,8 @@ values, replaceable handlers and synchronous GUI-thread calls.
 
 `(make cls props parent)` parents a child and adds it to the parent's layout. `:layout` accepts `:vbox`, `:hbox`, `:grid`, or `:flow` (a wrapping row). `add!` accepts `{:stretch n}` or `{:row r :column c}`.
 
+For `QStackedWidget`, `QTabWidget` and `QSplitter`, `make` and `add!` append a page or pane instead. Supply a tab label with `(make :QWidget {:tab-title "Tasks"} tabs)` or `(add! tabs page {:tab-title "Tasks"})`. Set `:current-index` after adding pages. A `QScrollArea` takes one content widget; adding a different widget while occupied throws. Non-widget objects such as timers still use ordinary parent ownership with `make`.
+
 A keyword signal selects the overload with fewest arguments, so `:clicked` selects `clicked()`. Use an exact signature such as `"clicked(bool)"` to select another overload. Handlers receive signal arguments positionally.
 
 `destroy!` defers deletion to the event loop; once the loop has stopped it deletes immediately.

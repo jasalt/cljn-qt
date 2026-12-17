@@ -84,6 +84,101 @@
      (for [item items]
        [:QLabel {:key item :text item :id (keyword item)}])]))
 
+(defn- container-tests []
+  (check "scroll rejects multiple children"
+         (rejects? #(ui/build [:QScrollArea [:QLabel] [:QLabel]])))
+  (let [area (qt/make :QScrollArea {:widget-resizable true})
+        content (fn [] (n/with [a QScrollArea area]
+                               (when (cpp/cast cpp/bool (cpp/.widget a)) (cpp/jqt.id_of (cpp/.widget a)))))
+        tree (atom [:QLabel {:text "initial"}])
+        m (ui/mount! area #(deref tree)) old (ui/root m)]
+    (check "scroll owns mount" (= old (content)))
+    (check "second content rejected" (rejects? #(qt/make :QLabel {} area)))
+    (reset! tree [:QWidget [:NoSuchClass]])
+    (check "failed replacement leaves content" (and (rejects? #(ui/render! m)) (= old (content))))
+    (reset! tree [:QWidget {:layout :vbox} [:QLabel]])
+    (ui/render! m)
+    (check "scroll replacement" (and (not= old (content)) (= (ui/root m) (content))))
+    (let [before (ui/root m)]
+      (reset! tree [:QWidget {:layout :vbox} [:QLabel] [:NoSuchClass]])
+      (check "partial render fails" (rejects? #(ui/render! m)))
+      (reset! tree [:QWidget {:layout :vbox} [:QLabel]])
+      (ui/render! m)
+      (check "scroll recovery" (and (not= before (content)) (= (ui/root m) (content)))))
+    (ui/unmount! m)
+    (check "unmount clears scroll immediately" (nil? (content)))
+    (check "imperative content" (= (qt/make :QLabel {} area) (content)))
+    (qt/destroy! area)
+    (qt/later! 0 #(check "old content destroyed" (not (qt/alive? old)))))
+  ;; takeWidget leaves the old content parentless. The scroll area's own
+  ;; removal pass must delete it before a later sibling can fail, or the
+  ;; old root's destruction would no longer reach it.
+  (let [k (atom :a) bad (atom false)
+        m (ui/mount! nil (fn [] [:QWidget {:layout :vbox}
+                                  [:QScrollArea [:QLabel {:key @k :id :label}]]
+                                  (when @bad [:NoSuchClass])]))
+        old (:label (ui/ids m))]
+    (reset! k :b) (reset! bad true)
+    (check "failed sibling after scroll swap" (rejects? #(ui/render! m)))
+    (reset! bad false)
+    (ui/render! m)
+    (top-levels)
+    (check "taken scroll content destroyed on recovery" (not (qt/alive? old)))
+    (ui/unmount! m))
+  (let [child (atom [:QWidget {:id :content}])
+        m (ui/mount! nil (fn [] [:QScrollArea @child])) area (ui/root m)]
+    (reset! child [:QLabel {:id :content}])
+    (ui/render! m)
+    (check "nested scroll replacement" (= 0 (cpp/jqt.layout_index area (:content (ui/ids m)))))
+    (reset! child nil)
+    (ui/render! m)
+    (check "nested scroll removal" (n/with [a QScrollArea area] (not (cpp/cast cpp/bool (cpp/.widget a)))))
+    (ui/unmount! m))
+  (let [tabs (qt/make :QTabWidget)
+        timer (qt/make :QTimer {} tabs)
+        page (qt/make :QLabel {:tab-title "First"} tabs)
+        view (atom [:QLabel {:tab-title "Middle"}])
+        m (ui/mount! tabs #(deref view))
+        last-page (qt/add! tabs (qt/make :QLabel) {:tab-title "Last"})
+        titles (fn [] (n/with [t QTabWidget tabs]
+                        [(cpp/jqt.conv.string (cpp/.tabText t 0))
+                         (cpp/jqt.conv.string (cpp/.tabText t 1))
+                         (cpp/jqt.conv.string (cpp/.tabText t 2))]))]
+    (check "container owns timer" (= tabs (:parent (qt/info timer))))
+    (check "imperative tabs" (= ["First" "Middle" "Last"] (titles)))
+    (reset! view [:QLabel {:tab-title "Renamed"}])
+    (ui/render! m)
+    (check "mounted tab title" (= "Renamed" (second (titles))))
+    (qt/set! tabs :current-index 1)
+    (reset! view [:QLineEdit {:tab-title "Replacement"}])
+    (ui/render! m)
+    (check "replacement preserves tab position and selection"
+           (and (= ["First" "Replacement" "Last"] (titles)) (= 1 (qt/get tabs :current-index))))
+    (ui/unmount! m)
+    (check "remaining tabs" (= [0 1] (mapv #(cpp/jqt.layout_index tabs %) [page last-page])))
+    (qt/destroy! tabs))
+  (doseq [cls [:QStackedWidget :QTabWidget :QSplitter]]
+    (let [pages (atom [:a :b :c]) title (atom "B")
+          m (ui/mount! nil (fn [] [cls (if (= cls :QSplitter) {} {:current-index 1})
+                                   (for [k @pages]
+                                     [:QLineEdit {:id k :key k :tab-title (if (= k :b) @title (name k))}])]))
+          root (ui/root m) ids (ui/ids m)]
+      (when-not (= cls :QSplitter)
+        (check [cls :initial-index] (= 1 (qt/get root :current-index))))
+      (reset! pages [:b :c :d])
+      (reset! title "Updated")
+      (ui/render! m)
+      (check [cls :identity] (= (:b ids) (:b (ui/ids m))))
+      (check [cls :order] (= [0 1 2] (mapv #(cpp/jqt.layout_index root ((ui/ids m) %)) @pages)))
+      (when (= cls :QTabWidget)
+        (check "tab title" (= "Updated" (n/with [t QTabWidget root] (cpp/jqt.conv.string (cpp/.tabText t 0))))))
+      (reset! pages [:d :b :c])
+      (ui/render! m)
+      (check [cls :move] (= [1 2] (mapv #(cpp/jqt.layout_index root (ids %)) [:b :c])))
+      (when-not (= cls :QSplitter)
+        (check [cls :controlled-index] (= 1 (qt/get root :current-index))))
+      (ui/unmount! m))))
+
 (defn- mount-tests []
   (let [cell (atom [0 0]) grid (ui/mount! nil (fn [] [:QWidget {:layout :grid} [:QLabel {:id :l :cell @cell}]]))
         n (atom 1) box (ui/mount! nil (fn [] [:QWidget {:layout :hbox} [:QLabel {:id :l :stretch @n}]]))
@@ -305,6 +400,7 @@
         (fn []
           (reset! survivor (qt/make :QWidget {}))
           (qt/show! @survivor)
+          (container-tests)
           (let [m (mount-tests)]
             (handler-tests
               (fn [] (controlled-input-tests

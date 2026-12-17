@@ -16,6 +16,7 @@
    :on       {signal handler}: qt/on!; signal is a keyword or a signature
              string such as \"clicked(bool)\"
    :cell     [row column] or [row column row-span column-span] in a grid
+   :tab-title  label on a QTabWidget page
    :stretch  stretch factor in a parent box layout or flow row
    :items    item texts of a QComboBox or QListWidget (qt/set-items!): set
              before the other props, with signals blocked, only on change
@@ -24,7 +25,7 @@
   (:require [cljn-qt.core :as qt])
   (:include "cljn_qt/kernel.hpp"))
 
-(def ^:private reserved #{:id :key :layout :on :cell :stretch :items})
+(def ^:private reserved #{:id :key :layout :on :cell :stretch :items :tab-title})
 
 (defn- fail! [message data] (throw (ex-info (str "cljn-qt.ui: " message) data)))
 
@@ -46,7 +47,11 @@
     (when-let [cell (:cell props)]
       (when-not (and (vector? cell) (contains? #{2 4} (count cell)) (every? integer? cell))
         (fail! ":cell must be [row column] or [row column row-span column-span]" {:class cls :cell cell})))
+    (when (and (contains? props :tab-title) (not (string? (:tab-title props))))
+      (fail! ":tab-title must be a string" {:class cls}))
     (when-let [layout (:layout props)]
+      (when (#{:QScrollArea :QTabWidget :QStackedWidget :QSplitter} cls)
+        (fail! "container manages its own layout" {:class cls}))
       (when-not (or (#{:vbox :hbox :grid :flow} layout)
                     (and (vector? layout) (#{:vbox :hbox :grid :flow} (first layout))
                          (<= (count layout) 2) (map? (get layout 1 {}))))
@@ -56,6 +61,8 @@
       (swap! ids conj id))
     (let [nodes (if (seq children) (mapv #(parse-node % ids mounted?) (flatten-children children)) [])]
       (when (next nodes)
+        (when (= cls :QScrollArea)
+          (fail! "QScrollArea accepts one content widget" {:class cls}))
         (let [ks (map #(get-in % [:props :key]) (filter #(contains? (:props %) :key) nodes))]
           (when-not (= (count ks) (count (distinct ks)))
             (fail! "duplicate :key among siblings" {:keys (vec ks)}))))
@@ -84,13 +91,13 @@
                              (cpp/cast cpp/int r) (cpp/cast cpp/int b)))))
 
 (defn attach!
-  "Put child into parent's layout according to its props."
+  "Put child into a layout or container according to its props."
   [parent child props]
   (let [[row col rows cols] (:cell props)]
     (if (and row (cpp/jqt.grid_add parent child (cpp/cast cpp/int row) (cpp/cast cpp/int col)
                                    (cpp/cast cpp/int (or rows 1)) (cpp/cast cpp/int (or cols 1))))
       child
-      (qt/add! parent child {:stretch (:stretch props)}))))
+      (qt/add! parent child (select-keys props [:stretch :tab-title ::qt/replacing])))))
 
 (defn create!
   "Create one parsed node (without children) under parent (0 for none).
@@ -102,8 +109,10 @@
     (try
       (configure-layout! id (:layout props))
       (when (pos? parent)
-        (cpp/jqt.reparent id parent)
-        (when (cpp/jqt.has_layout parent) (attach! parent id props)))
+        (if (and (cpp/jqt.is_widget id) (cpp/jqt.container parent))
+          (attach! parent id props)
+          (do (cpp/jqt.reparent id parent)
+              (when (and (cpp/jqt.is_widget id) (cpp/jqt.has_layout parent)) (attach! parent id props)))))
       ;; Items first, so :current-index in the same props has rows to pick.
       (when (contains? props :items) (qt/set-items! id (:items props)))
       (qt/set! id (qt-props props))
@@ -152,14 +161,28 @@
         ids (reduce (fn [m child] (if (seq (:ids child)) (into m (:ids child)) m)) own children)]
     (assoc node :id id :children children :ids ids)))
 
-(defn- create-tree! [node parent]
-  (let [id (create! node parent)
-        complete (atom false)]
-    (try
-      (let [tree (rendered node id (mapv #(create-tree! % id) (:children node)))]
-        (reset! complete true)
-        tree)
-      (finally (when-not @complete (qt/destroy! id))))))
+(defn- create-tree!
+  ([node parent] (create-tree! node parent nil))
+  ([{:keys [class props] :as node} parent replacing]
+   ;; Finish the subtree before committing a container slot. In particular a
+   ;; failed replacement must leave the previous scroll content attached.
+   (let [stage? (and (pos? parent) (cpp/jqt.container parent))
+         pages? (#{:QStackedWidget :QTabWidget} class)
+         initial (if pages? (update node :props dissoc :current-index :on) node)
+         id (create! initial (if stage? 0 parent))
+         complete (atom false)]
+     (try
+       (let [tree (rendered node id (mapv #(create-tree! % id) (:children node)))]
+         (when pages?
+           (when (contains? props :current-index) (qt/set! id :current-index (:current-index props)))
+           (doseq [[signal f] (:on props)] (qt/on! id signal ::on f)))
+         (when stage?
+           (if (cpp/jqt.is_widget id)
+             (attach! parent id (assoc props ::qt/replacing replacing))
+             (cpp/jqt.reparent id parent)))
+         (reset! complete true)
+         tree)
+       (finally (when-not @complete (qt/destroy! id)))))))
 
 (defn- update-props-changed! [id old new]
   (let [old-qt (qt-props old) new-qt (qt-props new)
@@ -198,6 +221,8 @@
                                        old
                                        (reconcile! old node stats))
                                prev (:props old) props (:props node) cid (:id child)]
+                           (when (not= (:tab-title prev) (:tab-title props))
+                             (cpp/jqt.tab_title id cid (or (:tab-title props) "")))
                            ;; :cell only means something in a grid; grid_add
                            ;; is a no-op (false) for other parents.
                            (when (not= (:cell prev) (:cell props))
@@ -208,7 +233,7 @@
                              (cpp/jqt.layout_stretch id cid (cpp/cast cpp/int (or (:stretch props) 0))))
                            child)
                          (do (swap! stats update :created inc)
-                             (create-tree! node id))))
+                             (create-tree! node id (when (cpp/jqt.scroll_area id) (:id (first old-children)))))))
                      new-keys new-children)
         kept (set new-keys)]
     (doseq [[k old] old-by-key :when (not (kept k))]
@@ -221,17 +246,28 @@
     (when (and (not= old-keys new-keys) (cpp/jqt.has_layout id))
       (doseq [[i child] (map-indexed vector result)
               :let [cid (:id child) props (:props child)]
-              :when (and (nil? (:cell props)) (not= i (cpp/jqt.layout_index id cid)))]
+              :when (and (or (nil? (:cell props)) (cpp/jqt.container id)) (not= i (cpp/jqt.layout_index id cid)))]
         (when (cpp/jqt.layout_insert id cid (cpp/cast cpp/int i) (cpp/cast cpp/int (or (:stretch props) 0)))
           (swap! stats update :moved inc))))
     result))
 
 (defn- reconcile! [old new stats]
-  (let [id (:id old)]
-    (update-props! id (:props old) (:props new))
-    (rendered new id (if (or (seq (:children old)) (seq (:children new)))
-                       (reconcile-children! id (:children old) (:children new) stats)
-                       []))))
+  (let [id (:id old) prev (:props old) props (:props new)
+        pages? (#{:QStackedWidget :QTabWidget} (:class new))
+        controlled? (and pages? (contains? props :current-index))]
+    (if controlled?
+      (update-props! id (dissoc prev :current-index) (dissoc props :current-index))
+      (update-props! id prev props))
+    (let [children (if (or (seq (:children old)) (seq (:children new)))
+                     (reconcile-children! id (:children old) (:children new) stats)
+                     [])]
+      ;; A requested index may only exist after insertion. Reapply it when
+      ;; pages move, but preserve local selection on unrelated renders.
+      (when (and controlled?
+                 (or (not= (:current-index prev) (:current-index props))
+                     (not= (mapv :id (:children old)) (mapv :id children))))
+        (qt/set! id :current-index (:current-index props)))
+      (rendered new id children))))
 
 (defn mount!
   "Render (view) into parent (nil for a top-level window) and keep it in sync.
@@ -276,7 +312,10 @@
        (when-not old (fail! "mount was unmounted" {}))
        (cond
          replaced?
-         (let [tree (create-tree! new (:parent m))]
+         (let [parent (:parent m)
+               tree (create-tree! new parent (:id old))]
+           (when (and (pos? parent) (cpp/jqt.container parent))
+             (cpp/jqt.layout_remove parent (:id old)))
            (when (and (zero? (:parent m))
                       (contains? (:props (qt/describe (:id old))) :visible)
                       (qt/get (:id old) :visible)
@@ -287,6 +326,9 @@
            (reset! (:dirty m) false))
          new
          (do (reset! (:dirty m) true)
+             (when (and (pos? (:parent m))
+                        (not= (:tab-title (:props old)) (:tab-title (:props new))))
+               (cpp/jqt.tab_title (:parent m) (:id old) (or (:tab-title (:props new)) "")))
              (reset! (:tree m) (reconcile! old new (:stats m)))
              (reset! (:dirty m) false)))
        (when new (reset! (:ids m) (:ids @(:tree m))))
@@ -306,5 +348,8 @@
   (doseq [a (:watch m)] (remove-watch a [::mount m]))
   (qt/gui #(when-let [t @(:tree m)]
              (reset! (:tree m) nil)
+             (when (and (qt/alive? (:id t)) (pos? (:parent m)) (qt/alive? (:parent m))
+                        (cpp/jqt.container (:parent m)))
+               (cpp/jqt.layout_remove (:parent m) (:id t)))
              (qt/destroy! (:id t))))
   nil)

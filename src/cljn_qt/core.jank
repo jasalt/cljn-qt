@@ -427,10 +427,13 @@
 (defn add!
   ([parent child] (add! parent child {}))
   ([parent child opts]
+   (when (and (contains? opts :tab-title) (not (string? (:tab-title opts))))
+     (throw (ex-info "cljn-qt: :tab-title must be a string" {:child child})))
    (gui #(when-not (cpp/jqt.layout_add parent child (cpp/cast cpp/int (or (:stretch opts) 0))
                                        (cpp/cast cpp/int (or (:row opts) 0))
-                                       (cpp/cast cpp/int (or (:column opts) 0)))
-           (throw (ex-info "cljn-qt: parent has no supported layout" {:parent parent :child child}))))
+                                       (cpp/cast cpp/int (or (:column opts) 0))
+                                       (or (:tab-title opts) "") (or (::replacing opts) 0))
+           (throw (ex-info "cljn-qt: unsupported parent/child or occupied scroll area" {:parent parent :child child}))))
    child))
 
 (defn make
@@ -438,14 +441,22 @@
   ([cls props] (make cls props 0))
   ([cls props parent]
    (gui #(let [class (name cls)
-               id (cpp/jqt.make class (cpp/cast cpp/long (or parent 0)))
+               container? (and parent (pos? parent) (cpp/jqt.container parent))
+               id (cpp/jqt.make class (cpp/cast cpp/long (if container? 0 (or parent 0))))
                complete? (atom false)]
            (when (zero? id) (throw (ex-info (str "cljn-qt: unknown class " cls) {:class class})))
            (try
-             (when-let [layout (:layout props)] (cpp/jqt.set_layout id (name layout)))
-             (set! id (dissoc props :layout))
-             ;; Into the parent's layout when it has one; timers and bare parents are fine.
-             (when (and parent (pos? parent)) (cpp/jqt.layout_add parent id 0 0 0))
+             (when-let [layout (:layout props)]
+               (when (cpp/jqt.container id)
+                 (throw (ex-info "cljn-qt: container manages its own layout" {:class class})))
+               (cpp/jqt.set_layout id (name layout)))
+             (set! id (dissoc props :layout :tab-title))
+             ;; Non-widget children (e.g. timers) only need QObject ownership.
+             (when (and parent (pos? parent))
+               (cond
+                 (not container?) (cpp/jqt.layout_add parent id 0 0 0 "" 0)
+                 (cpp/jqt.is_widget id) (add! parent id (select-keys props [:tab-title]))
+                 :else (cpp/jqt.reparent id parent)))
              (reset! complete? true)
              id
              (finally (when-not @complete? (cpp/jqt.destroy id))))))))

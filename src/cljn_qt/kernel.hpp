@@ -48,6 +48,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStyle>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTextEdit>
 #include <QThread>
@@ -963,13 +964,55 @@ namespace jqt
     else if(!std::strcmp(kind, "flow")) new FlowLayout{ w };
     else throw std::runtime_error{ "cljn-qt: unknown layout" };
   }
-  inline bool layout_add(long long parent, long long child, int stretch, int row, int col)
+  // These widgets manage their own children, even when Qt also exposes
+  // an internal layout. Never add pages directly to that layout.
+  inline bool is_widget(long long id) { return object(id)->isWidgetType(); }
+  inline bool scroll_area(long long id) { return qobject_cast<QScrollArea *>(object(id)); }
+  inline bool container(long long id)
+  {
+    auto *p = object(id);
+    return qobject_cast<QScrollArea *>(p) || qobject_cast<QStackedWidget *>(p)
+        || qobject_cast<QTabWidget *>(p) || qobject_cast<QSplitter *>(p);
+  }
+  inline void tab_title(long long parent, long long child, char const *title)
+  {
+    if(auto *tabs = qobject_cast<QTabWidget *>(object(parent)))
+      tabs->setTabText(tabs->indexOf(widget(child)), qstr(title));
+  }
+  inline bool layout_add(long long parent, long long child, int stretch, int row, int col,
+                         char const *title, long long replacing)
   {
     auto *p{ qobject_cast<QWidget *>(object(parent)) };
     auto *w{ qobject_cast<QWidget *>(object(child)) };
     auto *l{ p ? p->layout() : nullptr };
-    if(!l || !w) return false;
-    if(auto *g{ qobject_cast<QGridLayout *>(l) }) g->addWidget(w, row, col);
+    if(!w) return false;
+    auto *old = replacing ? qobject_cast<QWidget *>(object(replacing)) : nullptr;
+    if(auto *area = qobject_cast<QScrollArea *>(p))
+    {
+      if(area->widget() == w) return true;
+      if(area->widget() && area->widget() != old) return false;
+      // setWidget would delete the old content synchronously. The reconciler
+      // owns its retirement, just like a removed layout child.
+      if(auto *previous = area->takeWidget()) previous->hide();
+      area->setWidget(w);
+    }
+    else if(auto *tabs = qobject_cast<QTabWidget *>(p))
+    {
+      bool const selected = old && tabs->currentWidget() == old;
+      if(tabs->indexOf(w) < 0) tabs->insertTab(old ? tabs->indexOf(old) : -1, w, qstr(title));
+      else tabs->setTabText(tabs->indexOf(w), qstr(title));
+      if(selected) tabs->setCurrentWidget(w);
+    }
+    else if(auto *stack = qobject_cast<QStackedWidget *>(p))
+    {
+      bool const selected = old && stack->currentWidget() == old;
+      if(stack->indexOf(w) < 0) stack->insertWidget(old ? stack->indexOf(old) : -1, w);
+      if(selected) stack->setCurrentWidget(w);
+    }
+    else if(auto *split = qobject_cast<QSplitter *>(p))
+      split->insertWidget(old ? split->indexOf(old) : split->count(), w);
+    else if(!l) return false;
+    else if(auto *g{ qobject_cast<QGridLayout *>(l) }) g->addWidget(w, row, col);
     else if(auto *f{ dynamic_cast<FlowLayout *>(l) }) f->insertWidget(f->count(), w, stretch);
     else if(auto *b{ qobject_cast<QBoxLayout *>(l) }) b->addWidget(w, stretch);
     else return false;
@@ -992,7 +1035,7 @@ namespace jqt
   inline bool has_layout(long long id)
   {
     auto *w{ qobject_cast<QWidget *>(object(id)) };
-    return w && w->layout();
+    return w && (w->layout() || container(id));
   }
   inline bool grid_add(long long parent, long long child, int row, int col, int rows, int cols)
   {
@@ -1004,13 +1047,18 @@ namespace jqt
     g->addWidget(w, row, col, rows, cols);
     return true;
   }
-  // Index of child in parent's box layout, or -1.
+  // Logical child index, not the index of a container's internal widgets.
   inline int layout_index(long long parent, long long child)
   {
     auto *p{ qobject_cast<QWidget *>(object(parent)) };
     auto *w{ qobject_cast<QWidget *>(object(child)) };
     auto *l{ p ? p->layout() : nullptr };
-    return l && w ? l->indexOf(w) : -1;
+    if(!w) return -1;
+    if(auto *a = qobject_cast<QScrollArea *>(p)) return a->widget() == w ? 0 : -1;
+    if(auto *t = qobject_cast<QTabWidget *>(p)) return t->indexOf(w);
+    if(auto *s = qobject_cast<QStackedWidget *>(p)) return s->indexOf(w);
+    if(auto *s = qobject_cast<QSplitter *>(p)) return s->indexOf(w);
+    return l ? l->indexOf(w) : -1;
   }
   inline void layout_stretch(long long parent, long long child, int stretch)
   {
@@ -1022,14 +1070,25 @@ namespace jqt
         f->setStretchFactor(widget(child), stretch);
     }
   }
-  // Move child to position index of parent's box layout.
+  // Move an existing child without losing the current page or tab metadata.
   inline bool layout_insert(long long parent, long long child, int index, int stretch)
   {
     auto *p{ qobject_cast<QWidget *>(object(parent)) };
     auto *w{ qobject_cast<QWidget *>(object(child)) };
     auto *l{ p ? p->layout() : nullptr };
-    if(!l || !w) return false;
-    if(auto *b{ qobject_cast<QBoxLayout *>(l) })
+    if(!w) return false;
+    if(auto *tabs = qobject_cast<QTabWidget *>(p))
+      tabs->tabBar()->moveTab(tabs->indexOf(w), index);
+    else if(auto *stack = qobject_cast<QStackedWidget *>(p))
+    {
+      bool const selected = stack->currentWidget() == w;
+      stack->removeWidget(w);
+      stack->insertWidget(index, w);
+      if(selected) stack->setCurrentWidget(w);
+    }
+    else if(auto *split = qobject_cast<QSplitter *>(p)) split->insertWidget(index, w);
+    else if(!l) return false;
+    else if(auto *b{ qobject_cast<QBoxLayout *>(l) })
     {
       b->removeWidget(w);
       b->insertWidget(index, w, stretch);
@@ -1048,7 +1107,14 @@ namespace jqt
     auto *p{ qobject_cast<QWidget *>(object(parent)) };
     auto *w{ qobject_cast<QWidget *>(object(child)) };
     if(!w) return;
-    if(p && p->layout()) p->layout()->removeWidget(w);
+    if(auto *area = qobject_cast<QScrollArea *>(p))
+    {
+      if(area->widget() == w) area->takeWidget();
+    }
+    else if(auto *tabs = qobject_cast<QTabWidget *>(p)) tabs->removeTab(tabs->indexOf(w));
+    else if(auto *stack = qobject_cast<QStackedWidget *>(p)) stack->removeWidget(w);
+    else if(qobject_cast<QSplitter *>(p)) w->setParent(nullptr);
+    else if(p && p->layout()) p->layout()->removeWidget(w);
     w->hide();
   }
   inline void layout_config(long long id, int spacing, int left, int top, int right, int bottom)

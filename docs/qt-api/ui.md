@@ -33,13 +33,14 @@ function. The design and its rules are in the
 | `:on` | `{signal handler}`, connected with `qt/on!`. A keyword picks the overload with the fewest arguments (`:clicked` gets none); a signature string picks one exactly (`"clicked(bool)"` gets the checked state) |
 | `:cell` | `[row col]` or `[row col rows cols]` in a parent grid |
 | `:stretch` | stretch factor in a parent box layout or flow row |
+| `:tab-title` | string label for a page of a `QTabWidget` (default `""`) |
+| `:items` | item texts of a `QComboBox` or `QListWidget`, through `qt/set-items!`: applied before the other props (so `:current-index` can pick one), with signals blocked |
 
 `:flow` arranges visible children at their size hints from left to right and wraps
 onto additional rows as the available width narrows. After wrapping, each row
 shares its spare width in proportion to positive `:stretch` factors. Children
 without stretch keep their preferred width. To keep related controls
 together, put them in a child widget with its own layout.
-| `:items` | item texts of a `QComboBox` or `QListWidget`, through `qt/set-items!`: applied before the other props (so `:current-index` can pick one), with signals blocked |
 
 Props may be omitted (`[:QLabel]`). Children can be seqs (`(for …)`) and
 `nil`s, which are skipped, so `(when show? [:QLabel …])` works.
@@ -47,6 +48,32 @@ Props may be omitted (`[:QLabel]`). Children can be seqs (`(for …)`) and
 
 A bad class, property, value or node shape throws. Everything already created
 for that build is destroyed first.
+
+## Containers
+
+`QScrollArea`, `QStackedWidget`, `QTabWidget` and `QSplitter` manage their
+own children. Put `:layout` on the content widget, not the container.
+
+```clojure
+(ui/build [:QTabWidget {:current-index 1}
+           [:QScrollArea {:tab-title "Entries" :widget-resizable true}
+            [:QWidget {:layout :vbox} [:QLabel {:text "First entry"}]]]
+           [:QSplitter {:tab-title "Details"} [:QListWidget] [:QTextEdit]]])
+
+;; Or mount an independently reactive tree in an existing empty scroll area:
+(ui/mount! area #'entries-view {:watch [entries]})
+```
+
+A scroll area accepts zero or one content widget. Mounting over unrelated
+content throws. Root replacement builds the new subtree before swapping it
+in, so a failed build leaves the old content attached. `unmount!` frees the
+slot immediately, even when widget deletion is deferred.
+
+Stack pages, tabs and splitter panes follow description order. Use `:key`
+to preserve identity when reordering. On stacks and tabs, `:current-index`
+is applied after the pages exist and reapplied when page membership or order
+changes. Omit it to let Qt track the selected page. Native Qt signals can
+fire during structural updates.
 
 ## `mount!`: keep a tree in sync
 
