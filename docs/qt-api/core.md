@@ -29,7 +29,23 @@ values, replaceable handlers and synchronous GUI-thread calls.
 - Observation: `(qt/observe! key f)` calls `f` on the GUI thread with one map per property write made through `set!`/`set-quiet!`, per signal or event delivered to cljn-qt handlers, and per `ui/mount!` render. Every map has `:kind` (`:write`, `:signal`, `:event`, `:render`), a process-wide increasing `:seq` and `:t-ns`. Writes add `:id :prop :value :old :new :quiet`, where `:old`/`:new` are read back from Qt. Signals add `:id :signal :args :handlers` and events add `:id :event :consumed`. Renders add `:root :replaced :stats`, the counts this render added. Re-registering a key replaces that observer in place; `(qt/unobserve! key)` removes one and `(qt/unobserve!)` removes all. Nothing is built while no observer is registered. Writes or signals caused by an observer are not observed, and a throwing observer is reported through `on-error` with `:phase :observer` without stopping the occurrence or other observers. Libraries can report their own occurrences with `(when (qt/observing) (qt/emit! {:kind ...}))`. Qt's own internal changes, and writes made through `cpp/` interop, are not seen. See the [ADR](../adr/2026-12-13-observation-hook.md).
 - Batching: `(qt/batch! [[:set! a {:text "x"}] [:show! w]])` runs several `set!`, `set-quiet!`, `show!`, `destroy!`, `add!` and `assoc-state!` operations in one GUI-thread call. Ops are checked first, then run in order; a failure throws with `:index` and `:op`.
 
-`(make cls props parent)` parents a child and adds it to the parent's layout. `:layout` accepts `:vbox`, `:hbox`, `:grid`, or `:flow` (a wrapping row). `add!` accepts `{:stretch n}` or `{:row r :column c}`.
+`(make cls props parent)` accepts the same construction options as [`ui/build`](ui.md):
+
+```clojure
+(def bar (qt/make :QWidget {:layout [:hbox {:margins 0 :spacing 4}]} win))
+(qt/make :QComboBox {:items ["Sine" "Square" "Saw"] :current-text "Saw"} bar)
+```
+
+`:layout` accepts `:vbox`, `:hbox`, `:grid`, or `:flow` (a wrapping row),
+optionally paired with a map of `:spacing` and `:margins` (one integer or
+`[left top right bottom]`). `:items` populates a `QComboBox` or `QListWidget`
+before Qt properties are written, so initial selection can refer to an item.
+
+`make` places children through the parent's layout or container. Pass
+`:stretch` for a box or flow layout, or `:cell [row column]` (optionally with
+row and column spans) for a grid. For an existing child, `place!` accepts
+those same placement options; `add!` accepts `{:stretch n}` or
+`{:row r :column c}`.
 
 For `QStackedWidget`, `QTabWidget` and `QSplitter`, `make` and `add!` append a page or pane instead. Supply a tab label with `(make :QWidget {:tab-title "Tasks"} tabs)` or `(add! tabs page {:tab-title "Tasks"})`. Set `:current-index` after adding pages. A `QScrollArea` takes one content widget; adding a different widget while occupied throws. Non-widget objects such as timers still use ordinary parent ownership with `make`.
 

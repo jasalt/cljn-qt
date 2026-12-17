@@ -96,6 +96,35 @@ namespace cljn_qt_ui_test {
      (for [item items]
        [:QLabel {:key item :text item :id (keyword item)}])]))
 
+(defn- shared-construction-tests []
+  (doseq [imperative? [true false]
+          :let [make (fn [cls props parent]
+                       (if imperative? (qt/make cls props parent) (:root (ui/build [cls props] parent))))]]
+    (let [box (make :QWidget {:layout [:hbox {:spacing 4 :margins [1 2 3 4]}]} nil)
+          combo (make :QComboBox {:items ["Sine" "Square" "Saw"] :current-text "Saw" :stretch 2} box)]
+      (check "construct combo items before selecting by text"
+             (= [["Sine" "Square" "Saw"] "Saw" 2]
+                [(qt/items combo) (qt/get combo :current-text) (qt/get combo :current-index)]))
+      (check "construct box with spacing, margins and child stretch"
+             (and (= 2 (stretch box))
+                  (n/with [l QBoxLayout (layout-of box)]
+                          (let [m (cpp/.contentsMargins l)]
+                            (= [4 1 2 3 4] [(cpp/.spacing l) (cpp/.left m) (cpp/.top m) (cpp/.right m) (cpp/.bottom m)])))))
+      (qt/destroy! box))
+    (let [grid (make :QWidget {:layout :grid} nil)
+          list-id (make :QListWidget {:items ["a" "b"] :current-row 1 :cell [1 2 2 3]} grid)]
+      (check "construct list items before selecting row" (= 1 (qt/get list-id :current-row)))
+      (check "construct grid child with cell and spans" (= [1 2 2 3] (grid-position grid list-id)))
+      (qt/destroy! grid))
+    (check "reject invalid layout option shape" (rejects? #(make :QWidget {:layout [:hbox 4]} nil)))
+    (check "reject layout on container" (rejects? #(make :QScrollArea {:layout :vbox} nil)))
+    (let [scroll (make :QScrollArea {} nil)]
+      (check "failed initialization leaves container slot available"
+             (rejects? #(make :QComboBox {:items [42]} scroll)))
+      (let [child (make :QLabel {:text "ready"} scroll)]
+        (check "attach successfully configured child" (= 0 (ui/child-index scroll child))))
+      (qt/destroy! scroll))))
+
 (defn- container-tests []
   (check "scroll rejects multiple children"
          (rejects? #(ui/build [:QScrollArea [:QLabel] [:QLabel]])))
@@ -611,6 +640,7 @@ namespace cljn_qt_ui_test {
         (fn []
           (reset! survivor (qt/make :QWidget {}))
           (qt/show! @survivor)
+          (shared-construction-tests)
           (container-tests)
           (creation-tests)
           (lifetime-tests)

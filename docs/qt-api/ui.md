@@ -36,7 +36,7 @@ function. The design and its rules are in the
 | `:cell` | `[row col]` or `[row col rows cols]` in a parent grid |
 | `:stretch` | stretch factor in a parent box layout or flow row |
 | `:tab-title` | string label for a page of a `QTabWidget` (default `""`) |
-| `:items` | item texts of a `QComboBox` or `QListWidget`, through `qt/set-items!`: applied before the other props (so `:current-index` can pick one), with signals blocked |
+| `:items` | item texts of a `QComboBox` or `QListWidget`, through `qt/set-items!`: applied before the other props (so `:current-index` or `:current-text` can pick one), with signals blocked |
 
 `:flow` arranges visible children at their size hints from left to right and wraps
 onto additional rows as the available width narrows. After wrapping, each row
@@ -46,7 +46,10 @@ together, put them in a child widget with its own layout.
 
 Props may be omitted (`[:QLabel]`). Children can be seqs (`(for …)`) and
 `nil`s, which are skipped, so `(when show? [:QLabel …])` works.
-`(ui/build node parent)` builds into an existing widget.
+`(ui/build node parent)` builds into an existing widget. Layouts, items,
+ordinary Qt properties and placement share the [`qt/make`](core.md) path.
+Tree identity and lifecycle keys such as `:id`, `:key`, and `:on-create`
+are specific to `cljn-qt.ui`.
 
 A bad class, property, value or node shape throws. Everything already created
 for that build is destroyed first.

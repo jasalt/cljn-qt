@@ -436,30 +436,78 @@
            (throw (ex-info "cljn-qt: unsupported parent/child or occupied scroll area" {:parent parent :child child}))))
    child))
 
+(defn layout-kind [layout]
+  (if (vector? layout) (first layout) layout))
+
+(defn validate-layout!
+  "Validate a layout description without allocating a widget."
+  [cls layout]
+  (when layout
+    (when (#{:QScrollArea :QTabWidget :QStackedWidget :QSplitter} cls)
+      (throw (ex-info "cljn-qt: container manages its own layout" {:class cls})))
+    (when-not (and (#{:vbox :hbox :grid :flow} (layout-kind layout))
+                   (or (not (vector? layout))
+                       (and (<= (count layout) 2) (map? (nth layout 1 {})))))
+      (throw (ex-info "cljn-qt: expected a layout kind or [kind {:spacing :margins}]"
+                      {:class cls :layout layout})))))
+
+(defn configure-layout!
+  "Apply spacing and margins from a layout description to an existing layout."
+  [id layout]
+  (when (vector? layout)
+    (gui #(let [{:keys [spacing margins]} (nth layout 1 nil)
+                [l t r b] (cond (nil? margins) [-1 -1 -1 -1]
+                                (integer? margins) [margins margins margins margins]
+                                :else margins)]
+            (cpp/jqt.layout_config id (cpp/cast cpp/int (or spacing -1))
+                                   (cpp/cast cpp/int l) (cpp/cast cpp/int t)
+                                   (cpp/cast cpp/int r) (cpp/cast cpp/int b))))))
+
+(defn place!
+  "Parent a new child, placing widgets in a layout or container if present.
+   Accepts :cell [row column] or [row column row-span column-span] for grids,
+   :stretch for box and flow layouts, and :tab-title for tabs."
+  [parent child opts]
+  (gui #(when (and parent (pos? parent))
+          (if (and (cpp/jqt.is_widget child) (cpp/jqt.places_children parent))
+            (let [[row col rows cols] (:cell opts)]
+              (when-not (and row (cpp/jqt.grid_add parent child (cpp/cast cpp/int row) (cpp/cast cpp/int col)
+                                                   (cpp/cast cpp/int (or rows 1)) (cpp/cast cpp/int (or cols 1))))
+                (add! parent child opts)))
+            (when (not= parent (cpp/jqt.parent child))
+              (cpp/jqt.reparent child parent)))))
+  child)
+
 (defn make
+  "Create an object. Configure :layout, populate :items, and apply Qt props
+   before placing it in its parent's layout or container."
   ([cls] (make cls {} 0))
   ([cls props] (make cls props 0))
   ([cls props parent]
-   (gui #(let [class (name cls)
-               container? (and parent (pos? parent) (cpp/jqt.container parent))
-               id (cpp/jqt.make class (cpp/cast cpp/long (if container? 0 (or parent 0))))
-               complete? (atom false)]
-           (when (zero? id) (throw (ex-info (str "cljn-qt: unknown class " cls) {:class class})))
-           (try
-             (when-let [layout (:layout props)]
-               (when (cpp/jqt.container id)
-                 (throw (ex-info "cljn-qt: container manages its own layout" {:class class})))
-               (cpp/jqt.set_layout id (name layout)))
-             (set! id (dissoc props :layout :tab-title))
-             ;; Non-widget children (e.g. timers) only need QObject ownership.
-             (when (and parent (pos? parent))
-               (cond
-                 (not container?) (cpp/jqt.child_add parent id 0 0 0 "" 0)
-                 (cpp/jqt.is_widget id) (add! parent id (select-keys props [:tab-title]))
-                 :else (cpp/jqt.reparent id parent)))
-             (reset! complete? true)
-             id
-             (finally (when-not @complete? (cpp/jqt.destroy id))))))))
+   (let [class (name cls) layout (:layout props)]
+     (validate-layout! (keyword class) layout)
+     (gui #(let [parent (or parent 0)
+                 ;; Ordinary ownership is established before setting properties
+                 ;; such as :visible; a container slot is committed afterward.
+                 owner (if (and (pos? parent) (cpp/jqt.container parent)) 0 parent)
+                 id (cpp/jqt.make class (cpp/cast cpp/long owner))
+                 complete? (atom false)]
+             (when (zero? id) (throw (ex-info (str "cljn-qt: unknown class " cls) {:class class})))
+             (try
+               (when layout
+                 (when (cpp/jqt.container id)
+                   (throw (ex-info "cljn-qt: container manages its own layout" {:class class})))
+                 (cpp/jqt.set_layout id (name (layout-kind layout)))
+                 (configure-layout! id layout))
+               (when (contains? props :items) (set-items! id (:items props)))
+               (set! id (dissoc props :layout :items :cell :stretch :tab-title))
+               (place! parent id (select-keys props [:cell :stretch :tab-title]))
+               (reset! complete? true)
+               id
+               (finally
+                 (when-not @complete?
+                   (cpp/jqt.destroy id)
+                   (when-not @running (cpp/jqt.drain_deletes))))))))))
 
 (defn app
   "Object id of the QApplication, created if needed. Its properties work with

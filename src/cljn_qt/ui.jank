@@ -56,13 +56,7 @@
         (fail! ":cell must be [row column] or [row column row-span column-span]" {:class cls :cell cell})))
     (when (and (contains? props :tab-title) (not (string? (:tab-title props))))
       (fail! ":tab-title must be a string" {:class cls}))
-    (when-let [layout (:layout props)]
-      (when (#{:QScrollArea :QTabWidget :QStackedWidget :QSplitter} cls)
-        (fail! "container manages its own layout" {:class cls}))
-      (when-not (or (#{:vbox :hbox :grid :flow} layout)
-                    (and (vector? layout) (#{:vbox :hbox :grid :flow} (first layout))
-                         (<= (count layout) 2) (map? (get layout 1 {}))))
-        (fail! ":layout must be :vbox, :hbox, :grid, :flow or [kind {:spacing :margins}]" {:class cls :layout layout})))
+    (qt/validate-layout! cls (:layout props))
     (when-let [id (:id props)]
       (when (contains? @ids id) (fail! "duplicate :id" {:id id}))
       (swap! ids conj id))
@@ -84,18 +78,7 @@
   [props]
   (apply dissoc props reserved))
 
-(defn layout-kind [layout]
-  (if (vector? layout) (first layout) layout))
-
-(defn- configure-layout! [id layout]
-  (when (vector? layout)
-    (let [{:keys [spacing margins]} (get layout 1)
-          [l t r b] (cond (nil? margins) [-1 -1 -1 -1]
-                          (integer? margins) [margins margins margins margins]
-                          :else margins)]
-      (cpp/jqt.layout_config id (cpp/cast cpp/int (or spacing -1))
-                             (cpp/cast cpp/int l) (cpp/cast cpp/int t)
-                             (cpp/cast cpp/int r) (cpp/cast cpp/int b)))))
+(defn layout-kind [layout] (qt/layout-kind layout))
 
 ;; --- Child placement, shared with other reconcilers (e.g. kmetia's hikap).
 ;; A parent places children through its layout or, for QScrollArea,
@@ -132,31 +115,17 @@
   nil)
 
 (defn attach!
-  "Put child into a layout or container according to its props."
+  "Parent and place child according to its placement props."
   [parent child props]
-  (let [[row col rows cols] (:cell props)]
-    (if (and row (cpp/jqt.grid_add parent child (cpp/cast cpp/int row) (cpp/cast cpp/int col)
-                                   (cpp/cast cpp/int (or rows 1)) (cpp/cast cpp/int (or cols 1))))
-      child
-      (qt/add! parent child (select-keys props [:stretch :tab-title ::qt/replacing])))))
+  (qt/place! parent child props))
 
 (defn create!
   "Create one parsed node (without children) under parent (0 for none).
    Returns its id."
   [{:keys [class props]} parent]
-  (let [layout (layout-kind (:layout props))
-        id (qt/make class (cond-> {} layout (assoc :layout layout)) 0)
+  (let [id (qt/make class (dissoc props :id :key :on :on-create :quiet) parent)
         complete (atom false)]
     (try
-      (configure-layout! id (:layout props))
-      (when (pos? parent)
-        (if (and (cpp/jqt.is_widget id) (cpp/jqt.container parent))
-          (attach! parent id props)
-          (do (cpp/jqt.reparent id parent)
-              (when (and (cpp/jqt.is_widget id) (cpp/jqt.places_children parent)) (attach! parent id props)))))
-      ;; Items first, so :current-index in the same props has rows to pick.
-      (when (contains? props :items) (qt/set-items! id (:items props)))
-      (qt/set! id (qt-props props))
       ;; Under one key, so mount! re-renders replace these handlers.
       (doseq [[signal f] (:on props)] (qt/on! id signal ::on f))
       (reset! complete true)
@@ -218,9 +187,7 @@
            (when (contains? props :current-index) (qt/set! id :current-index (:current-index props)))
            (doseq [[signal f] (:on props)] (qt/on! id signal ::on f)))
          (when stage?
-           (if (cpp/jqt.is_widget id)
-             (attach! parent id (assoc props ::qt/replacing replacing))
-             (cpp/jqt.reparent id parent)))
+           (attach! parent id (assoc props ::qt/replacing replacing)))
          (when-let [init (:on-create props)] (init id))
          (reset! complete true)
          tree)
@@ -258,7 +225,7 @@
     (when (not= (:layout old) (:layout new))
       (when (not= (layout-kind (:layout old)) (layout-kind (:layout new)))
         (fail! "a node's layout kind can't change; give it a new :key" {:id id :old (:layout old) :new (:layout new)}))
-      (configure-layout! id (:layout new)))))
+      (qt/configure-layout! id (:layout new)))))
 
 (defn- update-props! [id old new]
   (when-not (= old new)
