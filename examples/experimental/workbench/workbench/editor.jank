@@ -5,7 +5,7 @@
             [cljn-qt.core :as qt] [cljn-qt.paint :as paint] [cljn-qt.ui :as ui] [cljn-qt.native :as n])
   (:include "QFileDialog" "QMessageBox"))
 
-(defn- qstr [s] (cpp/cast cpp/QString (str s)))
+(defmacro ^:private qstr [s] `(cpp/cast cpp/QString (str ~s)))
 
 (defn- ask-path
   "A capsule path from a modal file dialog over parent; \"\" when cancelled.
