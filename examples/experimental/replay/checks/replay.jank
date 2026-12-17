@@ -59,9 +59,9 @@
 
 ;; ---------------------------------------------------------------- viewer
 
-(defn- by-viewer [root state index fault first]
+(defn- by-viewer [root state fault first]
   (let [w #(u/find! root %)
-        [_ secs] (timed #(u/choose! (w "fault") index))
+        [_ secs] (timed #(u/choose-value! (w "fault") (:id fault)))
         label (qt/get (w "first") :text)
         expected (str "First changed observation: step " (:step first) " ")
         rows (items (w "rows"))]
@@ -107,14 +107,13 @@
     (fn [done]
       (let [state (atom v/initial)
             root (v/open! state)
-            order (cp/shuffle-by 7 (range (count f/faults)))
-            results (for [i order
-                          :let [fault (nth f/faults i)
-                                first (:observed fault)]]
-                      [(:id fault) (by-logs fault (:step first)) (by-viewer root state i fault first)])
+            order (cp/shuffle-by 7 f/faults)
+            results (for [fault order
+                          :let [first (:observed fault)]]
+                      [(:id fault) (by-logs fault (:step first)) (by-viewer root state fault first)])
             results (vec results)]
         ;; the viewer filters narrow without replaying
-        (u/choose! (u/find! root "fault") (first (keep-indexed #(when (= :undo-forgets-redo (:id %2)) %1) f/faults)))
+        (u/choose-value! (u/find! root "fault") :undo-forgets-redo)
         ;; Read geometry synchronously: no event pump or timer between selection
         ;; (which populates the wrapped detail label) and the visibility check.
         (let [list (u/find! root "rows")

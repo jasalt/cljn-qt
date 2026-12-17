@@ -11,7 +11,7 @@
             [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.model :as model]
             [cljn-qt.native :as n] [clojure.string :as string]))
 
-(def initial {:fault 0 :ops "" :keys "" :changed-only? false :selected nil :runs {}})
+(def initial {:fault (:id (first f/faults)) :ops "" :keys "" :changed-only? false :selected nil :runs {}})
 
 (defn- words [s] (seq (remove empty? (string/split (string/trim s) #"[ ,]+"))))
 
@@ -25,8 +25,8 @@
    :changed-only? changed-only?})
 
 (defn rows
-  "The compared rows of the selected fault, with runs (fault index ->
-   rows) as a cache so filtering never replays."
+  "The compared rows of the selected fault, with runs (fault id -> rows) as
+   a cache so filtering never replays."
   [s]
   (get (:runs s) (:fault s)))
 
@@ -51,7 +51,7 @@
   [s]
   (if (contains? (:runs s) (:fault s))
     s
-    (assoc-in s [:runs (:fault s)] (f/compare-fault (nth f/faults (:fault s))))))
+    (assoc-in s [:runs (:fault s)] (f/compare-fault (f/by-id (:fault s))))))
 
 (defn open!
   ([] (open! (atom initial)))
@@ -77,7 +77,7 @@
                     #(let [texts (mapv row-text (shown s))]
                        (when (not= texts @listed) (model/reset! m (fn [] (reset! listed texts))))
                        (model/set-current! (:rows ids) (or (:selected s) -1))))
-                   (qt/set! (:doc ids) :text (str (name (:family (nth f/faults (:fault s)))) ": " (:doc (nth f/faults (:fault s)))))
+                   (qt/set! (:doc ids) :text (let [fault (f/by-id (:fault s))] (str (name (:family fault)) ": " (:doc fault))))
                    (qt/set! (:first ids) :text (first-text s))
                    (qt/set! (:detail ids) :text (detail-text s))
                    ;; The wrapped details can shrink the list after currentChanged.
@@ -89,9 +89,10 @@
          send! (fn [g] (swap! state (comp with-runs g)))]
      (qt/set! m :object-name "rows-model")
      (model/attach! (:rows ids) m)
-     (qt/set-items! (:fault ids) (mapv (comp name :id) f/faults))
+     (qt/set-items! (:fault ids) (mapv (fn [fault] {:text (name (:id fault)) :value (:id fault)}) f/faults))
      (qt/on! (:fault ids) :current-index-changed
-             #(when (<= 0 %) (send! (fn [s] (assoc s :fault % :selected nil)))))
+             (fn [_] (when-let [id (qt/current-data (:fault ids))]
+                       (send! (fn [s] (assoc s :fault id :selected nil))))))
      (qt/on! (:ops ids) :text-changed #(send! (fn [s] (assoc s :ops % :selected nil))))
      (qt/on! (:keys ids) :text-changed #(send! (fn [s] (assoc s :keys % :selected nil))))
      (qt/on! (:changed-only ids) :toggled #(send! (fn [s] (assoc s :changed-only? % :selected nil))))
