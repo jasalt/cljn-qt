@@ -12,7 +12,8 @@ rules:
 | Layer | Use it for | Checked |
 |-------|-----------|---------|
 | Data-oriented Qt (`qt/make`, `get`, `set!`, `on!`) | The default: any whitelisted or runtime class | At runtime, with suggestions |
-| Typed native (`native/with`, typed connect) | Non-slot API, hot paths | When the code compiles |
+| Typed native (`native/with`) | Non-slot API, hot paths; bind once per operation | C++ calls at compile time, object ids at runtime |
+| Typed signals (`defsignal`, `connect!`) | Check signal signatures, not faster delivery (B3) | Signal declaration at compile time, connection at runtime |
 | Class definition (runtime, moc, generated) | New classes, virtual overrides | Depends on the backend |
 | Tasks and declarative UI | Async work, state-driven views | Built on the layers above |
 
