@@ -694,7 +694,27 @@ namespace cljn_qt_ui_test {
   (let [s (atom 0) m (ui/mount! nil (fn [] [:QLabel {:text (str @s)}]) {:watch [s]})]
     (t/settle!)
     (check "unchanged initial mount renders once" (= 1 (:renders (ui/stats m))))
-    (ui/unmount! m)))
+    (ui/unmount! m))
+  ;; A worker write that lands after the view read but before the watches
+  ;; exist. Waiting for the worker inside :on-create pins it in that window.
+  (let [s (atom "before")
+        m (ui/mount! nil (fn [] [:QLabel {:text @s :on-create (fn [_] @(future (reset! s "worker")))}])
+                     {:watch [s]})]
+    (t/settle!)
+    (check "worker change during initial mount rendered" (= "worker" (qt/get (ui/root m) :text)))
+    (check "worker catch-up is one render" (= 2 (:renders (ui/stats m))))
+    (ui/unmount! m))
+  ;; Unpinned: a worker keeps writing while mounts start. Whenever its last
+  ;; write lands (before, during or after installation), the label ends equal.
+  (dotimes [_ 20]
+    (let [s (atom 0)
+          writer (future (dotimes [i 200] (reset! s (inc i))))
+          m (ui/mount! nil (fn [] [:QLabel {:text (str @s)}]) {:watch [s]})]
+      @writer
+      (t/settle!)
+      (t/settle!)
+      (check "concurrent worker writes converge" (= "200" (qt/get (ui/root m) :text)))
+      (ui/unmount! m))))
 
 (defn- watch-tests [m next]
   (let [state-before (ui/stats m)]
