@@ -4,6 +4,7 @@ Reading and review records behind the [7GUIs](../../examples/7guis/README.md) an
 
 | File | Contents |
 |---|---|
+| [`components.md`](components.md) | Reagent, Replicant and Qt: seven tasks, sibling consumers, offscreen binding and scheduling probes, and research questions. |
 | [`reactive-reading.md`](reactive-reading.md) | Choosing semantics for a reactive variant: what counts as one input, when results become observable, and what survives until the next input. |
 | [`literature.md`](literature.md) | The evidence record: method, reading list, full-text findings per issue and corrections to the abstract-based scan. |
 | [`research-proposal.md`](research-proposal.md) | The first proposal (experimental factors, variants A–H, live evolution), with review notes on every claim. |

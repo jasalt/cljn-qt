@@ -85,6 +85,11 @@ handlers and children and is attached to its immediate parent (if any).
 An ancestor may still be under construction. The return value is ignored.
 If the hook throws, creation fails and the new subtree is destroyed.
 
+Initial `mount!` installs watches **after** construction. Changing watched
+state inside `:on-create` can leave the first description stale. Initialize
+state before mounting, or run `ui/render!` once after `mount!` returns if
+setup necessarily changes it. See the [offscreen reproduction](../research/components.md#what-the-probes-establish).
+
 New and replacement widgets run the hook. Reusing or moving a widget does
 not, even if the view supplies a different function. Use ordinary props for
 values that need to change on later renders.

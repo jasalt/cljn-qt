@@ -12,7 +12,7 @@ In `handles/`, Qt owns both strings. A `:text-edited` handler converts valid inp
 
 ## Flight Booker
 
-`handles/` has no state outside the widgets. A `refresh!` reads the three inputs back into a domain map and reapplies `flight/status`. Every signal path must remember to call it. `mounted/` derives `:enabled` and the invalid style in the view, so it cannot forget one. The view can't describe combo items, so both add them once through `native/with`.
+`handles/` has no state outside the widgets. A `refresh!` reads the three inputs back into a domain map and reapplies `flight/status`. Every signal path must remember to call it. `mounted/` derives `:enabled` and the invalid style in the view, so it cannot forget one. `handles/` populates the combo with `qt/set-items!`; `mounted/` declares `:items` and `:current-value` and reads the selected kind with `qt/current-data`.
 
 ## Timer
 
