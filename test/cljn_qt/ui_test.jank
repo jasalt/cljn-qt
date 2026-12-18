@@ -290,6 +290,30 @@ namespace cljn_qt_ui_test {
     (check "replace after initializer failure" (not= old (ui/root m)))
     (qt/destroy! area)))
 
+(defn- unmount-during-render-tests []
+  ;; A synchronous signal from a reconciliation write unmounts the mount;
+  ;; render! must not restore the tree it just retired.
+  (let [kill? (atom false) holder (atom nil)
+        m (ui/mount! nil (fn [] [:QSlider {:value (if @kill? 5 0)
+                                           :on {:value-changed (fn [_] (ui/unmount! @holder))}}]))]
+    (reset! holder m)
+    (reset! kill? true)
+    (ui/render! m)
+    (check "unmount during reconciliation stays unmounted" (nil? (ui/root m)))
+    (check "render! after that unmount throws" (rejects? #(ui/render! m))))
+  ;; Same for a root replacement whose :on-create ends the mount.
+  (let [cls (atom :QLabel) holder (atom nil) created (atom nil)
+        m (ui/mount! nil (fn [] [@cls {:on-create (fn [id]
+                                                    (when (= :QPushButton @cls)
+                                                      (reset! created id)
+                                                      (ui/unmount! @holder)))}]))]
+    (reset! holder m)
+    (reset! cls :QPushButton)
+    (ui/render! m)
+    (deleted!)
+    (check "unmount during replacement stays unmounted" (nil? (ui/root m)))
+    (check "orphan replacement root deleted" (not (qt/alive? @created)))))
+
 (defn- subscription-tests []
   (let [owner (qt/make :QWidget)
         state (atom {:count 0})
@@ -802,6 +826,7 @@ namespace cljn_qt_ui_test {
                  (qt/stop!)))
           (creation-tests)
           (lifetime-tests)
+          (unmount-during-render-tests)
           (subscription-tests)
           (selector-tests)
           (initial-mount-tests)

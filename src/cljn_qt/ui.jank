@@ -465,26 +465,34 @@
          replaced?
          (let [parent (:parent m)
                tree (create-tree! new parent (:id old))]
-           (when (and (zero? (:parent m))
+           ;; An :on-create hook may have ended the mount meanwhile.
+           (when-not @(:tree m)
+             (remove-child! parent (:id tree)))
+           (when (and @(:tree m) (zero? (:parent m))
                       (contains? (:props (qt/describe (:id old))) :visible)
                       (qt/get (:id old) :visible)
                       (contains? (:props (qt/describe (:id tree))) :visible))
              (qt/show! (:id tree)))
            ;; Re-file before the old root goes: with no event loop its
            ;; deletion (and the forget hook) runs synchronously.
-           (unfile! (:id old) m)
-           (file! (:id tree) m)
-           (reset! (:tree m) tree)
-           (reset! (:dirty m) false)
-           (remove-child! parent (:id old)))
+           (when @(:tree m)
+             (unfile! (:id old) m)
+             (file! (:id tree) m)
+             (reset! (:tree m) tree)
+             (reset! (:dirty m) false)
+             (remove-child! parent (:id old))))
          new
          (do (reset! (:dirty m) true)
              (when (and (pos? (:parent m))
                         (not= (:tab-title (:props old)) (:tab-title (:props new))))
                (cpp/jqt.tab_title (:parent m) (:id old) (or (:tab-title (:props new)) "")))
-             (reset! (:tree m) (reconcile! old new (:stats m)))
-             (reset! (:dirty m) false)))
-       (when new (reset! (:ids m) (:ids @(:tree m))))
+             ;; A synchronous signal during reconciliation may have ended
+             ;; the mount; don't bring its tree back.
+             (let [tree (reconcile! old new (:stats m))]
+               (when @(:tree m)
+                 (reset! (:tree m) tree)
+                 (reset! (:dirty m) false)))))
+       (when (and new @(:tree m)) (reset! (:ids m) (:ids @(:tree m))))
        (swap! (:stats m) update :renders inc)
        (when (qt/observing)
          (qt/emit! {:kind :render :root (:id @(:tree m)) :replaced replaced?
