@@ -141,3 +141,22 @@ Tests in `ui-test`:
   `:phase :after-render` and the commit stands. Each assertion was checked
   against a deliberately broken implementation. Without the recursion guard
   the test binary crashes with a stack overflow.
+
+## Consumer migration (2026-12-18)
+
+`jank-time-tracker` `f53130d` meets the acceptance criteria above:
+
+- The main mount now uses `{:watch [state] :after-render ...}`. `clock!` and
+  the report warm-up run in the callback. The hand-written subscription,
+  its `queued` flag, the `render!`-then-`clock!` pair and the double
+  `qt/later!` are gone. `drop-content!` unmounts the tracker mount.
+- Stale-context rejection is an `(identical? ctx @current)` check inside the
+  callback. Before `setup!` publishes ctx, the parts `clock!` needs don't
+  exist yet; after `drop-content!` the context is stale.
+- `bb smoke` passed 295 of 295 checks, including ticker sizing and advance,
+  "typing leaves the entry rows alone", "Reports warm-up and first refresh",
+  and rebuild/refresh preserving the content root. `bb test` passed 77 tests
+  with 377 assertions. (`ea67303` first fixed an existing AOT build failure
+  in `reports.jank`.)
+- `jank-synth` and the cljn-qt examples have no render-then-update code to
+  migrate.
