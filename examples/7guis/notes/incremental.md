@@ -18,7 +18,7 @@ Parsing once per edit (stored under `:parsed`) cut a full-sheet edit on a 2,600-
 
 Code: [`pull.cells`](../pull/cells.jank), [`domain.cells-pull`](../domain/cells_pull.jank), [`checks.cells-pull`](../checks/cells_pull.jank), [`checks.cells-view`](../checks/cells_view.jank).
 
-An edit marks dirty; a read evaluates dirty inputs depth-first. Each cell memoizes up to four results keyed by formula and input values (Adapton), counted as *verified*, *historical* or *evaluated*. The GUI is a `QTableView` over the example-local [`support.table-model`](../support/table_model.jank) (about 60 lines of `cpp/raw`). `data()` returns the value for display and the formula for editing, which removes `handles.cells`' item swapping and cell accessors.
+An edit marks dirty; a read evaluates dirty inputs depth-first. Each cell memoizes up to four results keyed by formula and input values (Adapton), counted as *verified*, *historical* or *evaluated*. The GUI is a `QTableView` over a `cljn-qt.model/make-table` model. `data()` returns the value for display and the formula for editing, which removes `handles.cells`' item swapping and cell accessors.
 
 The checks run the 40 oracle traces twice (partial and full demand) against `recompute-all`, plus Adapton's sharing, switching and history patterns. A paint of the 640×420 window reads 78 of 2,600 cells. An off-screen dependent is evaluated only when it is scrolled to.
 

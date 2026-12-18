@@ -138,7 +138,7 @@ Added or fixed in the library because a task needed it:
 
 Open gaps, each waiting for a second user:
 
-- **Tables.** `QTableWidgetItem` isn't a `QObject`, so Cells reads and writes cell text through the table's model inside `native/with`. A table model avoids items: the example-local [`support.table-model`](support/table_model.jank) (about 60 lines) is enough for `pull.cells`, but `cljn-qt.model` is list-only.
+- **Tables.** `QTableWidgetItem` isn't a `QObject`, so Cells reads and writes cell text through the table's model inside `native/with`. A table model avoids items: `pull.cells` uses `cljn-qt.model/make-table`.
 - **Effects beside a mount.** Mounted Timer and CRUD attach a `QTimer` or model to `ui/root` outside the view. The example-local [`support.effects`](support/effects.jank) makes three lifetimes checkable but doesn't shorten them.
 - **Provenance.** Spin boxes, sliders and check boxes have no user-only signal, and `qt/set-quiet!` hides writes from every listener. Comparing each signal with the rendered value works in mounted views ([constraints](../experimental/constraints/README.md)).
 - **Painting.** No ellipses or fills; Circle Drawer approximates them with polylines.
