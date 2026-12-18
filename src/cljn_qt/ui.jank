@@ -430,6 +430,10 @@
      (qt/gui #(let [_ (doseq [[k id] {:parent (:parent m) :owner (:owner m)}]
                         (when (and (pos? id) (not (qt/alive? id)))
                           (fail! (str (name k) " is not alive") {k id})))
+                    ;; Selected values before the view reads state. A change
+                    ;; before the watches exist (in :on-create, or from
+                    ;; another thread) is caught up below.
+                    seen (mapv (fn [[a select]] (select @a)) specs)
                     tree (create-tree! (parse-view (view)) (:parent m))]
                 (reset! (:tree m) tree)
                 (doseq [id [(:id tree) (:parent m) (:owner m)]] (file! id m))
@@ -437,7 +441,11 @@
                 ;; between would retire the mount before its watches exist.
                 (reset! (:subscriptions m) (mapv (fn [spec] (install-watch! nil spec schedule)) specs))
                 (reset! (:ids m) (:ids tree))
-                (swap! (:stats m) update :renders inc)))
+                (swap! (:stats m) update :renders inc)
+                ;; Later changes reach the watches; earlier ones only show
+                ;; here. One queued render, and none when nothing changed.
+                (when (some (fn [[[a select] v]] (not= v (select @a))) (map vector specs seen))
+                  (schedule nil nil))))
      m)))
 
 (defn render!

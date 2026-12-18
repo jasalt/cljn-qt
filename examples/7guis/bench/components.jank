@@ -40,7 +40,7 @@
     (t/settle!)
     (t/settle!)
     (println :after-setup @s :label (qt/get (ui/root m) :text) :renders (:renders (ui/stats m)))
-    (ui/render! m)
+    ;; Before cljn-qt-zpv: label "before", renders 1.
     (assert (= @s (qt/get (ui/root m) :text)))
     (ui/unmount! m)))
 

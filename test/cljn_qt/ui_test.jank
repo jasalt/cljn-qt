@@ -674,6 +674,28 @@ namespace cljn_qt_ui_test {
       (check "reject invalid watch before setup" (rejects? #(ui/mount! nil view {:watch [grid bad]}))))
     (check "invalid watch leaves no registrations" (zero? (watches grid)))))
 
+(defn- initial-mount-tests []
+  ;; A change between the view's first read and watch installation is caught
+  ;; up with one render; an unchanged start renders once.
+  (let [s (atom "before")
+        m (ui/mount! nil (fn [] [:QLabel {:text @s :on-create (fn [_] (reset! s "after"))}])
+                     {:watch [s]})]
+    (t/settle!)
+    (check "change during initial mount rendered" (= "after" (qt/get (ui/root m) :text)))
+    (check "catch-up is one render" (= 2 (:renders (ui/stats m))))
+    (ui/unmount! m))
+  (let [s (atom {:shown 1 :other 1})
+        m (ui/mount! nil (fn [] [:QLabel {:text (str (:shown @s))
+                                          :on-create (fn [_] (swap! s update :other inc))}])
+                     {:watch [[s :shown]]})]
+    (t/settle!)
+    (check "unselected initial change skips catch-up" (= 1 (:renders (ui/stats m))))
+    (ui/unmount! m))
+  (let [s (atom 0) m (ui/mount! nil (fn [] [:QLabel {:text (str @s)}]) {:watch [s]})]
+    (t/settle!)
+    (check "unchanged initial mount renders once" (= 1 (:renders (ui/stats m))))
+    (ui/unmount! m)))
+
 (defn- watch-tests [m next]
   (let [state-before (ui/stats m)]
     ;; Three changes in one turn: one render.
@@ -762,6 +784,7 @@ namespace cljn_qt_ui_test {
           (lifetime-tests)
           (subscription-tests)
           (selector-tests)
+          (initial-mount-tests)
           (quiet-tests)
           (let [m (mount-tests)]
             (handler-tests
