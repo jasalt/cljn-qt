@@ -600,6 +600,72 @@ namespace cljn_qt_ui_test {
     (check "omitted prop left" (= "tip" (qt/get (:title (ui/ids m)) :tool-tip)))
     m))
 
+(defn- after-render-tests []
+  (check ":after-render must be callable" (rejects? #(ui/mount! nil (fn [] [:QLabel]) {:after-render 1})))
+  ;; Every committed render, after ids are published, with what happened.
+  (let [s (atom {:text "a" :class :QLabel}) seen (atom [])
+        m (ui/mount! nil (fn [] (let [{:keys [text class]} @s] [class {:id :l :text text}]))
+                     {:after-render (fn [m info]
+                                      (swap! seen conj [info (qt/get (:l (ui/ids m)) :text)
+                                                        (= (ui/root m) (:l (ui/ids m)))]))})]
+    (ui/render! m)
+    (swap! s assoc :text "b") (ui/render! m)
+    (swap! s assoc :class :QPushButton) (ui/render! m)
+    (check "after-render sees each commit"
+           (= [[{:initial? true :replaced? false :changed? true} "a" true]
+               [{:initial? false :replaced? false :changed? false} "a" true]
+               [{:initial? false :replaced? false :changed? true} "b" true]
+               [{:initial? false :replaced? true :changed? true} "b" true]]
+              @seen))
+    ;; Not after a failed render or after the mount ended.
+    (reset! s {:text "c" :class :NoSuchClass})
+    (check "failed render rejected" (rejects? #(ui/render! m)))
+    (check "no after-render on failure" (= 4 (count @seen)))
+    (ui/unmount! m)
+    (check "no after-render after unmount" (= 4 (count @seen))))
+  ;; A render whose write synchronously ends the mount skips the callback.
+  ;; (qt/destroy! inside a running loop deletes later; until then the mount
+  ;; and its widgets are live, so the callback still runs.)
+  (let [kill? (atom false) seen (atom 0) holder (atom nil)
+        m (ui/mount! nil (fn [] [:QSlider {:value (if @kill? 5 0)
+                                           :on {:value-changed (fn [_] (ui/unmount! @holder))}}])
+                     {:after-render (fn [_ _] (swap! seen inc))})]
+    (reset! holder m)
+    (reset! kill? true)
+    (ui/render! m)
+    (check "no after-render once a write ended the mount" (and (nil? (ui/root m)) (= 1 @seen))))
+  ;; State changed in the callback queues one render; render! inside throws.
+  (let [s (atom 0) calls (atom 0) inner (atom nil)
+        m (ui/mount! nil (fn [] [:QLabel {:text (str @s)}])
+                     {:watch [s]
+                      :after-render (fn [m _]
+                                      (swap! calls inc)
+                                      (when (< @s 1) (swap! s inc))
+                                      (when (nil? @inner) (reset! inner (rejects? #(ui/render! m)))))})]
+    (check "callback change rendered once later" (and (= 1 @calls) (= "0" (qt/get (ui/root m) :text))))
+    (t/settle!)
+    (t/settle!)
+    (check "callback change committed" (and (= 2 @calls) (= "1" (qt/get (ui/root m) :text))
+                                            (= 2 (:renders (ui/stats m)))))
+    (check "render! from own callback throws" (true? @inner))
+    (ui/unmount! m))
+  ;; A throwing callback is reported; the commit stands.
+  (let [reporter @qt/on-error errors (atom []) s (atom "x")
+        m (ui/mount! nil (fn [] [:QLabel {:text @s}])
+                     {:after-render (fn [_ {:keys [initial?]}] (when-not initial? (throw (ex-info "after" {}))))})]
+    (reset! qt/on-error (fn [_ ctx] (swap! errors conj (:phase ctx))))
+    (reset! s "y")
+    (ui/render! m)
+    (reset! qt/on-error reporter)
+    (check "after-render error reported" (= [:after-render] @errors))
+    (check "after-render error keeps commit" (= "y" (qt/get (ui/root m) :text)))
+    (reset! s "z")
+    (reset! qt/on-error (fn [_ _]))
+    (ui/render! m)
+    (reset! qt/on-error reporter)
+    (check "mount not dirtied by callback error" (= "z" (qt/get (ui/root m) :text)))
+    (ui/unmount! m)))
+
 (defn- quiet-tests []
   (check "quiet must be a set of property keywords"
          (every? (fn [q] (rejects? #(ui/build [:QSlider {:quiet q}]))) [true [:value] #{1}]))
@@ -830,6 +896,7 @@ namespace cljn_qt_ui_test {
           (subscription-tests)
           (selector-tests)
           (initial-mount-tests)
+          (after-render-tests)
           (quiet-tests)
           (let [m (mount-tests)]
             (handler-tests

@@ -117,7 +117,7 @@ Object operations (`make`, `get`, `set!`, `on!`, `gui`, …) may be called from 
 
 Re-evaluating `on!` replaces that signal's handler (or the handler under the same key). Pass a var (`#'on-click`) when redefinition should take effect immediately. Use `defonce` for windows you do not want to recreate on every evaluation.
 
-Callback exceptions go to `(@on-error e ctx)` and do not terminate the app by default; `ctx` has `:kind`, `:phase` (`:handler`, `:override` or `:call`) and `:id` with `:signal` (`:override` for native overrides) or `:context`. When one of a signal's handlers throws, the others still run. An `on-error` that itself throws is reported and the app keeps running. `run!` with `{:on-error :quit}` exits and rethrows. If `run!`'s setup function throws, `run!` always stops and rethrows.
+Callback exceptions go to `(@on-error e ctx)` and do not terminate the app by default; `ctx` has `:kind`, `:phase` (`:handler`, `:override` or `:call`; `ui` adds `:render` and `:after-render`) and `:id` with `:signal` (`:override` for native overrides) or `:context`. When one of a signal's handlers throws, the others still run. An `on-error` that itself throws is reported and the app keeps running. `run!` with `{:on-error :quit}` exits and rethrows. If `run!`'s setup function throws, `run!` always stops and rethrows.
 
 ## Lifecycle and nREPL
 

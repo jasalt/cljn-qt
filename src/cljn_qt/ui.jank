@@ -398,11 +398,32 @@
                (when-not (#{(:id t) (:parent m)} id)
                  (cpp/jqt.child_remove (:parent m) (:id t))))))))
 
+(defn- after-render!
+  "Run m's :after-render callback for a committed render. GUI thread."
+  [m info]
+  (when-let [f (:after-render m)]
+    ;; A write during the render may have destroyed an anchor.
+    (when @(:tree m)
+      (reset! (:in-after-render m) true)
+      (try (f m info)
+           (catch cpp/jank.runtime.object_ref e
+             (when-not (qt/callback-error! e "value" (or (ex-message e) "after-render failed")
+                                           "after-render" 0 "after-render")
+               (throw e)))
+           (finally (reset! (:in-after-render m) false))))))
+
 (defn mount!
   "Render (view) into parent (nil for a top-level window) and keep it in sync.
    Each :watch entry is an atom or [atom selector]. A change to the selected
    value schedules a render; changes in one turn cause one render.
    Returns a mount; see render!, ids, unmount!.
+
+   opts :after-render (fn [m info]) runs on the GUI thread after each
+   render that commits, once ids and root are current. info has :initial?,
+   :replaced? and :changed? (false when an equal description was skipped).
+   Not called after a failed render or once the mount has ended. It may
+   change watched state (one queued render) but not call render! on m.
+   No layout or paint has happened yet.
 
    The mount ends by itself when its root or parent is destroyed, or its
    opts :owner (an object id) is. An owner outside the tree also deletes the
@@ -412,10 +433,13 @@
   ([parent view] (mount! parent view {}))
   ([parent view opts]
    (let [specs (mapv watch-spec (:watch opts))
+         _ (when-not (or (nil? (:after-render opts)) (ifn? (:after-render opts)))
+             (fail! ":after-render is not callable" {}))
          m {:view view :parent (or parent 0) :watch (mapv first specs)
             :owner (or (:owner opts) 0) :serial (swap! mount-serial inc)
             :tree (atom nil) :dirty (atom false) :ids (atom {}) :queued (atom false)
             :subscriptions (atom [])
+            :after-render (:after-render opts) :in-after-render (atom false)
             :stats (atom {:renders 0 :created 0 :destroyed 0 :moved 0})}
          schedule (fn [_ _]
                     (when (and @(:tree m) (compare-and-set! (:queued m) false true))
@@ -445,7 +469,8 @@
                 ;; Later changes reach the watches; earlier ones only show
                 ;; here. One queued render, and none when nothing changed.
                 (when (some (fn [[[a select] v]] (not= v (select @a))) (map vector specs seen))
-                  (schedule nil nil))))
+                  (schedule nil nil))
+                (after-render! m {:initial? true :replaced? false :changed? true})))
      m)))
 
 (defn render!
@@ -453,7 +478,9 @@
    replaces the whole tree."
   [m]
   (qt/gui
-    #(let [old @(:tree m)
+    #(let [_ (when @(:in-after-render m)
+               (fail! "render! called from the mount's own :after-render" {}))
+           old @(:tree m)
            source ((:view m))
            dirty? @(:dirty m)
            new (when-not (and old (not dirty?) (vector? source) (unchanged? (:source old) source))
@@ -497,6 +524,7 @@
        (when (qt/observing)
          (qt/emit! {:kind :render :root (:id @(:tree m)) :replaced replaced?
                     :stats (merge-with - @(:stats m) before)}))
+       (after-render! m {:initial? false :replaced? replaced? :changed? (boolean new)})
        nil)))
 
 (defn root "The root object id of m." [m] (:id @(:tree m)))

@@ -231,6 +231,38 @@ leave it as a stray top-level window.
 Redefining `view` at the REPL takes effect on the next render. Pass the var
 (`#'view`) to `mount!` so the newest definition is always used.
 
+## After a render
+
+Work that needs the committed widgets, rather than the description, goes in
+`:after-render`:
+
+```clojure
+(ui/mount! nil #(tracker-view ctx)
+           {:watch [[state tracker-input]]
+            :after-render (fn [m {:keys [initial? replaced? changed?]}]
+                            (update-ticker! (ui/ids m)))})
+```
+
+- `(f m info)` runs on the GUI thread after every render of `m` that
+  commits. This includes the first render in `mount!`, explicit `render!`
+  calls, renders queued by watches, and renders skipped because the
+  description was equal (`:changed? false`). `(ui/ids m)` and `(ui/root m)`
+  already refer to the new tree. `:replaced? true` means the root, and
+  therefore every id, is new.
+- It is not called when the view or the update fails, or when the mount
+  ended during the render, for example because a handler fired by a
+  property write unmounted it.
+- Changing watched state inside it queues one more render, as anywhere else.
+  Calling `ui/render!` on the same mount from inside it throws, so a
+  callback cannot recurse into its own mount.
+- If it throws, the error goes to `qt/on-error` with
+  `:phase :after-render`. The render stays committed.
+- Qt hasn't laid out or painted yet. Size hints are current, but geometry
+  may not be. Use `qt/on-event!` with `:resize` or `:show` for final
+  geometry.
+
+The design is in the [ADR](../adr/2026-12-18-mount-after-render.md).
+
 ## Stable handlers
 
 An `#(...)` or `(fn ...)` written inside the view is a new object on every

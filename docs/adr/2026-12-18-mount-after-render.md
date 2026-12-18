@@ -1,8 +1,8 @@
-# Mount-scoped post-commit callback (proposed)
+# Mount-scoped post-commit callback
 
 Date: 2026-12-18
 
-Status: **Proposed.** Not implemented. Bead `cljn-qt-2lc`.
+Status: **Accepted.** Implemented in `cljn-qt.ui` (bead `cljn-qt-2lc`). See "Implementation notes" at the end.
 
 ## Context
 
@@ -123,3 +123,21 @@ Tests in `ui-test`:
 - `ui/render!` called from inside the callback throws.
 - A throwing callback reports `:phase :after-render`, and the tree stays
   committed.
+
+## Implementation notes (2026-12-18)
+
+- Implemented as proposed. The callback is skipped when `(:tree m)` is nil
+  when it would run, which is the same check `retire!` relies on.
+- **Writing this found a latent bug.** `render!` restored a retired mount's
+  tree when a synchronous signal during reconciliation unmounted it, because
+  it reset `(:tree m)` with the reconciled result unconditionally. A
+  root replacement whose `:on-create` ended the mount had the same problem.
+  Both paths now leave a retired mount retired, and delete a replacement root
+  built for a mount that ended meanwhile.
+- Covered in `ui-test` (`after-render-tests`): ordering and `info` for initial,
+  equal, changed and replaced renders; no call after failure, unmount, or a
+  write that unmounts; one queued render for a callback's state change;
+  `render!` from the callback throws; a throwing callback is reported with
+  `:phase :after-render` and the commit stands. Each assertion was checked
+  against a deliberately broken implementation. Without the recursion guard
+  the test binary crashes with a stack overflow.
