@@ -208,7 +208,8 @@ leave it as a stray top-level window.
 - Reconciliation removes stale `:on` handlers and installs new ones before
   writing that widget's properties, so synchronous signals reach the new
   handlers. Changed handlers replace previous handlers, never stack. A fresh
-  closure makes its branch unequal even when other props are unchanged.
+  closure makes its branch unequal even when other props are unchanged; see
+  [stable handlers](#stable-handlers).
   Handlers added with `qt/on!` under your own keys are left alone.
 - A throwing view goes to `qt/on-error` with `:phase :render`, and the tree
   keeps its last good state. Invalid duplicate IDs or sibling keys are also
@@ -229,6 +230,69 @@ leave it as a stray top-level window.
 
 Redefining `view` at the REPL takes effect on the next render. Pass the var
 (`#'view`) to `mount!` so the newest definition is always used.
+
+## Stable handlers
+
+An `#(...)` or `(fn ...)` written inside the view is a new object on every
+render and never compares equal to the previous one. Its whole branch is
+then reconciled and its handlers reinstalled, even when nothing visible
+changed. Create handlers once, outside the view, so that equal descriptions
+are skipped:
+
+```clojure
+(let [n (atom 0)
+      increment! (fn [] (swap! n inc))]
+  (ui/mount! nil
+    (fn [] [:QPushButton {:text (str @n) :on {:clicked increment!}}])
+    {:watch [n]}))
+```
+
+For list items, keep one handler per item key for the life of the mount,
+and pass the lookup to the view:
+
+```clojure
+(defn- toggle-step! [r st]
+  (swap! grid update-in [:rows r :on] #(if (% st) (disj % st) (conj % st))))
+
+(defn seq-view [step-handler]
+  (let [{:keys [rows]} @grid]
+    [:QWidget {:layout :vbox}
+     (for [[r {:keys [on]}] (map-indexed vector rows)]
+       [:QWidget {:key r :layout :hbox}
+        (for [st (range 16)]
+          [:QPushButton {:key st :checkable true :checked (contains? on st)
+                         :on {:clicked (step-handler r st)}}])])]))
+
+(let [step-handler (memoize (fn [r st] (fn [] (toggle-step! r st))))]
+  (ui/mount! win #(seq-view step-handler) {:watch [grid]}))
+```
+
+Rules for a reused handler:
+
+- **Capture only what identifies the action.** Use the row and step, the
+  entry ID, or the date. Read everything else from current state when the
+  signal fires. A handler that captures a whole entry, cached by ID alone,
+  acts on old data after that entry changes.
+- **Key it by what it represents, not by where it is shown.** A calendar
+  that reuses day cells across months needs the date in the key, not the
+  cell index.
+- **Keep the cache with the mount.** A `let` around `mount!` is released
+  with the mount. A global `defonce` cache retains every key and everything
+  the closures capture.
+- **Bound the key space.** `memoize` never evicts. That is fine for 16 steps
+  per row, but not for keys that grow without limit, such as record IDs
+  from a long session.
+
+Calling a top-level function from the hoisted closure, like `toggle-step!`
+above, still picks up REPL redefinitions, because the var is looked up on
+each call. Redefining the closure's own body, however, needs a new mount.
+
+In the [component probe](../research/components.md#what-the-probes-establish),
+rendering 100 keyed buttons took about 4 ms with fresh closures. With
+hoisted handlers it took 0.15 ms when nothing changed, and about 1.5 ms when
+only the window title changed. Hoisting matters most for frequently
+rendered lists. For a view that renders once per click, write handlers
+wherever they read most clearly.
 
 ## Owner-bound subscriptions
 
