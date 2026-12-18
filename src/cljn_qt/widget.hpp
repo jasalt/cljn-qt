@@ -1,6 +1,7 @@
 #pragma once
 #include "kernel.hpp"
 #include <QAbstractListModel>
+#include <QAbstractTableModel>
 #include <QPainter>
 #include <QPaintEvent>
 #include <utility>
@@ -127,62 +128,118 @@ namespace jqt_widget
     return out;
   }
 
-  // Base of generated list models: exposes QAbstractListModel's protected
-  // change notifications so cljn-qt.model can drive any generated model.
-  class list_base : public QAbstractListModel
+  // What cljn-qt.model needs from any generated model: Qt's protected change
+  // notifications, made callable. Implemented once for each base class.
+  class model_notifier
   {
   public:
-    using QAbstractListModel::QAbstractListModel;
-    void begin_reset() { beginResetModel(); }
-    void end_reset() { endResetModel(); }
-    void begin_insert(int first, int last)
+    virtual ~model_notifier() = default;
+    virtual void begin_reset() = 0;
+    virtual void end_reset() = 0;
+    virtual void begin_insert(int first, int last) = 0;
+    virtual void end_insert() = 0;
+    virtual void begin_remove(int first, int last) = 0;
+    virtual void end_remove() = 0;
+    virtual bool begin_move(int first, int last, int to) = 0;
+    virtual void end_move() = 0;
+    // Rows [first,last], all columns.
+    virtual void changed(int first, int last, object_ref roles) = 0;
+    // The cells from [row0 col0] to [row1 col1] inclusive.
+    virtual void changed_cells(int row0, int col0, int row1, int col1, object_ref roles) = 0;
+    virtual QAbstractItemModel *item_model() = 0;
+  };
+
+  template <typename Base>
+  class notifying : public Base, public model_notifier
+  {
+  public:
+    using Base::Base;
+    void begin_reset() override { this->beginResetModel(); }
+    void end_reset() override { this->endResetModel(); }
+    void begin_insert(int first, int last) override
     {
-      if(first < 0 || last < first || first > rowCount())
+      if(first < 0 || last < first || first > this->rowCount())
         throw std::runtime_error{ "cljn-qt: invalid insertion range" };
-      beginInsertRows({}, first, last);
+      this->beginInsertRows({}, first, last);
     }
-    void end_insert() { endInsertRows(); }
-    void begin_remove(int first, int last)
+    void end_insert() override { this->endInsertRows(); }
+    void begin_remove(int first, int last) override
     {
-      if(first < 0 || last < first || last >= rowCount())
+      if(first < 0 || last < first || last >= this->rowCount())
         throw std::runtime_error{ "cljn-qt: invalid removal range" };
-      beginRemoveRows({}, first, last);
+      this->beginRemoveRows({}, first, last);
     }
-    void end_remove() { endRemoveRows(); }
+    void end_remove() override { this->endRemoveRows(); }
     /* Rows [first,last] move so they sit before row `to` of the old order
      * (Qt's destinationChild). Returns false for a no-op move, which Qt
      * refuses: `to` inside [first, last+1]. */
-    bool begin_move(int first, int last, int to)
+    bool begin_move(int first, int last, int to) override
     {
-      if(first < 0 || last < first || last >= rowCount() || to < 0 || to > rowCount())
+      if(first < 0 || last < first || last >= this->rowCount() || to < 0 || to > this->rowCount())
         throw std::runtime_error{ "cljn-qt: invalid move range" };
       if(to >= first && to <= last + 1)
         return false;
-      return beginMoveRows({}, first, last, {}, to);
+      return this->beginMoveRows({}, first, last, {}, to);
     }
-    void end_move() { endMoveRows(); }
-    void changed(int first, int last, object_ref roles)
+    void end_move() override { this->endMoveRows(); }
+    void changed(int first, int last, object_ref roles) override
     {
-      if(first < 0 || last < first || last >= rowCount())
+      if(first < 0 || last < first || last >= this->rowCount())
+        throw std::runtime_error{ "cljn-qt: invalid changed range" };
+      changed_cells(first, 0, last, static_cast<QAbstractItemModel *>(this)->columnCount() - 1, roles);
+    }
+    void changed_cells(int row0, int col0, int row1, int col1, object_ref roles) override
+    {
+      auto const columns{ static_cast<QAbstractItemModel *>(this)->columnCount() };
+      if(row0 < 0 || row1 < row0 || row1 >= this->rowCount() || col0 < 0 || col1 < col0 || col1 >= columns)
         throw std::runtime_error{ "cljn-qt: invalid changed range" };
       QList<int> selected;
       for(auto it{ jank::runtime::seq(roles) }; it.is_some(); it = jank::runtime::next(it))
         selected.push_back(static_cast<int>(jank::runtime::to_int(jank::runtime::first(it))));
-      Q_EMIT dataChanged(index(first, 0), index(last, 0), selected);
+      Q_EMIT this->dataChanged(this->index(row0, col0), this->index(row1, col1), selected);
     }
-    void changed(QModelIndex const &i) { Q_EMIT dataChanged(i, i, {}); }
+    QAbstractItemModel *item_model() override { return this; }
   };
+
+  // The classes generated models derive from (see cljn-qt.widget).
+  class list_base : public notifying<QAbstractListModel>
+  {
+  public:
+    using notifying<QAbstractListModel>::notifying;
+  };
+  class table_base : public notifying<QAbstractTableModel>
+  {
+  public:
+    using notifying<QAbstractTableModel>::notifying;
+  };
+
+  // headerData: (fn [id orientation section role-number]); orientation is
+  // :horizontal or :vertical. :default or no handler uses the base.
+  template <typename Base>
+  QVariant header(bool ready, QObject const *self, char const *cls, int section, Qt::Orientation o, int role,
+                  Base &&base)
+  {
+    auto const r{ call(ready, self, cls, "header-data",
+                       jqt::conv::kw(o == Qt::Horizontal ? "horizontal" : "vertical"),
+                       jqt::make_box(section), jqt::make_box(role)) };
+    if(!r) return base();
+    if(r->is_nil()) return {};
+    QVariant out;
+    auto const id{ jqt::id_of(const_cast<QObject *>(self)) };
+    jqt::guard([&] { out = jqt::to_variant(*r); }, "header-data", id, "override");
+    return out;
+  }
 
   // setData: (fn [id index role value]) truthy when changed. Emits
   // dataChanged for all roles, since an edit can affect derived roles.
-  inline bool set_data(bool ready, list_base *self, char const *cls, QModelIndex const &i,
+  inline bool set_data(bool ready, QAbstractItemModel *self, char const *cls, QModelIndex const &i,
                        QVariant const &value, int role)
   {
     if(!i.isValid() || i.model() != self) return false;
     auto const r{ call(ready, self, cls, "set-data", jqt::model_index(i), jqt::make_box(role),
                        jqt::to_jank(value)) };
     bool const changed{ r && jank::runtime::truthy(*r) };
-    if(changed) self->changed(i);
+    if(changed) Q_EMIT self->dataChanged(i, i, {});
     return changed;
   }
 
@@ -222,10 +279,10 @@ namespace jqt_widget
     return result;
   }
 
-  inline list_base *list(long long id)
+  inline model_notifier *notifier(long long id)
   {
-    auto *m{ dynamic_cast<list_base *>(jqt::object(id)) };
-    if(!m) throw std::runtime_error{ "cljn-qt: object is not a generated list model" };
+    auto *m{ dynamic_cast<model_notifier *>(jqt::object(id)) };
+    if(!m) throw std::runtime_error{ "cljn-qt: object is not a generated model" };
     return m;
   }
 

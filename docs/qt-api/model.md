@@ -1,7 +1,7 @@
-# List models
+# List and table models
 
 `cljn-qt.model` implements the virtual methods of a native `QAbstractListModel`
-in ClojureNative. It uses public Qt APIs: no moc, private headers, or dynamic metadata.
+or `QAbstractTableModel` in ClojureNative. It uses public Qt APIs: no moc, private headers, or dynamic metadata.
 Run `./dev model-demo` (REPL) or `./run model-demo` (AOT).
 
 ```clojure
@@ -60,6 +60,32 @@ virtuals must return promptly and must not wait on workers needing Qt.
 `attach!` accepts an item view, not a combo box, and does not transfer model
 ownership. Parent the model to the window or explicitly destroy it.
 `current-index`, `set-current!`, and `edit!` operate on the view.
+
+### Table models
+
+`(model/make-table handlers)` creates a `QAbstractTableModel` for
+`QTableView`, with `make`'s handlers plus a required `:column-count (fn [id])`
+and an optional `:header-data (fn [id orientation section role])`.
+Handlers receive the cell as `{:row :column :model id}`. Without
+`:header-data` Qt numbers sections from 1. The notification functions
+(`reset!`, `insert!`, `remove!`, `move!`) work on rows; `changed!` covers whole
+rows, `(model/changed-cells! id [row col] [row col] roles)` a rectangle.
+Qt asks for each role of each visible cell, so answer only the roles with
+data and return `nil` for the others.
+
+```clojure
+(def table
+  (model/make-table
+   {:row-count (fn [_] 3) :column-count (fn [_] 2)
+    :data (fn [_ {:keys [row column]} role]
+            (when (#{:display :edit} role) (str row "," column)))
+    :header-data (fn [_ orientation section role]
+                   (when (= role :display)
+                     (if (= orientation :horizontal) (str "Col " section) (str section))))}))
+(model/attach! table-view table)
+```
+
+Trees are not supported yet.
 
 ### Selection
 

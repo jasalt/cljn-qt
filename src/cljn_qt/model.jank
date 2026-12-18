@@ -1,6 +1,7 @@
 (ns cljn-qt.model
-  "QAbstractListModel with ClojureNative handlers, using only public Qt APIs.
-   Data is read from handlers; call the notification functions around edits."
+  "QAbstractListModel and QAbstractTableModel with ClojureNative handlers,
+   using only public Qt APIs. Data is read from handlers; call the
+   notification functions around edits."
   (:refer-clojure :exclude [get set! reset!])
   (:require [cljn-qt.core :as qt]
             [cljn-qt.convert :as c]
@@ -42,6 +43,39 @@
     (set? f) (reduce bit-or 0 (map flag-value f))
     :else (throw (ex-info "cljn-qt: flags must be a keyword, set or integer" {:flags f}))))
 
+(defn- build!
+  "Shared by make and make-table: validate handlers, create a class-name
+   object and store the handlers in its state."
+  [class-name required {:keys [data set-data flags roles] :as handlers} parent]
+  (doseq [k required]
+    (when-not (ifn? (clojure.core/get handlers k))
+      (throw (ex-info (str "cljn-qt: model requires callable " (pr-str required)) {:handlers handlers}))))
+  (when (and set-data (not (ifn? set-data)))
+    (throw (ex-info "cljn-qt: :set-data must be callable" {:handler set-data})))
+  (when (and flags (not (ifn? flags)))
+    (throw (ex-info "cljn-qt: :flags must be callable" {:handler flags})))
+  (when-let [h (:header-data handlers)]
+    (when-not (ifn? h)
+      (throw (ex-info "cljn-qt: :header-data must be callable" {:handler h}))))
+  (when-not (or (nil? roles) (map? roles))
+    (throw (ex-info "cljn-qt: :roles must be a map" {:roles roles})))
+  (check-roles! roles)
+  (qt/gui
+    (fn []
+      (let [id (qt/make class-name {} (or parent 0))
+            complete? (atom false)]
+        (try
+          (qt/swap-state! id assoc :model-handlers
+                          (cond-> handlers
+                            (nil? flags) (assoc :flags
+                                           (fn [_ _]
+                                             (if set-data #{:enabled :selectable :editable}
+                                                 #{:enabled :selectable})))
+                            true (update :roles #(or % {}))))
+          (clojure.core/reset! complete? true)
+          id
+          (finally (when-not @complete? (qt/destroy! id))))))))
+
 (defn make
   "Create a list model. Handlers:
      :row-count (fn [id] n)                         required
@@ -54,31 +88,21 @@
    #{:enabled :selectable}, plus :editable when :set-data is supplied.
    Vars are resolved on each call, so redefinition is live. Returns the id."
   ([handlers] (make handlers 0))
-  ([{:keys [row-count data set-data flags roles] :as handlers} parent]
-   (when-not (and (ifn? row-count) (ifn? data))
-     (throw (ex-info "cljn-qt: model requires callable :row-count and :data" {:handlers handlers})))
-   (when (and set-data (not (ifn? set-data)))
-     (throw (ex-info "cljn-qt: :set-data must be callable" {:handler set-data})))
-   (when (and flags (not (ifn? flags)))
-     (throw (ex-info "cljn-qt: :flags must be callable" {:handler flags})))
-   (when-not (or (nil? roles) (map? roles))
-     (throw (ex-info "cljn-qt: :roles must be a map" {:roles roles})))
-   (check-roles! roles)
-   (qt/gui
-     (fn []
-       (let [id (qt/make :CljnListModel {} (or parent 0))
-             complete? (atom false)]
-         (try
-           (qt/swap-state! id assoc :model-handlers
-                           (cond-> handlers
-                             (nil? flags) (assoc :flags
-                                            (fn [_ _]
-                                              (if set-data #{:enabled :selectable :editable}
-                                                  #{:enabled :selectable})))
-                             true (update :roles #(or % {}))))
-           (clojure.core/reset! complete? true)
-           id
-           (finally (when-not @complete? (qt/destroy! id)))))))))
+  ([handlers parent] (build! :CljnListModel [:row-count :data] handlers parent)))
+
+(defn make-table
+  "Create a table model (QAbstractTableModel) for QTableView and similar. The
+   handlers are make's, plus:
+     :column-count (fn [id] n)                              required
+     :header-data  (fn [id orientation section role] value) optional
+   orientation is :horizontal or :vertical. Without :header-data (or when it
+   returns :default) Qt numbers sections from 1. :data and :set-data get the
+   cell as {:row :column :model id}. Qt asks for each role of each visible
+   cell, so :data should answer only the roles it has data for and return nil
+   for the rest. Notify with insert!, remove!, move!, reset!, changed! (whole
+   rows) and changed-cells! (a rectangle). Returns the id."
+  ([handlers] (make-table handlers 0))
+  ([handlers parent] (build! :CljnTableModel [:row-count :column-count :data] handlers parent)))
 
 (defn- handlers [id] (:model-handlers (qt/state id)))
 (defn- handler [id k]
@@ -88,6 +112,11 @@
 ;; Called by the generated overrides below; no ClojureNative objects are retained in
 ;; C++. Handlers are looked up per call, so redefinition is live.
 (defn row-count [id] ((handler id :row-count) id))
+(defn column-count [id] ((handler id :column-count) id))
+(defn model-header-data [id orientation section role-number]
+  (if-let [f (:header-data (handlers id))]
+    (f id orientation section (role-keywords role-number role-number))
+    :default))
 (defn model-data [id index role-number]
   ((handler id :data) id index (role-keywords role-number role-number)))
 (defn model-set-data [id index role-number value]
@@ -106,6 +135,15 @@
    :data #'model-data
    :set-data #'model-set-data
    :flags #'model-flags
+   :role-names #'model-role-names})
+
+(widget/defwidget CljnTableModel :QAbstractTableModel
+  {:row-count #'row-count
+   :column-count #'column-count
+   :data #'model-data
+   :set-data #'model-set-data
+   :flags #'model-flags
+   :header-data #'model-header-data
    :role-names #'model-role-names})
 
 (defn- range! [first last]
@@ -165,6 +203,19 @@
    (range! first last)
    (qt/gui #(cpp/jqt_model.changed id (cpp/cast cpp/int first) (cpp/cast cpp/int last)
                                   (mapv role selected)))
+   nil))
+
+(defn changed-cells!
+  "Notify views that the cells from [row col] to [row col] (inclusive)
+   changed. Optional roles limits the notification, e.g. [:display]. Use it
+   for a rectangle of a table; changed! covers whole rows."
+  ([id from to] (changed-cells! id from to []))
+  ([id [row0 col0] [row1 col1] selected]
+   (range! row0 row1)
+   (range! col0 col1)
+   (qt/gui #(cpp/jqt_model.changed_cells id (cpp/cast cpp/int row0) (cpp/cast cpp/int col0)
+                                        (cpp/cast cpp/int row1) (cpp/cast cpp/int col1)
+                                        (mapv role selected)))
    nil))
 
 (defn layout-changed!

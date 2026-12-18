@@ -30,17 +30,19 @@ prints them.
 | `:resize-event` | QWidget | `(fn [id event])`; the base runs first | — |
 | `:close-event` | QWidget | `(fn [id event])`; `false` vetoes | base |
 | `:size-hint`, `:minimum-size-hint` | QWidget | `(fn [id])` → `{:width :height}` | base |
-| `:row-count` (required) | QAbstractListModel | `(fn [id])` → integer | `0` |
-| `:data` (required) | QAbstractListModel | `(fn [id index role-number])` | invalid QVariant |
-| `:set-data` | QAbstractListModel | `(fn [id index role-number value])` → truthy when changed | `false` |
-| `:flags` | QAbstractListModel | `(fn [id index])` → integer mask | enabled, selectable |
-| `:role-names` | QAbstractListModel | `(fn [id])` → `{"name" role}` | Qt's standard roles |
+| `:row-count` (required) | QAbstractListModel, QAbstractTableModel | `(fn [id])` → integer | `0` |
+| `:column-count` (required) | QAbstractTableModel | `(fn [id])` → integer | `0` |
+| `:data` (required) | QAbstractListModel, QAbstractTableModel | `(fn [id index role-number])` | invalid QVariant |
+| `:set-data` | QAbstractListModel, QAbstractTableModel | `(fn [id index role-number value])` → truthy when changed | `false` |
+| `:flags` | QAbstractListModel, QAbstractTableModel | `(fn [id index])` → integer mask | enabled, selectable |
+| `:header-data` | QAbstractTableModel | `(fn [id orientation section role-number])`; orientation is `:horizontal` or `:vertical`; `nil` for none | base (section number from 1) |
+| `:role-names` | QAbstractListModel, QAbstractTableModel | `(fn [id])` → `{"name" role}` | Qt's standard roles |
 
 Event maps have the same shape as in `qt/on-event!`. Model indexes are
 `{:row :column :model id}`. An event handler that returns anything except
-`:default` or `false` accepts the event. For list models, use
-`cljn-qt.model`'s notification functions (`insert!`, `changed!`, …); they
-work with any generated list model.
+`:default` or `false` accepts the event. For list and table
+models, use `cljn-qt.model`'s notification functions (`insert!`, `changed!`,
+`changed-cells!`, …); they work with any generated model.
 
 ## Fallback policy
 

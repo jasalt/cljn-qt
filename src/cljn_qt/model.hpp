@@ -22,7 +22,7 @@ namespace jqt_model
     return result;
   }
 
-  inline jqt_widget::list_base *get(long long id) { return jqt_widget::list(id); }
+  inline jqt_widget::model_notifier *get(long long id) { return jqt_widget::notifier(id); }
   inline void begin_reset(long long id) { get(id)->begin_reset(); }
   inline void end_reset(long long id) { get(id)->end_reset(); }
   inline void begin_insert(long long id, int first, int last) { get(id)->begin_insert(first, last); }
@@ -32,13 +32,17 @@ namespace jqt_model
   inline bool begin_move(long long id, int first, int last, int to) { return get(id)->begin_move(first, last, to); }
   inline void end_move(long long id) { get(id)->end_move(); }
   inline void changed(long long id, int first, int last, jqt::object_ref roles) { get(id)->changed(first, last, roles); }
-  inline object_ref roles(long long id) { return role_names(get(id)->roleNames()); }
+  inline void changed_cells(long long id, int row0, int col0, int row1, int col1, jqt::object_ref roles)
+  {
+    get(id)->changed_cells(row0, col0, row1, col1, roles);
+  }
+  inline object_ref roles(long long id) { return role_names(get(id)->item_model()->roleNames()); }
 
   inline void view_model(long long view, long long model)
   {
     auto *v{ qobject_cast<QAbstractItemView *>(jqt::object(view)) };
     if(!v) throw std::runtime_error{ "cljn-qt: model view must be a QAbstractItemView" };
-    v->setModel(get(model));
+    v->setModel(get(model)->item_model());
   }
   inline object_ref current_index(long long view)
   {

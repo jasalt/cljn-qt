@@ -138,4 +138,4 @@ the widget to an image and checks pixels.
 ## Remaining
 
 Items 1–6 and 9–10 are done. Open: runtime classes across threads (7), QML
-(8), table/tree model bases and per-class ClojureNative wrappers for non-slot API.
+(8), tree model bases (table models are done: `model/make-table`) and per-class ClojureNative wrappers for non-slot API.

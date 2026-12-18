@@ -11,6 +11,8 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
 
 (n/defnative QAbstractItemModel)
 (n/defnative QTableWidget)
+(n/defnative QTableView)
+(n/defctor QTableView [QWidget*])
 (n/defctor QTableWidget [int int QWidget*])
 
 (defmacro ^:private with-index
@@ -272,9 +274,73 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
     (qt/destroy! view)
     (qt/destroy! m)))
 
+(defn- table-tests []
+  (let [grid (atom [["a" "b" "c"] ["d" "e" "f"]])
+        writes (atom [])
+        m (model/make-table
+           {:row-count (fn [_] (count @grid))
+            :column-count (fn [_] (count (first @grid)))
+            :data (fn [_ {:keys [row column]} role]
+                    (case role
+                      (:display :edit) (get-in @grid [row column])
+                      :tool-tip (str "tip " row "," column)
+                      nil))
+            :set-data (fn [_ {:keys [row column]} role value]
+                        (swap! writes conj [row column role value])
+                        (swap! grid assoc-in [row column] value)
+                        true)
+            :header-data (fn [_ orientation section role]
+                           (when (= role :display)
+                             (if (= orientation :horizontal) (str "H" section) (str "V" section))))})
+        win (qt/make :QWidget {})
+        view (n/make QTableView win)
+        changes (atom [])]
+    (model/attach! view m)
+    (qt/on! m :data-changed (fn [from to] (swap! changes conj [(:row from) (:column from) (:row to) (:column to)])))
+    (assert (= {:rows 2 :columns 3} (model/size view)))
+    (assert (= ["a" "d"] (model/texts view 0)))
+    (assert (= "f" (model/text view 1 2)))
+    (assert (= "tip 1,2" (model/cell view 1 2 :tool-tip)))
+    (assert (nil? (model/cell view 0 3)) "no such column")
+    (assert (= 1 (model/set-cells! view [[0 1 "B"]])) "writes go through set-data")
+    (assert (= [[0 1 :edit "B"]] @writes))
+    (assert (= "B" (model/text view 0 1)))
+    (assert (= [[0 1 0 1]] @changes) "a write notifies as the one cell")
+    (reset! changes [])
+    (model/changed! m 0 1)
+    (assert (= [[0 0 1 2]] @changes) "changed! covers whole rows, all columns")
+    (reset! changes [])
+    (model/changed-cells! m [0 1] [1 2] [:display])
+    (assert (= [[0 1 1 2]] @changes) "changed-cells! covers a rectangle")
+    (assert (thrown (fn [] (model/changed-cells! m [0 0] [0 3]))) "a column outside the model is rejected")
+    (assert (thrown (fn [] (model/changed-cells! m [1 0] [0 0]))) "an inverted rectangle is rejected")
+    (let [inserted (atom [])]
+      (qt/on! m :rows-inserted (fn [_ a b] (swap! inserted conj [a b])))
+      (model/insert! m 1 1 #(swap! grid (fn [g] (into [(first g) ["x" "y" "z"]] (rest g)))))
+      (assert (= [[1 1]] @inserted))
+      (assert (= ["a" "x" "d"] (model/texts view 0)) "rows insert across all columns"))
+    (assert (= :ok (try (model/size view) :ok)))
+    (let [headers (n/with [mdl QAbstractItemModel m]
+                    [(cpp/jqt.str (cpp/.toString (cpp/.headerData mdl (cpp/int 2) cpp/Qt.Horizontal)))
+                     (cpp/jqt.str (cpp/.toString (cpp/.headerData mdl (cpp/int 1) cpp/Qt.Vertical)))])]
+      (assert (= ["H2" "V1"] headers) "headers come from :header-data"))
+    (qt/destroy! win)
+    (qt/destroy! m))
+  (let [m (model/make-table {:row-count (fn [_] 1) :column-count (fn [_] 2)
+                             :data (fn [_ _ role] (when (= role :display) "x"))})]
+    (let [headers (n/with [mdl QAbstractItemModel m]
+                    (cpp/jqt.str (cpp/.toString (cpp/.headerData mdl (cpp/int 1) cpp/Qt.Horizontal))))]
+      (assert (= "2" headers) "without :header-data Qt numbers sections from 1"))
+    (qt/destroy! m))
+  (assert (thrown (fn [] (model/make-table {:row-count (fn [_] 1) :data (fn [_ _ _] nil)})))
+          "a table model needs :column-count")
+  (assert (thrown (fn [] (model/make-table {:row-count (fn [_] 1) :column-count (fn [_] 1)
+                                            :data (fn [_ _ _] nil) :header-data 42})))
+          ":header-data must be callable"))
+
 (defn -main [& _]
   (let [passed (atom false)]
-    (qt/run! (fn [] (checked (fn [] (println "model: API tests") (api-tests) (move-tests) (cell-tests) (selection-tests)
+    (qt/run! (fn [] (checked (fn [] (println "model: API tests") (api-tests) (move-tests) (cell-tests) (selection-tests) (table-tests)
     (opaque-value-tests) (println "model: demo tests") (demo-tests passed)))) {:on-error :quit})
     (assert (zero? @failures))
     (assert @passed)

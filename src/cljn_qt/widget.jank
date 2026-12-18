@@ -55,25 +55,34 @@
     :doc "(fn [id]) {:width :height}"
     :cpp "QSize minimumSizeHint() const override { return jqt_widget::value<QSize>($READY, this, $CLASS, \"minimum-size-hint\", [&] { return $BASE::minimumSizeHint(); }); }"}
    :row-count
-   {:bases #{:QAbstractListModel}
+   {:bases #{:QAbstractListModel :QAbstractTableModel}
     :required true
     :doc "(fn [id]) non-negative integer; pure virtual: 0 when it fails"
     :cpp "int rowCount(QModelIndex const &parent = {}) const override { return parent.isValid() ? 0 : jqt_widget::count($READY, this, $CLASS, \"row-count\"); }"}
    :data
-   {:bases #{:QAbstractListModel}
+   {:bases #{:QAbstractListModel :QAbstractTableModel}
     :required true
     :doc "(fn [id index role-number]) value; pure virtual: invalid QVariant when it fails"
     :cpp "QVariant data(QModelIndex const &i, int role = Qt::DisplayRole) const override { if(!i.isValid() || i.model() != this) return {}; return jqt_widget::variant($READY, this, $CLASS, \"data\", jqt::model_index(i), role); }"}
    :set-data
-   {:bases #{:QAbstractListModel}
+   {:bases #{:QAbstractListModel :QAbstractTableModel}
     :doc "(fn [id index role-number value]) truthy when changed; emits dataChanged"
     :cpp "bool setData(QModelIndex const &i, QVariant const &v, int role = Qt::EditRole) override { return jqt_widget::set_data($READY, this, $CLASS, i, v, role); }"}
    :flags
-   {:bases #{:QAbstractListModel}
+   {:bases #{:QAbstractListModel :QAbstractTableModel}
     :doc "(fn [id index]) integer Qt::ItemFlags mask; nil for enabled | selectable"
     :cpp "Qt::ItemFlags flags(QModelIndex const &i) const override { return jqt_widget::flags($READY, this, $CLASS, i); }"}
+   :column-count
+   {:bases #{:QAbstractTableModel}
+    :required true
+    :doc "(fn [id]) non-negative integer; pure virtual: 0 when it fails"
+    :cpp "int columnCount(QModelIndex const &parent = {}) const override { return parent.isValid() ? 0 : jqt_widget::count($READY, this, $CLASS, \"column-count\"); }"}
+   :header-data
+   {:bases #{:QAbstractTableModel}
+    :doc "(fn [id orientation section role-number]) value, orientation :horizontal or :vertical; nil for none, :default for the base (the section number)"
+    :cpp "QVariant headerData(int section, Qt::Orientation o, int role = Qt::DisplayRole) const override { return jqt_widget::header($READY, this, $CLASS, section, o, role, [&] { return $BASE::headerData(section, o, role); }); }"}
    :role-names
-   {:bases #{:QAbstractListModel}
+   {:bases #{:QAbstractListModel :QAbstractTableModel}
     :doc "(fn [id]) {\"name\" role-number}, merged over Qt's standard roles"
     :cpp "QHash<int, QByteArray> roleNames() const override { return jqt_widget::role_names($READY, this, $CLASS); }"}})
 
@@ -81,7 +90,8 @@
 ;; change-notification helpers).
 (def ^:private base-classes
   {:QWidget {:header "QWidget" :cpp "QWidget"}
-   :QAbstractListModel {:header "QAbstractListModel" :cpp "jqt_widget::list_base"}})
+   :QAbstractListModel {:header "QAbstractListModel" :cpp "jqt_widget::list_base"}
+   :QAbstractTableModel {:header "QAbstractTableModel" :cpp "jqt_widget::table_base"}})
 
 (defonce ^:private handlers (atom {}))  ; class name -> {override-key handler}
 
