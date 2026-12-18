@@ -14,6 +14,14 @@ namespace cljn_qt_ui_test {
     auto const locked{ at->watches.rlock() };
     return static_cast<long long>((*locked)->count());
   }
+  inline jank::runtime::object_ref native_fail(jank::runtime::object_ref const x) {
+    throw std::runtime_error{ \"native failure\" };
+    return x;
+  }
+  inline jank::runtime::object_ref runtime_fail(jank::runtime::object_ref const x) {
+    throw jank::error::internal_failure(\"runtime failure\");
+    return x;
+  }
 }")
 
 (defn- watches [a] (cpp/cljn_qt_ui_test.watch_count a))
@@ -664,6 +672,38 @@ namespace cljn_qt_ui_test {
     (ui/render! m)
     (reset! qt/on-error reporter)
     (check "mount not dirtied by callback error" (= "z" (qt/get (ui/root m) :text)))
+    (ui/unmount! m))
+  ;; C++ exceptions and runtime errors are reported the same way, for direct
+  ;; and watch-scheduled renders, and the in-callback flag is reset.
+  (doseq [[label fail!] [["std::exception" #(cpp/cljn_qt_ui_test.native_fail %)]
+                         ["error_ref" #(cpp/cljn_qt_ui_test.runtime_fail %)]]]
+    (let [reporter @qt/on-error errors (atom []) s (atom "x")
+          m (ui/mount! nil (fn [] [:QLabel {:text @s}])
+                       {:watch [s]
+                        :after-render (fn [_ {:keys [initial?]}] (when-not initial? (fail! nil)))})]
+      (reset! qt/on-error (fn [_ ctx] (swap! errors conj (select-keys ctx [:phase :kind]))))
+      (reset! s "y")
+      (ui/render! m)
+      (check (str label " after-render reported") (= [{:phase :after-render :kind (if (= label "error_ref") :error :exception)}] @errors))
+      (check (str label " after-render keeps commit") (= "y" (qt/get (ui/root m) :text)))
+      (check (str label " render! allowed after callback error") (not (rejects? #(ui/render! m))))
+      (reset! errors [])
+      (reset! s "z")
+      (t/settle!)
+      (reset! qt/on-error reporter)
+      (check (str label " watched after-render reported") (= [:after-render] (map :phase @errors)))
+      (check (str label " watched after-render keeps commit") (= "z" (qt/get (ui/root m) :text)))
+      (ui/unmount! m)))
+  ;; A watched view that throws a C++ exception is reported as :render.
+  (let [reporter @qt/on-error errors (atom []) s (atom "x")
+        m (ui/mount! nil (fn [] [:QLabel {:text (if (= "boom" @s) (cpp/cljn_qt_ui_test.native_fail nil) @s)}])
+                     {:watch [s]})]
+    (reset! qt/on-error (fn [_ ctx] (swap! errors conj (:phase ctx))))
+    (reset! s "boom")
+    (t/settle!)
+    (reset! qt/on-error reporter)
+    (check "native view error reported" (= [:render] @errors))
+    (check "native view error keeps tree" (= "x" (qt/get (ui/root m) :text)))
     (ui/unmount! m)))
 
 (defn- quiet-tests []

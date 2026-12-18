@@ -398,6 +398,24 @@
                (when-not (#{(:id t) (:parent m)} id)
                  (cpp/jqt.child_remove (:parent m) (:id t))))))))
 
+(defn- report!
+  "Run f, reporting anything it throws through qt/on-error with phase
+   (a string). Under {:on-error :quit} rethrow; a C++ exception is rethrown
+   as ex-info. GUI thread."
+  [phase f]
+  (try (f)
+       (catch cpp/jank.runtime.object_ref e
+         (when-not (qt/callback-error! e "value" (or (ex-message e) (str phase " failed")) phase 0 phase)
+           (throw e)))
+       (catch cpp/std.exception e
+         (let [msg (cpp/.what e)]
+           (when-not (qt/callback-error! nil "exception" msg phase 0 phase)
+             (throw (ex-info msg {:kind :exception})))))
+       (catch cpp/jank.error_ref _
+         (let [msg "ClojureNative runtime error"]
+           (when-not (qt/callback-error! nil "error" msg phase 0 phase)
+             (throw (ex-info (str "cljn-qt: " msg " in " phase) {:kind :error})))))))
+
 (defn- after-render!
   "Run m's :after-render callback for a committed render. GUI thread."
   [m info]
@@ -405,11 +423,7 @@
     ;; A write during the render may have destroyed an anchor.
     (when @(:tree m)
       (reset! (:in-after-render m) true)
-      (try (f m info)
-           (catch cpp/jank.runtime.object_ref e
-             (when-not (qt/callback-error! e "value" (or (ex-message e) "after-render failed")
-                                           "after-render" 0 "after-render")
-               (throw e)))
+      (try (report! "after-render" #(f m info))
            (finally (reset! (:in-after-render m) false))))))
 
 (defn mount!
@@ -446,11 +460,7 @@
                       (qt/later! 0 (fn []
                                      (reset! (:queued m) false)
                                      (when @(:tree m)
-                                       (try (render! m)
-                                            (catch cpp/jank.runtime.object_ref e
-                                              (when-not (qt/callback-error! e "value" (or (ex-message e) "render failed")
-                                                                            "render" 0 "render")
-                                                (throw e)))))))))]
+                                       (report! "render" #(render! m)))))))]
      (qt/gui #(let [_ (doseq [[k id] {:parent (:parent m) :owner (:owner m)}]
                         (when (and (pos? id) (not (qt/alive? id)))
                           (fail! (str (name k) " is not alive") {k id})))
