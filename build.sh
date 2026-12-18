@@ -6,7 +6,10 @@ name=${1:?usage: ./build.sh <example>}
 JANK=${JANK:-jank}
 OPT=${OPT:-2}
 qt_modules=(Qt6Widgets)
-case "$name" in dbus-monitor|dbus-test) qt_modules+=(Qt6DBus) ;; esac
+case "$name" in
+  dbus-monitor|dbus-test) qt_modules+=(Qt6DBus) ;;
+  model-test) qt_modules+=(Qt6Test) ;;  # QAbstractItemModelTester
+esac
 flags=(-D QT_NO_KEYWORDS)
 for f in $(pkg-config --cflags --libs "${qt_modules[@]}"); do
   case $f in

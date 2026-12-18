@@ -2,7 +2,10 @@
   (:require [cljn-qt.core :as qt]
             [cljn-qt.model :as model]
             [cljn-qt.model-demo :as demo]
-            [cljn-qt.native :as n])
+            [cljn-qt.model-tester :as mt]
+            [cljn-qt.native :as n]
+            [cljn-qt.task :as task]
+            [cljn-qt.test :as t])
   (:include "cljn_qt/model.hpp" "gc/gc.h"))
 
 ; Takes a native jank::error_ref from catch, which a fn can't receive.
@@ -10,6 +13,7 @@
 inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e->message); } }")
 
 (n/defnative QAbstractItemModel)
+(n/defnative QListView)
 (n/defnative QTableWidget)
 (n/defnative QTableView)
 (n/defctor QTableView [QWidget*])
@@ -338,9 +342,136 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
                                             :data (fn [_ _ _] nil) :header-data 42})))
           ":header-data must be callable"))
 
+(defn- can-fetch? [id] (n/with [m QAbstractItemModel id] (cpp/.canFetchMore m (cpp/QModelIndex))))
+(defn- fetch! [id] (n/with [m QAbstractItemModel id] (cpp/.fetchMore m (cpp/QModelIndex)) nil))
+(defn- settle-until
+  "Process events on the GUI thread until (ready?) or about two seconds."
+  [ready?]
+  (loop [tries 200]
+    (t/settle!)
+    (cond (ready?) true
+          (zero? tries) false
+          :else (do (cpp/usleep 10000) (recur (dec tries))))))
+
+(defn- fetch-tests []
+  ;; Synchronous: a view asks for more at the end and keeps its current row.
+  ;; The view is the only window: closing it must not quit the app.
+  (qt/set! (qt/app) :quit-on-last-window-closed false)
+  (let [items (atom (vec (range 10))) fetches (atom 0)
+        ;; No model tester here: it calls fetchMore from its own rowsInserted
+        ;; handler, and a synchronous insert there nests, which it rejects.
+        m (model/make {:row-count (fn [_] (count @items))
+                        :data (fn [_ {:keys [row]} role] (when (= role :display) (str "item " (@items row))))
+                        :can-fetch-more (fn [_] (< (count @items) 1000))
+                        :fetch-more (fn [id]
+                                      (swap! fetches inc)
+                                      (let [n (count @items)]
+                                        (model/insert! id n (+ n 9) #(swap! items into (range n (+ n 10))))))})
+        view (qt/make :QListView {:minimum-width 200 :maximum-height 120})]
+    (model/attach! view m)
+    (qt/show! view)
+    (t/settle!)
+    (model/set-current! view 8)
+    (assert (< (count @items) 1000) "showing the view loads only what it needs")
+    (let [before @fetches]
+      (n/with [v QListView view] (cpp/.scrollToBottom v))
+      (settle-until #(> @fetches before))
+      (assert (> @fetches before) "scrolling to the end makes the view fetch")
+      (assert (= 8 (:row (model/current-index view))) "fetching keeps the current row"))
+    (while (can-fetch? m) (fetch! m))
+    (dotimes [_ 5] (fetch! m))
+    (assert (= 1000 (count @items)) "no fetch once can-fetch-more is false")
+    (assert (not (can-fetch? m)))
+    (qt/destroy! view)
+    (qt/destroy! m)
+    (qt/gui #(cpp/jqt.drain_deletes))
+    (qt/set! (qt/app) :quit-on-last-window-closed true))
+  ;; Asynchronous, under QAbstractItemModelTester (which also calls
+  ;; fetchMore itself): never two requests in flight, no page from before a
+  ;; reset, and no retry after a failure.
+  (let [state (atom {:items [] :loading false :failed false :generation 0 :fail-next false})
+        requests (atom 0) in-flight (atom 0) max-in-flight (atom 0)
+        m (atom nil)
+        page (fn [id]
+               (let [{:keys [items generation fail-next]} @state]
+                 (swap! state assoc :loading true)
+                 (swap! requests inc)
+                 (swap! max-in-flight max (swap! in-flight inc))
+                 (task/start! (fn [_]
+                                (cpp/usleep 20000)
+                                (when fail-next (throw (ex-info "network down" {})))
+                                (mapv (fn [i] [generation i]) (range (count items) (+ (count items) 5))))
+                              {:owner id
+                               :on-done (fn [rows]
+                                          (when (= generation (:generation @state))
+                                            (let [n (count (:items @state))]
+                                              (model/insert! id n (+ n (dec (count rows)))
+                                                             #(swap! state update :items into rows)))))
+                               :on-error (fn [_] (when (= generation (:generation @state))
+                                                   (swap! state assoc :failed true)))
+                               :on-finished (fn [_]
+                                              (swap! in-flight dec)
+                                              (when (= generation (:generation @state))
+                                                (swap! state assoc :loading false)))})))
+        current? (fn [] (let [{:keys [items generation]} @state]
+                          (every? #(= generation (first %)) items)))]
+    (reset! m (mt/attach!
+               (model/make {:row-count (fn [_] (count (:items @state)))
+                            :data (fn [_ {:keys [row]} role] (when (= role :display) (str ((:items @state) row))))
+                            :can-fetch-more (fn [_] (let [{:keys [items loading failed]} @state]
+                                                      (and (not loading) (not failed) (< (count items) 15))))
+                            :fetch-more page})))
+    ;; The model tester may already have started the first load.
+    (dotimes [_ 3] (fetch! @m))
+    (assert (= 1 @requests) "repeated demand while loading starts one request")
+    (assert (not (can-fetch? @m)) "nothing more while loading")
+    (assert (settle-until #(not (:loading @state))))
+    (assert (seq (:items @state)))
+    (assert (current?))
+    (assert (= 1 @max-in-flight) "never two requests in flight")
+    ;; A reset while a page is loading makes that page stale. The model
+    ;; tester may start a new load after the reset; those pages are current.
+    (when-not (:loading @state) (fetch! @m))
+    (assert (:loading @state))
+    (model/reset! @m #(swap! state (fn [s] (-> s (assoc :items [] :loading false) (update :generation inc)))))
+    (assert (settle-until #(zero? @in-flight)))
+    (t/settle!)
+    (assert (current?) "a page from before the reset is dropped")
+    ;; A failure stops further fetching instead of retrying at once.
+    (model/reset! @m #(swap! state (fn [s] (-> s (assoc :items [] :loading false :fail-next true)
+                                               (update :generation inc)))))
+    (when-not (:loading @state) (fetch! @m))
+    (assert (settle-until #(and (:failed @state) (zero? @in-flight))))
+    (let [before @requests]
+      (dotimes [_ 3] (fetch! @m))
+      (settle-until (constantly false))
+      (assert (= before @requests) "no retry after a failure"))
+    (assert (= [] (:items @state)))
+    ;; Destroying the model cancels a request in flight.
+    (swap! state assoc :failed false :fail-next false)
+    (fetch! @m)
+    (assert (:loading @state))
+    (let [items (:items @state)]
+      (qt/destroy! @m)
+      ;; Inside this job, nested event processing doesn't run deferred deletes.
+      (qt/gui #(cpp/jqt.drain_deletes))
+      (assert (not (qt/alive? @m)))
+      (assert (settle-until #(zero? @in-flight)))
+      (assert (= items (:items @state)) "no delivery after the model is gone")))
+  (assert (thrown (fn [] (model/make {:row-count (fn [_] 0) :data (fn [_ _ _] nil) :fetch-more (fn [_])})))
+          ":fetch-more needs :can-fetch-more")
+  (assert (thrown (fn [] (model/make {:row-count (fn [_] 0) :data (fn [_ _ _] nil)
+                                      :can-fetch-more 1 :fetch-more (fn [_])})))
+          ":can-fetch-more must be callable")
+  ;; Without the handlers a model never asks for more.
+  (let [m (model/make {:row-count (fn [_] 0) :data (fn [_ _ _] nil)})]
+    (assert (not (can-fetch? m)))
+    (fetch! m)
+    (qt/destroy! m)))
+
 (defn -main [& _]
   (let [passed (atom false)]
-    (qt/run! (fn [] (checked (fn [] (println "model: API tests") (api-tests) (move-tests) (cell-tests) (selection-tests) (table-tests)
+    (qt/run! (fn [] (checked (fn [] (println "model: API tests") (api-tests) (move-tests) (cell-tests) (selection-tests) (table-tests) (fetch-tests)
     (opaque-value-tests) (println "model: demo tests") (demo-tests passed)))) {:on-error :quit})
     (assert (zero? @failures))
     (assert @passed)

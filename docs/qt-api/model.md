@@ -34,6 +34,52 @@ Without explicit flags, models with `:set-data` are editable. Pass vars for
 live REPL redefinition. Handlers and backing data live in object state and
 are released on destruction. Reserve `:model-handlers` in that state.
 
+## Incremental loading
+
+Optional `:can-fetch-more (fn [id])` and `:fetch-more (fn [id])`, always
+given together, implement Qt's `canFetchMore`/`fetchMore` for a model whose
+rows arrive in pages. A view calls `fetchMore` when it needs rows past the
+last one, for example when scrolled to the end, and the wrapper calls
+`:fetch-more` only while `:can-fetch-more` is truthy. Both work for list and
+table models. Only the top level is fetched: these models are flat.
+
+- `:can-fetch-more` is called often, from painting and scrolling. Keep it
+  cheap and side-effect-free, and return false while a page is loading and
+  after a failure. Otherwise the view asks again at once. A throwing
+  `:can-fetch-more` is reported and counts as false.
+- `:fetch-more` adds rows with `insert!` now, or starts a task and returns.
+  Make the model the task's `:owner`, so destroying the model cancels the
+  load.
+- A page that arrives after a reset, filter or account change belongs to
+  old data. Keep a generation counter in the state and drop a page whose
+  generation is stale.
+
+```clojure
+(defn can-fetch? [_] (let [{:keys [loading failed more?]} @state]
+                       (and more? (not loading) (not failed))))
+(defn fetch! [id]
+  (let [{:keys [items generation]} @state]
+    (swap! state assoc :loading true)
+    (task/start! (fn [_] (load-page (count items)))
+                 {:owner id
+                  :on-done (fn [{:keys [rows more?]}]
+                             (when (= generation (:generation @state))
+                               (let [n (count (:items @state))]
+                                 (when (seq rows)
+                                   (model/insert! id n (+ n (count rows) -1)
+                                                  #(swap! state update :items into rows)))
+                                 (swap! state assoc :more? more?))))
+                  :on-error (fn [_] (when (= generation (:generation @state))
+                                      (swap! state assoc :failed true)))
+                  :on-finished (fn [_] (when (= generation (:generation @state))
+                                         (swap! state assoc :loading false)))})))
+(model/make {:row-count #'rows :data #'cell :can-fetch-more #'can-fetch? :fetch-more #'fetch!})
+```
+
+`QAbstractItemModelTester` calls `fetchMore` from its own `rowsInserted`
+handler. Inserting synchronously from `:fetch-more` nests the inserts there,
+which the tester rejects. A model that loads through a task passes.
+
 ## Notifications
 
 - `(model/reset! id f)` wraps `(f)` in reset notifications.
@@ -127,6 +173,5 @@ have kernel converters).
 
 The model class is generated with [`defwidget`](widget.md); use it
 directly for a list model with its own overrides. This is a list-model base
-only, not runtime inheritance. Table/tree
-models, fetchMore, drag/drop, sorting proxies, persistent-index APIs, and
-custom header data remain outside this first implementation.
+only, not runtime inheritance. Tree models, drag/drop, sorting proxies and
+persistent-index APIs remain outside this implementation.

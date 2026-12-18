@@ -81,6 +81,14 @@
    {:bases #{:QAbstractTableModel}
     :doc "(fn [id orientation section role-number]) value, orientation :horizontal or :vertical; nil for none, :default for the base (the section number)"
     :cpp "QVariant headerData(int section, Qt::Orientation o, int role = Qt::DisplayRole) const override { return jqt_widget::header($READY, this, $CLASS, section, o, role, [&] { return $BASE::headerData(section, o, role); }); }"}
+   :can-fetch-more
+   {:bases #{:QAbstractListModel :QAbstractTableModel}
+    :doc "(fn [id]) truthy when more rows can be fetched; called often, so cheap and side-effect-free. Valid (child) parents get false"
+    :cpp "bool canFetchMore(QModelIndex const &parent) const override { return !parent.isValid() && jqt_widget::can_fetch_more($READY, this, $CLASS); }"}
+   :fetch-more
+   {:bases #{:QAbstractListModel :QAbstractTableModel}
+    :doc "(fn [id]) add rows now or start loading them; only called while canFetchMore is true"
+    :cpp "void fetchMore(QModelIndex const &parent) override { if(!parent.isValid()) jqt_widget::fetch_more($READY, this, $CLASS); }"}
    :role-names
    {:bases #{:QAbstractListModel :QAbstractTableModel}
     :doc "(fn [id]) {\"name\" role-number}, merged over Qt's standard roles"

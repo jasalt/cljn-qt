@@ -54,9 +54,12 @@
     (throw (ex-info "cljn-qt: :set-data must be callable" {:handler set-data})))
   (when (and flags (not (ifn? flags)))
     (throw (ex-info "cljn-qt: :flags must be callable" {:handler flags})))
-  (when-let [h (:header-data handlers)]
-    (when-not (ifn? h)
-      (throw (ex-info "cljn-qt: :header-data must be callable" {:handler h}))))
+  (doseq [k [:header-data :can-fetch-more :fetch-more]]
+    (when-let [h (clojure.core/get handlers k)]
+      (when-not (ifn? h)
+        (throw (ex-info (str "cljn-qt: " k " must be callable") {:handler h})))))
+  (when-not (= (contains? handlers :can-fetch-more) (contains? handlers :fetch-more))
+    (throw (ex-info "cljn-qt: :can-fetch-more and :fetch-more go together" {:handlers (keys handlers)})))
   (when-not (or (nil? roles) (map? roles))
     (throw (ex-info "cljn-qt: :roles must be a map" {:roles roles})))
   (check-roles! roles)
@@ -83,9 +86,16 @@
      :set-data  (fn [id index role value] boolean)  optional editing
      :flags     (fn [id index] flag-keywords)       optional
      :roles     {role-number \"qmlName\"}            optional custom roles (>=256)
+     :can-fetch-more (fn [id] boolean)            optional incremental loading,
+     :fetch-more     (fn [id])                    together (see below)
    index is {:row :column :model id}, role a standard keyword or integer.
    :data returning nil gives Qt an invalid QVariant. :flags defaults to
    #{:enabled :selectable}, plus :editable when :set-data is supplied.
+   Views call :fetch-more when they need rows past the last one (scrolling
+   to the end), and only while :can-fetch-more is truthy. :can-fetch-more is
+   called often: keep it cheap, without side effects, and false while a load
+   is in flight or after a failure, or the view asks again at once.
+   :fetch-more adds rows with insert!, now or later from a task's callback.
    Vars are resolved on each call, so redefinition is live. Returns the id."
   ([handlers] (make handlers 0))
   ([handlers parent] (build! :CljnListModel [:row-count :data] handlers parent)))
@@ -124,6 +134,11 @@
     (f id index (role-keywords role-number role-number) value)))
 (defn model-flags [id index]
   (flag-value ((handler id :flags) id index)))
+(defn model-can-fetch-more [id]
+  (if-let [f (:can-fetch-more (handlers id))] (boolean (f id)) false))
+(defn model-fetch-more [id]
+  (when-let [f (:fetch-more (handlers id))] (f id))
+  nil)
 (defn model-role-names [id]
   ;; Re-checked: state may have been edited after make.
   (let [custom (:roles (handlers id))]
@@ -135,6 +150,8 @@
    :data #'model-data
    :set-data #'model-set-data
    :flags #'model-flags
+   :can-fetch-more #'model-can-fetch-more
+   :fetch-more #'model-fetch-more
    :role-names #'model-role-names})
 
 (widget/defwidget CljnTableModel :QAbstractTableModel
@@ -144,6 +161,8 @@
    :set-data #'model-set-data
    :flags #'model-flags
    :header-data #'model-header-data
+   :can-fetch-more #'model-can-fetch-more
+   :fetch-more #'model-fetch-more
    :role-names #'model-role-names})
 
 (defn- range! [first last]

@@ -36,6 +36,8 @@ prints them.
 | `:set-data` | QAbstractListModel, QAbstractTableModel | `(fn [id index role-number value])` → truthy when changed | `false` |
 | `:flags` | QAbstractListModel, QAbstractTableModel | `(fn [id index])` → integer mask | enabled, selectable |
 | `:header-data` | QAbstractTableModel | `(fn [id orientation section role-number])`; orientation is `:horizontal` or `:vertical`; `nil` for none | base (section number from 1) |
+| `:can-fetch-more` | QAbstractListModel, QAbstractTableModel | `(fn [id])` → truthy when more top-level rows can be fetched | `false` |
+| `:fetch-more` | QAbstractListModel, QAbstractTableModel | `(fn [id])`; only called while `:can-fetch-more` is truthy | nothing |
 | `:role-names` | QAbstractListModel, QAbstractTableModel | `(fn [id])` → `{"name" role}` | Qt's standard roles |
 
 Event maps have the same shape as in `qt/on-event!`. Model indexes are

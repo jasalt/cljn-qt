@@ -257,6 +257,24 @@ namespace jqt_widget
     return result;
   }
 
+  // canFetchMore for the root: (fn [id]) truthy. No handler, :default or a
+  // throw is false, so a failing handler can't make a view fetch in a loop.
+  inline bool can_fetch_more(bool ready, QAbstractItemModel const *self, char const *cls)
+  {
+    auto const r{ call(ready, self, cls, "can-fetch-more") };
+    return r && jank::runtime::truthy(*r);
+  }
+
+  // fetchMore for the root: (fn [id]). Qt (and QAbstractItemModelTester) may
+  // call fetchMore without asking canFetchMore first; checking it here lets
+  // a model that answers false while a load is in flight never start a
+  // second one.
+  inline void fetch_more(bool ready, QAbstractItemModel *self, char const *cls)
+  {
+    if(!self->canFetchMore({})) return;
+    call(ready, self, cls, "fetch-more");
+  }
+
   // roleNames: (fn [id]) {"name" role-number}, merged over Qt's defaults.
   inline QHash<int, QByteArray> role_names(bool ready, QAbstractItemModel const *self, char const *cls)
   {
