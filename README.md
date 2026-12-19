@@ -31,8 +31,9 @@ ClojureNative keeps supporting during its
 
 ## Getting started
 
-Requires a Unix system (tested on Linux x86-64, Fedora 44, Qt 6.11.2; Apple
-Silicon untested). The recommended setup uses Nix with a
+Requires a Unix system (tested on Linux x86-64, Fedora 44, Qt 6.11.2; and macOS 26,
+Apple Silicon, Qt 6.12.1, where the full `./run-tests` suite passes offscreen).
+The recommended setup uses Nix with a
 [ClojureNative](https://github.com/clojurenative/clojurenative) checkout next
 to this one (`../clojurenative`, submodules initialized). The flake provides
 ClojureNative, Qt 6, a C++ toolchain and `pkg-config` from one pinned
