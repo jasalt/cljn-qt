@@ -11,10 +11,26 @@ case "$name" in
   model-test) qt_modules+=(Qt6Test) ;;  # QAbstractItemModelTester
 esac
 flags=(-D QT_NO_KEYWORDS)
+# On Linux, <QtWidgets/...> prefixed includes need the bare include dir; on macOS
+# the framework search (JANK_EXTRA_FLAGS -F) must handle them instead, or the
+# include_next shims in Qt's include dir recurse into themselves.
+[[ $(uname -s) = Darwin ]] || flags+=(-I "$(pkg-config --variable=includedir Qt6Core)")
+qt_libdir=$(pkg-config --variable=libdir Qt6Core)
+fw_next=0
 for f in $(pkg-config --cflags --libs "${qt_modules[@]}"); do
+  if [[ $fw_next == 1 ]]; then
+    # jank links frameworks (--framework) but only -l libs are loaded into its JIT;
+    # on macOS also pass the framework binary so the JIT dlopens it.
+    flags+=("--framework" "$f")
+    [[ $(uname -s) == Darwin ]] && flags+=(-l"$qt_libdir/$f.framework/$f")
+    fw_next=0
+    continue
+  fi
   case $f in
+    -F*) ;;  # framework search dir: comes via JANK_EXTRA_FLAGS on macOS
+    -framework|--framework) fw_next=1 ;;
     -I*|-D*|-L*) flags+=("${f:0:2}" "${f:2}") ;;
-    -l*) flags+=("$f") ;;
+    *) flags+=("$f") ;;  # -l*, -isystem, etc: pass through
   esac
 done
 # Outside devenv, Nix ClojureNative needs the host loader/glibc to use system Qt.
