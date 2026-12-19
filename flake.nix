@@ -5,7 +5,7 @@
     # Same nixpkgs revision as ../clojurenative/flake.lock: Qt and ClojureNative
     # then share one C library, so ClojureNative's JIT can load Qt without the
     # host-binary patching in build.sh.
-    nixpkgs.url = "github:NixOS/nixpkgs/02f5696b0e6097e589076d886b317b83ff0437d7";
+    nixpkgs.url = "github:NixOS/nixpkgs/1e69be93f90631933f1b6cb823bc985c152d2575";
     # A checkout of https://github.com/clojurenative/clojurenative next to this one,
     # with submodules initialized.
     jank.url = "git+file:../clojurenative?submodules=1";
@@ -40,6 +40,19 @@
               ${lib.optionalString isLinux ''
                 export QT_PLUGIN_PATH="''${QT_PLUGIN_PATH}:${qt.qtwayland}/${pluginPrefix}"
                 export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}
+              ''}
+              ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
+                # jank's JIT (clang::Interpreter) does not parse -F/-iframework, so Qt's
+                # darwin include shims (include_next into frameworks) cannot resolve.
+                # Provide module-named symlinks to each framework's Headers and add them
+                # as a plain include dir; the driver still gets -F for linking.
+                qtlib="${qt.qtbase}/lib"
+                mkdir -p target/qt-compat
+                for m in QtCore QtGui QtWidgets QtDBus QtTest; do
+                  ln -sfn "$qtlib/$m.framework/Headers" "target/qt-compat/$m"
+                done
+                # $PWD is the project root when nix develop runs the hook
+                export JANK_EXTRA_FLAGS="-I$PWD/target/qt-compat -F$qtlib''${JANK_EXTRA_FLAGS:+ $JANK_EXTRA_FLAGS}"
               ''}
             '';
           };
