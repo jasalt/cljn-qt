@@ -26,7 +26,7 @@
       "locked": {
         "lastModified": 1797696882,
         "narHash": "sha256-0fAxlO8cioMQDQGpkv3t9uEaPQYnzdZm54HUqL47deQ=",
-        "ref": "refs/heads/main",
+        "ref": "llm-macos-fixes",
         "rev": "8b6e30961d28c98954981469cd4079501180d211",
         "revCount": 5137,
         "submodules": true,
@@ -34,6 +34,7 @@
         "url": "file:../clojurenative"
       },
       "original": {
+        "ref": "llm-macos-fixes",
         "submodules": true,
         "type": "git",
         "url": "file:../clojurenative"

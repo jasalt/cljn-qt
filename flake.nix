@@ -8,7 +8,7 @@
     nixpkgs.url = "github:NixOS/nixpkgs/1e69be93f90631933f1b6cb823bc985c152d2575";
     # A checkout of https://github.com/clojurenative/clojurenative next to this one,
     # with submodules initialized.
-    jank.url = "git+file:../clojurenative?submodules=1";
+    jank.url = "git+file:../clojurenative?ref=llm-macos-fixes&submodules=1";
   };
 
   outputs = { self, nixpkgs, jank }:
