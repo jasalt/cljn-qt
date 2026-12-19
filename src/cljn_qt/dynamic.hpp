@@ -183,7 +183,7 @@ namespace jqt_dynamic
   // super_name: native name of a finished runtime class, or "" for QObject.
   inline void begin(char const *name, char const *super_name)
   {
-    if(building.count(name) || definitions.count(name) || jqt::custom_classes.count(name))
+    if(building.count(name) || definitions.count(name) || jqt::custom_classes().count(name))
       throw std::runtime_error("dynamic: class " + std::string(name) + " already exists");
     auto d = std::make_shared<definition>();
     if(*super_name)
@@ -288,6 +288,6 @@ namespace jqt_dynamic
   inline bool inherits(long long id, char const *cls) { return jqt::object(id)->inherits(cls); }
   inline bool exists(char const *name)
   {
-    return building.count(name) || definitions.count(name) || jqt::custom_classes.count(name);
+    return building.count(name) || definitions.count(name) || jqt::custom_classes().count(name);
   }
 }

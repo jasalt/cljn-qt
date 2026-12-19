@@ -250,13 +250,25 @@ namespace jqt
   inline int argc{ 1 };
   inline char arg0[]{ "cljn-qt" };
   inline char *argv[]{ arg0, nullptr };
-  inline std::unordered_map<long long, QPointer<QObject>> objects;
+  // Live objects by id. Constructed on first use: defqobject/moc registrations
+  // run from dyld static initializers in other translation units, whose order
+  // relative to this header's inline variables is unspecified and aborts with
+  // __next_prime overflow on macOS (garbage map state; Linux ordered by luck).
+  inline std::unordered_map<long long, QPointer<QObject>> &objects()
+  {
+    static std::unordered_map<long long, QPointer<QObject>> map;
+    return map;
+  }
   // Optional generated QObject classes, registered by cljn-qt.moc/defqobject.
   using object_factory = std::function<QObject *()>;
-  inline std::unordered_map<std::string, object_factory> custom_classes;
+  inline std::unordered_map<std::string, object_factory> &custom_classes()
+  {
+    static std::unordered_map<std::string, object_factory> map;
+    return map;
+  }
   inline bool register_class(char const *name, object_factory factory)
   {
-    custom_classes[name] = factory;
+    custom_classes()[name] = factory;
     return true;
   }
   inline long long next_id{ 1 };
@@ -345,9 +357,9 @@ namespace jqt
     if(v.isValid()) return v.toLongLong();
     auto const id{ next_id++ };
     o->setProperty("_jqt_id", QVariant::fromValue<long long>(id));
-    objects[id] = o;
+    objects()[id] = o;
     QObject::connect(o, &QObject::destroyed, [id] {
-      objects.erase(id);
+      objects().erase(id);
       guard([id] { call_var("forget!", make_box(id)); }, "destroyed", 0, "call");
     });
     return id;
@@ -364,8 +376,8 @@ namespace jqt
   inline long long app_id() { ensure_app(); return id_of(qApp); }
   inline QObject *object(long long id)
   {
-    auto const it{ objects.find(id) };
-    auto *o{ it == objects.end() ? nullptr : it->second.data() };
+    auto const it{ objects().find(id) };
+    auto *o{ it == objects().end() ? nullptr : it->second.data() };
     if(!o) throw std::runtime_error{ "cljn-qt: dead or unknown object id " + std::to_string(id) };
     return o;
   }
@@ -406,7 +418,7 @@ namespace jqt
     JQT_CLASSES(JQT_CREATE)
 #undef JQT_CREATE
     if(!o)
-      if(auto it = custom_classes.find(name); it != custom_classes.end())
+      if(auto it = custom_classes().find(name); it != custom_classes().end())
       {
         o = it->second();
         // Native wrappers without Q_OBJECT inherit their base metaObject's
@@ -437,8 +449,8 @@ namespace jqt
   }
   inline bool alive(long long id)
   {
-    auto const it{ objects.find(id) };
-    return it != objects.end() && !it->second.isNull();
+    auto const it{ objects().find(id) };
+    return it != objects().end() && !it->second.isNull();
   }
   inline object_ref class_name(long long id)
   {
@@ -1456,8 +1468,8 @@ namespace jank::runtime
       if(o.is_nil()) return nullptr;
       if(!jqt::conv::is_int(o)) jqt::conv::fail("an object id or nil", o);
       auto const id{ to_int(o) };
-      auto const it{ jqt::objects.find(id) };
-      auto *obj{ it == jqt::objects.end() ? nullptr : it->second.data() };
+      auto const it{ jqt::objects().find(id) };
+      auto *obj{ it == jqt::objects().end() ? nullptr : it->second.data() };
       if(!obj) throw jqt::convert_error{ "cljn-qt: dead or unknown object id " + std::to_string(id) };
       auto *p{ qobject_cast<T *>(obj) };
       if(!p)

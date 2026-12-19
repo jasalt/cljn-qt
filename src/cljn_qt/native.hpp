@@ -15,8 +15,8 @@ namespace jqt::diagnostic
   inline object_ref actual_class(object_ref id)
   {
     if(!on_gui_thread() || !conv::is_int(id)) return jank_nil;
-    auto const it = objects.find(jank::runtime::to_int(id));
-    if(it == objects.end() || !it->second) return jank_nil;
+    auto const it = objects().find(jank::runtime::to_int(id));
+    if(it == objects().end() || !it->second) return jank_nil;
     return make_box(it->second->metaObject()->className());
   }
 
