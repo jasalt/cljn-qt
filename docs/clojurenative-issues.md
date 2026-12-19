@@ -244,6 +244,53 @@ with a copyable `obj`.
 `(cpp/.indexOf g w)` (`QLayout::indexOf(const QWidget*)`) fails, and so does
 `QObject::connect` called from jank.
 
+## 10. `future` threads are not registered with the GC on macOS (aarch64-darwin)
+
+**Status:** not verified. Found while validating cljn-qt on macOS 26.7 (arm64),
+ClojureNative `5756c34`, nixpkgs `1e69be93` (LLVM/clang 23.1.6, bdwgc `327ef1f`).
+
+`jank/runtime/core.cpp` skips `GC_register_my_thread` on macOS with the comment
+that BDWGC attaches threads itself. On this platform it does not hold: a
+future thread performing its first allocations aborts the process with
+`Collecting from unknown thread` from `GC_push_all_stacks` (`darwin_stop_world.c`),
+SIGABRT. Reproduction:
+
+```clojure
+(ns i)
+(defn -main [& _]
+  (deref (future (apply str (repeat 100 "x")))))
+```
+
+Expected: the future's result. Actual: abort during the thread's first GC.
+
+This blocks every cljn-qt suite that spawns futures (`resource-test`, `task-test`,
+`start-test`); all three pass after registering the thread explicitly (only
+unregistering what registration reported as newly registered, so an existing
+BDWGC attachment is left alone). The local patch lives in the working copy
+(`compiler+runtime/src/cpp/jank/runtime/core.cpp`) until it can be raised
+upstream; it must be kept when pulling.
+
+## 11. AOT link: `-l` with a path is rejected by Apple's ld
+
+**Status:** not verified. `aot/processor.cpp` links dynamic libraries as
+`-l<original token>`. On macOS, frameworks are passed as `-l<dir>/X.framework/X`
+so the JIT can dlopen them (`--framework` alone links but never loads the dylib
+into the process), and Apple's ld rejects `-l` values containing a slash:
+`library not found for -l/nix/store/.../QtWidgets.framework/QtWidgets`.
+
+The working copy passes resolved paths containing `/` as direct link inputs
+(what the static-lib branch already does). Reproduction needs any macOS
+framework passed via `-l` to `jank compile`.
+
+## 12. Pinned nixpkgs (2026-09) fails to build LLVM 23 on aarch64-darwin
+
+**Status:** not a ClojureNative bug; recorded because it blocks the pinned
+toolchain. `llvmPackages_23` at `02f5696b` runs LLVM's test suite and
+`tools/dsymutil/codesign.test` fails (sigtool cannot sign bundles); newer
+nixpkgs removes that test for LLVM 23. Both this repo and the ClojureNative
+checkout pin `1e69be93` (2026-12-17) where the fix exists, and llvm/clang 23.1.6
+substitutes from cache.nixos.org instead of building from source.
+
 ## Already reported
 
 - Integer arithmetic wraps silently: `(+ 2147483647 1)` is `-2147483648`.
