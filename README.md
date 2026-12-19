@@ -31,17 +31,20 @@ ClojureNative keeps supporting during its
 
 ## Getting started
 
-Requires Linux x86-64 (tested on Fedora 44, Qt 6.11.2). The recommended setup
-uses [devenv](https://devenv.sh) with a
+Requires a Unix system (tested on Linux x86-64, Fedora 44, Qt 6.11.2; Apple
+Silicon untested). The recommended setup uses Nix with a
 [ClojureNative](https://github.com/clojurenative/clojurenative) checkout next
-to this one (`../clojurenative`). It provides ClojureNative, Qt 6, a C++ toolchain and
-`pkg-config` from one pinned nixpkgs revision.
+to this one (`../clojurenative`, submodules initialized). The flake provides
+ClojureNative, Qt 6, a C++ toolchain and `pkg-config` from one pinned
+nixpkgs revision. [devenv](https://devenv.sh) also works (`devenv.nix` mirrors
+the flake) but its bootstrap is incompatible with the nono sandbox; plain
+`nix develop` is the supported path there.
 
 ```sh
 git clone --recurse-submodules https://github.com/clojurenative/clojurenative.git
 git clone https://github.com/jasalt/cljn-qt.git
 cd cljn-qt
-devenv shell -- dev        # first run builds ClojureNative
+nix develop -c ./dev        # first run builds ClojureNative
 ```
 
 `./dev [example]` runs an example in JIT mode with nREPL (default: `counter`).
@@ -49,9 +52,9 @@ Connect your editor to the printed port, open
 [`examples/cljn_qt/repl_tour.jank`](examples/cljn_qt/repl_tour.jank) and
 evaluate its forms in order (skip `qt/start!` when the app is already
 running). `./run <example>` builds and runs an AOT binary, and `./run-tests`
-(or `devenv shell -- test`) runs the headless test suite.
+(or `nix develop -c ./run-tests`) runs the headless test suite.
 
-Without devenv, install ClojureNative, Qt 6 Widgets development files, `pkg-config`, a
+Without Nix, install ClojureNative, Qt 6 Widgets development files, `pkg-config`, a
 C++ toolchain and, for a Nix ClojureNative on a non-Nix host, `patchelf`.
 
 To use cljn-qt from your own project, see
