@@ -220,6 +220,30 @@ mount's atoms. **Workaround:** while the event loop runs, the mount removes
 its watches on the next turn through `qt/later!`. Call `ui/unmount!` from
 such a watch the same way.
 
+## 9. PR #1271 (`cpp/fn`): `T*` no longer converts to `T const*` for non-copyable `T`
+
+**Status:** not verified. This affects only the unmerged PR
+[#1271](https://github.com/clojurenative/clojurenative/pull/1271) at `5e238bd`.
+The base `5756c34` is fine. Details are in
+[research/cpp-fn-evaluation.md](research/cpp-fn-evaluation.md).
+
+```clojure
+(cpp/raw "namespace r09 { struct obj { obj() = default; obj(obj const &) = delete; int v{ 7 }; };
+  inline int cval(obj const *o) { return o->v; } }")
+(let [o (cpp/new cpp/r09.obj)]
+  (println (cpp/r09.cval o)))
+```
+
+Actual: `There is no implicit conversion from r09::obj* to r09::obj*.`
+Expected: `7`. The PR adds a `cpp_util::is_constructible(expected, expr)`
+guard in `determine_implicit_conversion` for same/derived types, and
+`Cpp::IsConstructible` returns false for this pointer pair. The repro passes
+with a copyable `obj`.
+
+**Where it bites.** Every QObject is non-copyable. In `ui-test`,
+`(cpp/.indexOf g w)` (`QLayout::indexOf(const QWidget*)`) fails, and so does
+`QObject::connect` called from jank.
+
 ## Already reported
 
 - Integer arithmetic wraps silently: `(+ 2147483647 1)` is `-2147483648`.
