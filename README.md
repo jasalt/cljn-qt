@@ -48,6 +48,51 @@ cd cljn-qt
 nix develop -c ./dev        # first run builds ClojureNative
 ```
 
+### Running under nono on macOS
+
+Under nono's default macOS seatbelt policy, GraalVM native-image binaries
+(including Babashka and the `jank` compiler) abort at startup because POSIX
+semaphores are denied; allowing them needs `security.ipc_mode: "full"`
+(seatbelt's `(allow ipc-posix-sem)`). Drawing a Qt window on the display
+session also fails, for example with:
+
+```text
+qt.qpa.backingstore.iosurface: Failed to lock QIOSurfaceGraphicsBuffer(..., size=QSize(2160, 1280), ...) -536870206
+```
+
+Qt's macOS backing store needs `IOSurfaceRootUserClient`, which requires an
+unsafe seatbelt rule. GPU access is optional. A profile that allows the
+GraalVM runtime and Qt display drawing looks like this
+(`~/.config/nono/profile-drafts/pi-graalvm-iosurface-test.json`):
+
+```json
+{
+  "$schema": "https://nono.sh/schemas/nono-profile.schema.json",
+  "extends": "nolabs-ai/pi",
+  "meta": {
+    "name": "pi-graalvm",
+    "version": "1.0.0",
+    "description": "Pi profile with POSIX semaphores allowed so GraalVM native-image binaries (babashka, clojure CLI native builds, etc.) can start. Equivalent to (allow ipc-posix-sem) in a raw seatbelt profile."
+  },
+  "unsafe_macos_seatbelt_rules": [
+    "(allow iokit-open (iokit-user-client-class \"IOSurfaceRootUserClient\"))"
+  ],
+  "allow_gpu": true,
+  "security": {
+    "ipc_mode": "full"
+  }
+}
+```
+
+Start Pi (or the Qt app itself) with that profile:
+
+```sh
+nix shell 'nixpkgs#pi-coding-agent' --command nono run -v --allow-gpu --profile ~/.config/nono/profile-drafts/pi-graalvm-iosurface-test.json -- pi
+```
+
+`allow_gpu` / `--allow-gpu` is optional; the `unsafe_macos_seatbelt_rules`
+entry is the part needed for Qt to draw on the display session.
+
 `./dev [example]` runs an example in JIT mode with nREPL (default: `counter`).
 Connect your editor to the printed port, open
 [`examples/cljn_qt/repl_tour.jank`](examples/cljn_qt/repl_tour.jank) and
