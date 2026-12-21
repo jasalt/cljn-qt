@@ -2,12 +2,17 @@
   "Names and plain ClojureNative values used by cljn-qt's reflective Qt API."
   (:require [clojure.string :as str]))
 
+;; Qt names are ASCII. str/lower-case and str/upper-case construct a
+;; std::locale per call, about 30 ms each on Windows, which made reflecting a
+;; class take seconds and tripped the GUI thread timeout.
+(defn- upper? [ch] (<= 65 (int ch) 90))
+(defn- lower-char [ch] (if (upper? ch) (char (+ (int ch) 32)) ch))
+(defn- upper-char [ch] (if (<= 97 (int ch) 122) (char (- (int ch) 32)) ch))
+
 (defn kebab
   "Qt's camelCase or EnumKey name as a kebab-case string."
   [s]
-  (let [out (apply str (map (fn [ch]
-                              (let [s (str ch)]
-                                (if (= s (str/lower-case s)) s (str "-" (str/lower-case s))))) s))]
+  (let [out (apply str (map (fn [ch] (if (upper? ch) (str "-" (lower-char ch)) (str ch))) s))]
     (if (str/starts-with? out "-") (subs out 1) out)))
 
 (defonce ^:private kebab-keywords (atom {}))
@@ -24,13 +29,13 @@
 (defn pascal
   "A kebab-case property or enum name as Qt's PascalCase name."
   [s]
-  (apply str (map #(if (seq %) (str (str/upper-case (subs % 0 1)) (subs % 1)) %)
+  (apply str (map #(if (seq %) (str (upper-char (first %)) (subs % 1)) %)
                   (str/split s #"-"))))
 
 (defn qt-name [k]
   (if (keyword? k)
     (let [s (pascal (name k))]
-      (str (str/lower-case (subs s 0 1)) (subs s 1)))
+      (str (lower-char (first s)) (subs s 1)))
     (str k)))
 
 (defn enum-name [v]
