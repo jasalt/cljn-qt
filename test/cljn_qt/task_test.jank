@@ -3,7 +3,7 @@
    cancellation, latest-wins slots, owner disposal and error routing."
   (:require [cljn-qt.core :as qt]
             [cljn-qt.task :as task])
-  (:include "cljn_qt/kernel.hpp" "cstdlib" "unistd.h"))
+  (:include "cljn_qt/kernel.hpp" "cstdlib" "QThread"))
 
 (defonce failures (atom []))
 
@@ -24,7 +24,7 @@
                     :else (qt/later! 10 poll)))]
       (poll))))
 
-(defn- sleep-ms [ms] (cpp/usleep (cpp/cast cpp/int (* 1000 ms))))
+(defn- sleep-ms [ms] (cpp/QThread.msleep (cpp/cast cpp/int ms)))
 
 ;; Each test takes a continuation, so the GUI thread stays free while tasks
 ;; deliver.

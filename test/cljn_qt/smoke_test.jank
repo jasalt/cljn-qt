@@ -305,7 +305,7 @@
                       (qt/assoc-state! r :from-worker true)
                       (swap! state assoc :worker-state (qt/state r :from-worker))
                       (swap! state assoc :cross (qt/get r :value))))
-           #(do (qt/later! (fn [] (cpp/usleep 30000)))
+           #(do (qt/later! (fn [] (cpp/QThread.msleep 30)))
                 (future
                   (swap! state assoc :timeout
                          (binding [qt/*gui-timeout-ms* 5]

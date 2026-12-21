@@ -13,7 +13,7 @@
    (an object id) cancels the task when that object is destroyed."
   (:refer-clojure :exclude [run!])
   (:require [cljn-qt.core :as qt])
-  (:include "cljn_qt/kernel.hpp" "QThread" "unistd.h"))
+  (:include "cljn_qt/kernel.hpp" "QThread"))
 
 (defonce ^:private last-id (atom 0))
 (defonce ^:private by-owner (atom {}))  ; owner id -> #{task}
@@ -166,7 +166,7 @@
          emit! (fn [v]
                  (loop []
                    (when (and (live? t) (>= (count @buffer) limit))
-                     (cpp/usleep 500)
+                     (cpp/QThread.usleep 500)
                      (recur)))
                  (when (live? t)
                    (swap! buffer conj v)

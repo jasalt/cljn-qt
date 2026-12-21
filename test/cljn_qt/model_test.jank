@@ -351,7 +351,7 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
     (t/settle!)
     (cond (ready?) true
           (zero? tries) false
-          :else (do (cpp/usleep 10000) (recur (dec tries))))))
+          :else (do (cpp/QThread.msleep 10) (recur (dec tries))))))
 
 (defn- fetch-tests []
   ;; Synchronous: a view asks for more at the end and keeps its current row.
@@ -398,7 +398,7 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
                  (swap! requests inc)
                  (swap! max-in-flight max (swap! in-flight inc))
                  (task/start! (fn [_]
-                                (cpp/usleep 20000)
+                                (cpp/QThread.msleep 20)
                                 (when fail-next (throw (ex-info "network down" {})))
                                 (mapv (fn [i] [generation i]) (range (count items) (+ (count items) 5))))
                               {:owner id

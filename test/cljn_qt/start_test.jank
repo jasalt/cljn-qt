@@ -1,6 +1,6 @@
 (ns cljn-qt.start-test
   (:require [cljn-qt.core :as qt])
-  (:include "unistd.h"))
+  (:include "QThread"))
 
 (defn message [f]
   (try (f) nil (catch cpp/jank.runtime.object_ref e (ex-message e))))
@@ -19,7 +19,7 @@
   (loop [remaining 5000]
     (when (qt/running?)
       (assert (pos? remaining))
-      (cpp/usleep 1000)
+      (cpp/QThread.msleep 1)
       (recur (dec remaining))))
   (assert (= "cljn-qt: GUI event loop is stopped" (message #(qt/gui (fn [] :unsafe)))))
   (assert (= "cljn-qt: start! requires a fresh process; use run! on the application thread"

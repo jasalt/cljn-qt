@@ -31,7 +31,7 @@ namespace cljn_qt_ui_test {
     (cond
       (= n (watches a)) true
       (zero? tries) false
-      :else (do (cpp/usleep 1000) (recur (dec tries))))))
+      :else (do (cpp/QThread.msleep 1) (recur (dec tries))))))
 
 (n/defnative QBoxLayout)
 (n/defnative QGridLayout)
