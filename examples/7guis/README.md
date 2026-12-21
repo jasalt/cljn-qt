@@ -7,6 +7,14 @@ Compare ways to express the [same seven tasks in 7GUIs](https://eugenkiss.github
 
 Some supplemental examples that aren't part of the seven tasks live in [`examples/experimental`](../experimental/README.md), and also earlier simple examples at [`examples/cljn_qt`](../cljn_qt/).
 
+## Shared domain logic
+
+`examples/7guis/domain/` is manually synchronized with the same directory in `cljn-wxwidgets`. Apply domain changes to both copies and compare them before comparing toolkit results. From the parent of both checkouts:
+
+```sh
+diff -ru cljn-qt/examples/7guis/domain cljn-wxwidgets/examples/7guis/domain
+```
+
 ## Styles
 
 Every style uses the same Qt-free rules in [`domain/`](domain). The styles differ in where state lives and how a change reaches the widgets.
