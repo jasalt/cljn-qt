@@ -36,7 +36,7 @@
 (defn- post-job! [delay-ms f]
   (let [id (swap! last-job inc)]
     (swap! pending assoc id f)
-    (when-not (cpp/jqt.post (cpp/cast cpp/long id) (cpp/cast cpp/int delay-ms))
+    (when-not (cpp/jqt.post (cpp/cast cpp/qint64 id) (cpp/cast cpp/int delay-ms))
       (swap! pending dissoc id)
       (throw (ex-info "cljn-qt: no Qt application to schedule on" {})))
     id))
@@ -384,7 +384,7 @@
       (when-not
         (case kind
           :bool (if (boolean? v) (cpp/jqt.write_bool id p v q) false)
-          :int (if (integer? v) (cpp/jqt.write_int id p (cpp/cast cpp/long (long v)) q) false)
+          :int (if (integer? v) (cpp/jqt.write_int id p (cpp/cast cpp/qint64 (long v)) q) false)
           :real (if (number? v) (cpp/jqt.write_real id p (cpp/cast cpp/double (double v)) q) false)
           :string (if (string? v) (cpp/jqt.write_str id p v q) false)
           :text (cpp/jqt.write_str id p (str v) q)
@@ -448,7 +448,7 @@
   "Read an item's data by zero-based index and Qt role (keyword or integer).
    The default :user-role reads its stable :value. Missing data returns nil."
   ([id index] (item-data id index :user-role))
-  ([id index role] (gui #(cpp/jqt.item_data id (cpp/cast cpp/long index) role))))
+  ([id index role] (gui #(cpp/jqt.item_data id (cpp/cast cpp/qint64 index) role))))
 
 (defn current-data
   "Read the current item's role data (default :user-role), or nil."
@@ -548,7 +548,7 @@
                  ;; Ordinary ownership is established before setting properties
                  ;; such as :visible; a container slot is committed afterward.
                  stage? (and (pos? parent) (cpp/jqt.container parent))
-                 id (cpp/jqt.make class (cpp/cast cpp/long parent) (cpp/cast cpp/int window-type)
+                 id (cpp/jqt.make class (cpp/cast cpp/qint64 parent) (cpp/cast cpp/int window-type)
                                   (cpp/cast cpp/bool stage?))
                  complete? (atom false)]
              (when (zero? id) (throw (ex-info (str "cljn-qt: unknown class " cls) {:class class})))

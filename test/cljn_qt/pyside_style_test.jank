@@ -21,13 +21,13 @@ inline int release() { return QEvent::MouseButtonRelease; }
 inline int key_z() { return Qt::Key_Z; }
 inline int key_escape() { return Qt::Key_Escape; } }")
 
-(defn- mouse [id t x y] (cpp/jqt_pyside_test.mouse (cpp/cast cpp/long id) t x y))
+(defn- mouse [id t x y] (cpp/jqt_pyside_test.mouse (cpp/cast cpp/qint64 id) t x y))
 (defn- stroke! [canvas points]
   (let [[[x y] & more] points]
     (mouse canvas (cpp/jqt_pyside_test.press) x y)
     (doseq [[x y] (butlast more)] (mouse canvas (cpp/jqt_pyside_test.move) x y))
     (let [[x y] (last more)] (mouse canvas (cpp/jqt_pyside_test.release) x y))))
-(defn- press-key [id k control] (cpp/jqt_pyside_test.key (cpp/cast cpp/long id) k control))
+(defn- press-key [id k control] (cpp/jqt_pyside_test.key (cpp/cast cpp/qint64 id) k control))
 
 (defonce failures (atom 0))
 (defn- checked [f]

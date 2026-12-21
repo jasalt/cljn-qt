@@ -77,6 +77,10 @@ inline jank::runtime::object_ref type_name(long long id, char const *p) {
   (interop-tests)
   (let [w (qt/make :QWidget {:layout :vbox})
         f (qt/make :QFrame {} w)]
+    ;; A 64-bit index must not wrap to row zero on Windows.
+    (let [combo (qt/make :QComboBox {:items ["first"]} w)]
+      (assert (= "first" (qt/item-data combo 0 :display-role)))
+      (assert (nil? (qt/item-data combo 4294967296 :display-role))))
     ;; The reflective API uses the same shapes.
     (qt/set! w :minimum-size {:width 20 :height 30})
     (assert (= {:width 20 :height 30} (qt/get w :minimum-size)))
@@ -102,17 +106,17 @@ inline jank::runtime::object_ref type_name(long long id, char const *p) {
     ;; QVariant properties: integers that fit become int, as in PySide.
     ;; QVariantAnimation's interpolators know int but not qlonglong, so a
     ;; qlonglong start/end animated nothing, silently.
-    (let [a (cpp/jqt_convert_test.animation (cpp/cast cpp/long w))
+    (let [a (cpp/jqt_convert_test.animation (cpp/cast cpp/qint64 w))
           seen (atom [])]
       (qt/set! a {:duration 100 :start-value 0 :end-value 200})
-      (assert (= "int" (cpp/jqt_convert_test.type_name (cpp/cast cpp/long a) "startValue")))
+      (assert (= "int" (cpp/jqt_convert_test.type_name (cpp/cast cpp/qint64 a) "startValue")))
       (qt/on! a :value-changed #(swap! seen conj %))
       (qt/set! a :current-time 50)
       (assert (= [100] @seen) (pr-str @seen))
       (assert (= 100 (qt/get a :current-value)))
       ;; Beyond int range: still qlonglong, same number back.
       (qt/set! a :end-value 5000000000)
-      (assert (= "qlonglong" (cpp/jqt_convert_test.type_name (cpp/cast cpp/long a) "endValue")))
+      (assert (= "qlonglong" (cpp/jqt_convert_test.type_name (cpp/cast cpp/qint64 a) "endValue")))
       (assert (= 5000000000 (qt/get a :end-value))))
     (qt/destroy! w)
     (reset! passed true)

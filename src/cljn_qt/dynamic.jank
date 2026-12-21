@@ -131,7 +131,7 @@
         (doseq [p (:properties shape)
                 :let [n (:name p) s (cpp/cast cpp/int (get indexes (:notify p))) v (:default p)]]
           (case (:type p)
-            :int (cpp/jqt_dynamic.prop_int native n s (cpp/cast cpp/long v))
+            :int (cpp/jqt_dynamic.prop_int native n s (cpp/cast cpp/qint64 v))
             :double (cpp/jqt_dynamic.prop_double native n s (cpp/cast cpp/double (double v)))
             :bool (cpp/jqt_dynamic.prop_bool native n s v)
             :string (cpp/jqt_dynamic.prop_string native n s v)
@@ -201,14 +201,14 @@
   "True when live object id is an instance of class keyword cls or a subclass.
    Works for runtime and native Qt classes (e.g. :QWidget)."
   [id cls]
-  (qt/gui #(boolean (cpp/jqt_dynamic.inherits (cpp/cast cpp/long id) (name cls)))))
+  (qt/gui #(boolean (cpp/jqt_dynamic.inherits (cpp/cast cpp/qint64 id) (name cls)))))
 
 (defn- method-signature
   "Exact signature for a signature string, or for a keyword naming a method
    (:advance, :scaled-by -> \"scaledBy(...)\"), resolved on id's class."
   [id m]
   (if (keyword? m)
-    (qt/gui #(cpp/jqt_qobject.signature_of (cpp/cast cpp/long id) (c/qt-name m)))
+    (qt/gui #(cpp/jqt_qobject.signature_of (cpp/cast cpp/qint64 id) (c/qt-name m)))
     m))
 
 (defn super
@@ -246,12 +246,12 @@
    Returns the converted result for typed methods, otherwise nil."
   [id m & args]
   (let [signature (method-signature id m)]
-    (qt/gui #(cpp/jqt_qobject.call (cpp/cast cpp/long id) signature (vec args) false true))))
+    (qt/gui #(cpp/jqt_qobject.call (cpp/cast cpp/qint64 id) signature (vec args) false true))))
 
 (defn emit!
   "Emit a signal by keyword (:reached) or exact signature. Does not update
    properties."
   [id m & args]
   (let [signature (method-signature id m)]
-    (qt/gui #(cpp/jqt_qobject.invoke (cpp/cast cpp/long id) signature (vec args) true)))
+    (qt/gui #(cpp/jqt_qobject.invoke (cpp/cast cpp/qint64 id) signature (vec args) true)))
   nil)

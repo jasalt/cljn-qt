@@ -184,7 +184,7 @@
 
 (defn- drop-key! [key]
   (when-let [{:keys [id signal name]} (clojure.core/get @typed-handlers key)]
-    (cpp/jqt.typed.disconnect (cpp/cast cpp/long key))
+    (cpp/jqt.typed.disconnect (cpp/cast cpp/qint64 key))
     (swap! typed-handlers dissoc key)
     (swap! typed-keys dissoc [id signal name])))
 
@@ -210,7 +210,7 @@
            (let [key (swap! last-key inc)]
              (swap! typed-handlers assoc key {:id id :signal signal :name handler-name :f f})
              (swap! typed-keys assoc [id signal handler-name] key)
-             (try (cpp/jqt.typed.connect_named s (cpp/cast cpp/long id) (cpp/cast cpp/long key))
+             (try (cpp/jqt.typed.connect_named s (cpp/cast cpp/qint64 id) (cpp/cast cpp/qint64 key))
                   (catch cpp/std.exception e
                     (swap! typed-handlers dissoc key)
                     (swap! typed-keys dissoc [id signal handler-name])
@@ -230,7 +230,7 @@
   "Drop typed handlers of a destroyed object; Qt already disconnected them."
   [id]
   (doseq [[[i :as k] key] @typed-keys :when (= i id)]
-    (cpp/jqt.typed.disconnect (cpp/cast cpp/long key))
+    (cpp/jqt.typed.disconnect (cpp/cast cpp/qint64 key))
     (swap! typed-handlers dissoc key)
     (swap! typed-keys dissoc k)))
 

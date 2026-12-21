@@ -53,7 +53,7 @@
 
 (defn- signature [id m]
   (if (keyword? m)
-    (qt/gui #(cpp/jqt_qobject.signature_of (cpp/cast cpp/long id) (c/qt-name m)))
+    (qt/gui #(cpp/jqt_qobject.signature_of (cpp/cast cpp/qint64 id) (c/qt-name m)))
     m))
 
 (defn invoke!
@@ -62,7 +62,7 @@
    Keywords fail for overloaded methods. Argument types match defqobject."
   [id m & args]
   (let [s (signature id m)]
-    (qt/gui #(cpp/jqt_qobject.invoke (cpp/cast cpp/long id) s (vec args) false)))
+    (qt/gui #(cpp/jqt_qobject.invoke (cpp/cast cpp/qint64 id) s (vec args) false)))
   nil)
 
 (defn emit!
@@ -70,5 +70,5 @@
    update properties."
   [id m & args]
   (let [s (signature id m)]
-    (qt/gui #(cpp/jqt_qobject.invoke (cpp/cast cpp/long id) s (vec args) true)))
+    (qt/gui #(cpp/jqt_qobject.invoke (cpp/cast cpp/qint64 id) s (vec args) true)))
   nil)

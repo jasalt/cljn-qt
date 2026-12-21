@@ -317,20 +317,20 @@
   ([view row] (cell view row 0 :display))
   ([view row col] (cell view row col :display))
   ([view row col role]
-   (qt/gui #(cpp/jqt_model.cell_data view (cpp/cast cpp/long row) (cpp/cast cpp/long col) role))))
+   (qt/gui #(cpp/jqt_model.cell_data view (cpp/cast cpp/qint64 row) (cpp/cast cpp/qint64 col) role))))
 
 (defn text
   "The display text of the cell at row, col (column default 0): \"\" when the
    cell has none, nil outside the model."
   ([view row] (text view row 0))
   ([view row col]
-   (qt/gui #(cpp/jqt_model.cell_text view (cpp/cast cpp/long row) (cpp/cast cpp/long col)))))
+   (qt/gui #(cpp/jqt_model.cell_text view (cpp/cast cpp/qint64 row) (cpp/cast cpp/qint64 col)))))
 
 (defn texts
   "Display texts of column col (default 0) for every row, as a vector."
   ([view] (texts view 0))
   ([view col]
-   (qt/gui #(mapv (fn [row] (cpp/jqt_model.cell_text view (cpp/cast cpp/long row) (cpp/cast cpp/long col)))
+   (qt/gui #(mapv (fn [row] (cpp/jqt_model.cell_text view (cpp/cast cpp/qint64 row) (cpp/cast cpp/qint64 col)))
                   (range (:rows (cpp/jqt_model.view_size view)))))))
 
 (defn set-cells!
@@ -348,10 +348,10 @@
 (defn visible?
   "True when the cell's rectangle intersects the view's viewport."
   [view row col]
-  (qt/gui #(cpp/jqt_model.cell_visible view (cpp/cast cpp/long row) (cpp/cast cpp/long col))))
+  (qt/gui #(cpp/jqt_model.cell_visible view (cpp/cast cpp/qint64 row) (cpp/cast cpp/qint64 col))))
 
 (defn scroll-to!
   "Scroll the view so the cell is at the top of the viewport."
   [view row col]
-  (qt/gui #(cpp/jqt_model.scroll_to_cell view (cpp/cast cpp/long row) (cpp/cast cpp/long col)))
+  (qt/gui #(cpp/jqt_model.scroll_to_cell view (cpp/cast cpp/qint64 row) (cpp/cast cpp/qint64 col)))
   nil)
