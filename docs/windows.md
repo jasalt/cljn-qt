@@ -6,7 +6,7 @@
 | --- | --- |
 | Reuse the wxWidgets VM and install Qt Base | Verified |
 | Build and link the counter with CLANG64 | Verified imports of Qt6Widgets, Qt6Gui and Qt6Core DLLs |
-| Check integer widths and run the standard suite offscreen | In progress: 14 of 15 standard tests build; 4 pass, the rest hang or fail (see Test status) |
+| Check integer widths and run the standard suite offscreen | In progress: all 15 standard tests build; 5 pass, 4 hang, 1 fails and 5 are not yet run (see Test status) |
 | Check moc, experimental dynamic classes and JIT startup | Pending |
 | Verify native desktop behavior | Pending |
 
@@ -18,7 +18,7 @@ Packaging and CI are out of scope.
 - Windows is LLP64, so `cpp/long` is 32-bit. Ids, indexes and integer property values are now cast through `cpp/qint64`. Native signatures already used `long long`.
 - `usleep` is declared by `unistd.h` for the JIT but not for AOT compiled code. Tests use `QThread::msleep` and `QThread::usleep` instead.
 - `counter.exe` links `Qt6Widgets.dll`, `Qt6Gui.dll` and `Qt6Core.dll` with no extra flags.
-- `convert-test` passed after `rm -rf target`. The earlier failure came from a stale compile cache; the cache does not notice changed sources reliably across a flag or header change, so clean `target` after pulling.
+- `convert-test` passed after `rm -rf target`, but failed one assertion on the run before. The cause is unconfirmed; a stale compile cache is a guess. Clean `target` after changing sources or flags until this is understood.
 - `(flush)` throws `TODO: port flesh` in this ClojureNative revision, so don't use it in tests (see `docs/clojurenative-gotchas.md`).
 - A backgrounded process keeps the SSH session open. Start test runs with `scripts/win-test.ps1`, which sets a per-test timeout and redirects output to files.
 
