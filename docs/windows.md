@@ -6,7 +6,7 @@
 | --- | --- |
 | Reuse the wxWidgets VM and install Qt Base | Verified |
 | Build and link the counter with CLANG64 | Verified imports of Qt6Widgets, Qt6Gui and Qt6Core DLLs |
-| Check integer widths and run the standard suite offscreen | In progress: `convert-test` builds and runs, but one assertion fails; the suite is not yet run |
+| Check integer widths and run the standard suite offscreen | In progress: 14 of 15 standard tests build; 4 pass, the rest hang or fail (see Test status) |
 | Check moc, experimental dynamic classes and JIT startup | Pending |
 | Verify native desktop behavior | Pending |
 
@@ -18,19 +18,36 @@ Packaging and CI are out of scope.
 - Windows is LLP64, so `cpp/long` is 32-bit. Ids, indexes and integer property values are now cast through `cpp/qint64`. Native signatures already used `long long`.
 - `usleep` is declared by `unistd.h` for the JIT but not for AOT compiled code. Tests use `QThread::msleep` and `QThread::usleep` instead.
 - `counter.exe` links `Qt6Widgets.dll`, `Qt6Gui.dll` and `Qt6Core.dll` with no extra flags.
-- `convert-test` fails one assertion on Windows. The assertion text is not captured yet; `checked` now prints it. The new `item-data` index check at 2^32 is the first suspect, since it is new.
+- `convert-test` passed after `rm -rf target`. The earlier failure came from a stale compile cache; the cache does not notice changed sources reliably across a flag or header change, so clean `target` after pulling.
+- `(flush)` throws `TODO: port flesh` in this ClojureNative revision, so don't use it in tests (see `docs/clojurenative-gotchas.md`).
+- A backgrounded process keeps the SSH session open. Start test runs with `scripts/win-test.ps1`, which sets a per-test timeout and redirects output to files.
 
-## Blocked
+## Test status
 
-The Windows VM stopped answering SSH on port 2222 after the Lima VM rebooted during the session. The web console on 8006 and RDP on 3389 answer, but `sshd` resets the connection before the key exchange. The container probably needs `podman restart win11` on the Fedora host, or `sshd` needs a restart inside Windows. Remaining steps below can't run until then.
+Offscreen, `OPT=0`, ClojureNative `5756c34b4`, Qt 6.12.1. Hangs print nothing; no cause is known yet.
+
+| Test | Result |
+| --- | --- |
+| convert-test | Pass |
+| paint-test | Pass |
+| widget-test | Pass |
+| resource-test | Pass |
+| task-test | Pass |
+| native-test | Hangs after printing the start of `run-tests`; which step varies between runs, and CPU stays busy (about 1 core), so it spins instead of waiting |
+| model-test | Hangs |
+| smoke-test | Hangs |
+| moc-test | Hangs |
+| start-test | Fails: `cljn-qt: GUI thread busy` (5000 ms timeout) |
+| qobject-test, class-test, ui-test, observe-test, test-test | Build; not run (the runner stopped after the first hang) |
+
+The tests that pass don't run a nested event loop or block a worker waiting on the GUI thread. The ones that hang or fail seem to. `start-test` and `native-test` both involve a worker thread calling into the GUI thread. That is the next thing to look at, along with how `qt/gui` waits.
 
 Next, in order:
 
-1. `scripts/win-sync.sh`, then `./run convert-test` to read the failing assertion.
-2. `./run-tests` offscreen.
-3. `moc-test`, `qobject-test`, `class-test`, then `JQT_TEST_DYNAMIC=1`.
-4. `./dev counter` for JIT and nREPL startup.
-5. Native desktop checks over RDP.
+1. Read `qt/gui` and `later!` in `core.jank` and `kernel.hpp` for a wait that depends on POSIX behavior or on thread scheduling.
+2. Run the five unrun tests with `scripts/win-test.ps1`.
+3. `JQT_TEST_DYNAMIC=1`, then `./dev counter` for JIT and nREPL startup.
+4. Native desktop checks over RDP.
 
 `build.sh` and `dev` detect `MSYSTEM=CLANG64`, default to `~/clojurenative/compiler+runtime/build/jank.exe` (override `JANK`), use `;` for the module path and search `/clang64/bin` for DLLs. The `pkg-config` Qt library names work unchanged. The PE/COFF `-rpath` warning is harmless. Set `OPT=0` for faster exploratory builds. The compiler cache does not track flag changes; remove `target` before switching configurations.
 
