@@ -291,6 +291,18 @@ nixpkgs removes that test for LLVM 23. Both this repo and the ClojureNative
 checkout pin `1e69be93` (2026-12-17) where the fix exists, and llvm/clang 23.1.6
 substitutes from cache.nixos.org instead of building from source.
 
+## 13. `str/lower-case` and `str/upper-case` construct a locale per call (Windows: about 30 ms)
+
+**Status:** not verified
+
+`jank::util::to_lowercase` and `to_uppercase` build `std::locale{""}` on every call. On Windows (MSYS2 CLANG64, `5756c34b4`) each call takes about 30 ms, so per-character use is very slow. Reproduction: time `(dotimes [_ 100] (clojure.string/lower-case "A"))`, which takes about 3 s on Windows and is near-instant on Linux. Caching the locale once would fix it. cljn-qt avoids the call for ASCII Qt names (`convert.jank`).
+
+## 14. AOT binaries can segfault at exit after resolving a stack trace (Windows)
+
+**Status:** not verified
+
+With cpptrace's default `cache_mode::prioritize_speed`, the libdwarf resolvers are kept in a function-local static map (`get_resolver`'s `resolver_map`). On Windows, its exit-time destructor intermittently crashes in `dwarf_dealloc_die`, from `die_object::release` in `~compile_unit` in `~dwarf_resolver`. The process exits with 139 and buffered stdout is lost. Reproduction: an AOT `-main` that calls `(count (:trace (ex-map (ex-info "probe" {}))))` and prints `done`. 4 of 20 runs exited 139; without the `ex-map` call, 0 of 20 did. `cpptrace::experimental::set_cache_mode(cache_mode::hybrid)` before any trace avoids the crash (0/30). But then every `ex-info` trace repeats dbghelp `SymInitialize`, which serializes threads that throw: cljn-qt's `resource-test` went from about 10 s to over 300 s. `jank.exe` doesn't export cpptrace symbols, so JIT code can't call `set_cache_mode`.
+
 ## Already reported
 
 - Integer arithmetic wraps silently: `(+ 2147483647 1)` is `-2147483648`.
