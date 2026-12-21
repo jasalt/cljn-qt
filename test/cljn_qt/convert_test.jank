@@ -33,7 +33,7 @@ inline jank::runtime::object_ref type_name(long long id, char const *p) {
 (defn- checked [f]
   (try (f)
        (catch cpp/jank.runtime.object_ref e
-         (swap! failures inc) (println "convert test failed:" (or (ex-message e) (pr-str e))) (qt/stop!))
+         (swap! failures inc) (println "convert test failed:" (or (:assertion (ex-data e)) (ex-message e) (pr-str e))) (qt/stop!))
        (catch cpp/std.exception e
          (swap! failures inc) (println "convert test failed:" (cpp/.what e)) (qt/stop!))))
 
