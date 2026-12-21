@@ -9,8 +9,10 @@ export QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen}
 check() {
   local out bin=target/$1
   [[ ${MSYSTEM:-} != CLANG64 ]] || bin+=.exe
-  out=$(./run "$1" --build-only 2>&1) || { printf '%s\n' "$out"; echo "run-tests: $1 failed to build" >&2; exit 1; }
-  out=$(timeout "${JQT_TEST_TIMEOUT:-300}" "$bin" 2>&1)
+  # Tests never read stdin. Detach it: an inherited stdin (e.g. a script piped
+  # over SSH) is consumed or crashes some binaries on Windows.
+  out=$(./run "$1" --build-only 2>&1 </dev/null) || { printf '%s\n' "$out"; echo "run-tests: $1 failed to build" >&2; exit 1; }
+  out=$(timeout "${JQT_TEST_TIMEOUT:-300}" "$bin" 2>&1 </dev/null)
   case $? in
     0) ;;
     124) printf '%s\n' "$out"; echo "run-tests: $1 timed out" >&2; exit 1 ;;
