@@ -129,6 +129,38 @@ Larger research examples, with offscreen checks and notes:
 tasks, and [experimental](examples/experimental/README.md) holds
 single-question experiments beyond them.
 
+### Set an example window icon on Linux/Wayland
+
+On native Wayland, the desktop shell finds the window icon through a `.desktop` file whose name matches the window's app ID. Unless `desktopFileName` is set, Qt normally uses the executable name. For the standalone `target/counter` binary, install the bundled [Qt logo](assets/README.md) with a `counter.desktop` entry.
+
+From the repository root on the machine running the desktop session:
+
+```sh
+nix develop -c ./run counter --build-only
+
+data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+install -Dm644 assets/Qt_logo_neon_2022.svg \
+  "$data_home/icons/hicolor/scalable/apps/cljn-qt.svg"
+
+mkdir -p "$data_home/applications"
+printf '%s\n' \
+  '[Desktop Entry]' \
+  'Type=Application' \
+  'Name=cljn-qt Counter' \
+  "Exec=\"$PWD/target/counter\"" \
+  'Icon=cljn-qt' \
+  'Terminal=false' \
+  > "$data_home/applications/counter.desktop"
+```
+
+Close and reopen the example. For a different example or a JIT run, check its actual app ID (shown here for Counter):
+
+```sh
+nix develop -c env WAYLAND_DEBUG=1 QT_QPA_PLATFORM=wayland ./target/counter 2>&1 | grep set_app_id
+```
+
+Match the `.desktop` filename to the reported ID, with `.desktop` appended. To give your own app a stable ID, call `(qt/set! (qt/app) :desktop-file-name "org.example.App")` before showing its first window, and install `org.example.App.desktop`.
+
 ## Documentation
 
 API guides in [`docs/qt-api`](docs/qt-api):
