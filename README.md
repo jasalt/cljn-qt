@@ -29,6 +29,10 @@ ClojureNative keeps supporting during its
 (qt/show! (ui/root (ui/mount! nil #'view {:watch [n]})))
 ```
 
+## Project affiliation
+
+cljn-qt is an independent community project. It is not affiliated with ClojureNative or Clojure.
+
 ## Getting started
 
 Requires a Unix system (tested on Linux x86-64, Fedora 44, Qt 6.11.2; and macOS 26,
