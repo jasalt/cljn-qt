@@ -60,7 +60,7 @@
   (cond
     (integer? k) k
     (keyword? k) (or (clojure.core/get @key-codes k)
-                     (let [n (cpp/jqt_test.key_code (str (cpp/jqt.conv.pascal (name k))))]
+                     (let [n (cpp/jqt_test.key_code (str (cpp/jqt.conv.pascal_case (name k))))]
                        (when (neg? n)
                          (throw (ex-info (str "cljn-qt.test: unknown key " k) {:key k})))
                        (swap! key-codes assoc k n)

@@ -802,7 +802,7 @@ namespace jqt
     {
       auto const key = jank::runtime::to_string(role);
       // Qt's role names end in Role. Allow both :tool-tip and :tool-tip-role.
-      auto const name = conv::pascal(key.c_str() + 1);
+      auto const name = conv::pascal_case(key.c_str() + 1);
       bool ok{};
       auto const n = e.keyToValue((name + "Role").c_str(), &ok);
       if(ok) return n;

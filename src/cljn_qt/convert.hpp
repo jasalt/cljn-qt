@@ -201,7 +201,7 @@ namespace jqt
       }
       return out;
     }
-    inline std::string pascal(std::string const &name)
+    inline std::string pascal_case(std::string const &name)
     {
       std::string out;
       bool upper{ true };
@@ -231,7 +231,7 @@ namespace jqt
       if(v.get_type() != object_type::keyword) fail("an enum keyword or integer", v);
       auto const s{ jank::runtime::to_string(v) };
       bool ok{};
-      auto const n{ e.keyToValue(pascal(s.c_str() + 1).c_str(), &ok) };
+      auto const n{ e.keyToValue(pascal_case(s.c_str() + 1).c_str(), &ok) };
       if(!ok)
         throw convert_error{ std::string{ "cljn-qt: unknown " } + e.scope() + "::" + e.enumName() + " key "
                              + s.c_str() + "; expected one of " + valid_keys(e) };
