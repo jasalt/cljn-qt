@@ -5,12 +5,14 @@
 | Milestone | Status |
 | --- | --- |
 | Reuse the wxWidgets VM and install Qt Base | Verified |
-| Build and link the counter with CLANG64 | Pending |
+| Build and link the counter with CLANG64 | Verified imports of Qt6Widgets, Qt6Gui and Qt6Core DLLs |
 | Check integer widths and run the standard suite offscreen | Pending |
 | Check moc, experimental dynamic classes and JIT startup | Pending |
 | Verify native desktop behavior | Pending |
 
 Packaging and CI are out of scope.
+
+`build.sh` and `dev` detect `MSYSTEM=CLANG64`, default to `~/clojurenative/compiler+runtime/build/jank.exe` (override `JANK`), use `;` for the module path and search `/clang64/bin` for DLLs. The `pkg-config` Qt library names work unchanged. The PE/COFF `-rpath` warning is harmless. Set `OPT=0` for faster exploratory builds. The compiler cache does not track flag changes; remove `target` before switching configurations.
 
 ## Setup
 
@@ -34,6 +36,8 @@ From Lima, `scripts/win.sh` runs stdin in **the Windows checkout**, not the loca
 scripts/win.sh <<'EOF'
 pwd
 echo "$MSYSTEM"
-pkg-config --cflags --libs Qt6Widgets
+./run counter --build-only
+llvm-objdump -p target/counter.exe | grep 'DLL Name: Qt'
+./run-tests
 EOF
 ```
