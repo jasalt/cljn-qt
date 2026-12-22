@@ -22,7 +22,7 @@
      (date-field state :return return-enabled? return-valid?)
      [:QPushButton {:object-name "book" :text "Book" :enabled bookable?
                     :on {:clicked #(swap! state flight/book)}}]
-     [:QLabel {:object-name "message" :word-wrap true :text (or (:booked s) "")}]]))
+     [:QLabel {:object-name "message" :text (or (:booked s) "")}]]))
 
 (defn open! []
   (let [state (atom flight/initial)

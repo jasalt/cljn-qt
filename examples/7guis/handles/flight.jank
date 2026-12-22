@@ -9,7 +9,7 @@
         start (qt/make :QLineEdit {:object-name "start" :text (:start flight/initial)} win)
         return (qt/make :QLineEdit {:object-name "return" :text (:return flight/initial)} win)
         book (qt/make :QPushButton {:object-name "book" :text "Book"} win)
-        message (qt/make :QLabel {:object-name "message" :word-wrap true} win)
+        message (qt/make :QLabel {:object-name "message"} win)
         ;; The domain view of what the widgets currently show.
         current (fn [] {:kind (or (qt/current-data kind) :one-way)
                         :start (qt/get start :text)

@@ -21,7 +21,7 @@
             [:QLineEdit {:id :start :object-name "start" :text (:start @state)}]
             [:QLineEdit {:id :return :object-name "return" :text (:return @state)}]
             [:QPushButton {:id :book :object-name "book" :text "Book"}]
-            [:QLabel {:id :message :object-name "message" :word-wrap true}]])
+            [:QLabel {:id :message :object-name "message"}]])
          bindings [[:start-valid? :start :style-sheet style]
                    [:return-valid? :return :style-sheet style]
                    [:return-enabled? :return :enabled identity]

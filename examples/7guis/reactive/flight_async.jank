@@ -69,7 +69,7 @@
      [:QPushButton {:object-name "book" :text "Book"
                     :enabled (and bookable? (not= :requesting (get-in s [:request :status])))
                     :on {:clicked #(send! [:book])}}]
-     [:QLabel {:object-name "message" :word-wrap true :text (status-text s)}]]))
+     [:QLabel {:object-name "message" :text (status-text s)}]]))
 
 (defn simulated-request
   "Kind: a booking service that answers after delay-ms with [:booked n
