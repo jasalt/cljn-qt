@@ -387,7 +387,7 @@ namespace jqt
     if(!w) throw std::runtime_error{ "cljn-qt: object is not a widget" };
     return w;
   }
-  // True for the classes qt/make creates natively (JQT_CLASSES) and QObject.
+  // True for the classes the qt/ constructors create natively (JQT_CLASSES) and QObject.
   inline bool builtin_class(char const *name)
   {
 #define JQT_IS(T) if(!std::strcmp(name, #T)) return true;

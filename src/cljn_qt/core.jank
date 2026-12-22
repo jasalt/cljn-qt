@@ -341,14 +341,31 @@
         (try (spec-of class id)
              (finally (cpp/jqt.destroy id))))))
 
+;; Constructor identity. A defn value can't hold metadata and is replaced by
+;; its compiled twin on first call (docs/clojurenative-issues.md #6, #15), so
+;; a constructor is an anonymous fn, which keeps its identity, recognised by a
+;; map from function values to class keys. Each class has one constructor.
+(defonce ^:private constructor-classes (atom {})) ; fn -> class keyword
+(defonce ^:private class-constructors (atom {}))  ; class keyword -> fn
+
+(defn constructor-class
+  "Class keyword (:QLabel) of a constructor such as Label, or nil for any
+   other value. Never calls f."
+  [f]
+  (clojure.core/get @constructor-classes f))
+
 ;; From the object itself, so objects of classes the constructors can't create
 ;; (returned from C++, built with native/make) still work.
 (defn- object-spec [id]
   (let [class (cpp/jqt.class_name id)]
     (or (clojure.core/get @class-cache class) (spec-of class id))))
 
-(defn describe [cls-or-id]
-  (gui #(let [spec (if (keyword? cls-or-id) (class-spec (name cls-or-id)) (object-spec cls-or-id))]
+(defn describe
+  "Properties, signals and methods of a constructor (qt/Label), a class
+   keyword (:QLabel) or an object id."
+  [cls-or-id]
+  (gui #(let [cls (or (constructor-class cls-or-id) cls-or-id)
+              spec (if (keyword? cls) (class-spec (name cls)) (object-spec cls))]
           {:class (:class spec)
            :props (update-vals (:props spec) (fn [p] (if (:writable? p) (:kind p) :read-only)))
            :signals (update-vals (:signals spec) (fn [[m]] (mapv keyword (:params m))))
@@ -571,41 +588,41 @@
                    (cpp/jqt.destroy id)
                    (when-not @running (cpp/jqt.drain_deletes))))))))))
 
-;; Constructor identity. A defn value can't hold metadata and is replaced by
-;; its compiled twin on first call (docs/clojurenative-issues.md #6, #15), so
-;; a constructor is an anonymous fn, which keeps its identity, recognised by a
-;; map from function values to class keys. The map only grows: values
-;; captured before a redefinition keep resolving.
-(defonce ^:private constructor-classes (atom {}))
-
-(defn constructor-class
-  "Class keyword (:QLabel) of a constructor such as Label, or nil for any
-   other value. Never calls f."
-  [f]
-  (clojure.core/get @constructor-classes f))
-
-(defn make-constructor
-  "An anonymous constructor for the class keyword cls, registered like those
-   defconstructor defines: (f), (f props) and (f props parent). For classes
-   created at run time, where no var names the constructor."
+;; One registered constructor per class, created on first request.
+(defn- constructor-for
+  "The constructor of class keyword cls, created and registered on the first
+   call and returned unchanged after that, so the identity index doesn't grow.
+   For defconstructor and runtime classes; applications use the constructor
+   vars. The class isn't checked here: in an AOT module a defqobject class is
+   registered by a static initializer that may run after this. Calling the
+   constructor of an unknown class throws."
   [cls]
-  (let [f (fn ([] (make* cls {} 0))
-              ([props] (make* cls props 0))
-              ([props parent] (make* cls props parent)))]
-    (swap! constructor-classes assoc f cls)
-    f))
+  (or (clojure.core/get @class-constructors cls)
+      (do (when-not (keyword? cls)
+            (throw (ex-info (str "cljn-qt: class must be a keyword: " (pr-str cls)) {:class cls})))
+          (let [f (fn ([] (make* cls {} 0))
+                      ([props] (make* cls props 0))
+                      ([props parent] (make* cls props parent)))]
+            ;; Two threads may race here: keep the first registered value.
+            (clojure.core/get
+              (swap! class-constructors
+                     (fn [m] (if (contains? m cls)
+                               m
+                               (do (swap! constructor-classes assoc f cls)
+                                   (assoc m cls f)))))
+              cls)))))
 
 (defmacro defconstructor
   "Define sym as a constructor of the class keyword cls: (sym), (sym props)
    and (sym props parent) create an object of the class. As the head of a ui
    node vector, sym describes the node instead. The var carries :cljn-qt/class.
-   The value is an anonymous fn: unlike a defn value it keeps its identity
-   from the first call (docs/clojurenative-issues.md #15), so the identity
-   index can hold it."
+   The value is the class's one anonymous fn: unlike a defn value it keeps
+   its identity from the first call (docs/clojurenative-issues.md #15), so the
+   identity index can hold it, and redefinition returns the same value."
   [sym cls doc]
   `(def ~(vary-meta sym assoc :cljn-qt/class cls :doc doc
                     :arglists ''([] [props] [props parent]))
-     (cljn-qt.core/make-constructor ~cls)))
+     (@(var cljn-qt.core/constructor-for) ~cls)))
 
 (defmacro ^:private defconstructors [& names]
   `(do

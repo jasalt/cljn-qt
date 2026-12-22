@@ -1,11 +1,12 @@
 (ns cljn-qt.constructor-test
   "Constructor vars: creation, class lookup and identity across redefinition."
-  (:require [cljn-qt.core :as Q])
+  (:require [cljn-qt.core :as Q]
+            [cljn-qt.constructor-other :as other])
   (:include "cstdlib"))
 
 (Q/defconstructor Label :QLabel "First definition.")
 (def old-label (atom Label))
-(Q/defconstructor Label :QLabel "Second definition.")
+(def defined (Q/defconstructor Label :QLabel "Second definition."))
 
 (defonce failures (atom []))
 (defn- check [label ok] (when-not ok (swap! failures conj label)))
@@ -24,11 +25,11 @@
   (check "other values are not constructors"
          (and (nil? (Q/constructor-class :QLabel))
               (nil? (Q/constructor-class inc))
-              (nil? (Q/constructor-class Q/make-constructor))))
+              (nil? (Q/constructor-class Q/constructor-class))))
   (check "var metadata" (= :QLabel (:cljn-qt/class (meta #'Q/Label))))
   (check "docstring" (re-find #"QLabel" (:doc (meta #'Q/Label))))
 
-  ;; Creation matches make.
+  ;; Creation through the shared factory.
   (let [win (Q/Widget {:window-title "ctor" :layout :vbox})
         label (Q/Label {:text "hi"} win)
         button (Q/PushButton {:text "ok"} win)
@@ -41,26 +42,43 @@
     (Q/destroy! win)
     (Q/destroy! bare))
 
-  ;; A value captured before a redefinition keeps resolving, and so does the
-  ;; new value. A same-named constructor in another namespace is independent.
+  ;; One constructor per class: redefinition, and a same-class var in
+  ;; another namespace, reuse it, so values captured earlier stay valid and
+  ;; the identity index doesn't grow.
   (check "old value after redefinition" (= :QLabel (Q/constructor-class @old-label)))
   (check "new value after redefinition" (= :QLabel (Q/constructor-class Label)))
-  (check "values differ" (not (identical? @old-label Label)))
-  (check "other namespace" (= :QLabel (Q/constructor-class Label)))
+  (check "one value per class" (and (identical? @old-label Label) (identical? Label Q/Label)))
+  (check "defconstructor evaluates to the constructor" (identical? Label @defined))
+  (check "index doesn't grow"
+         (let [n (count @@#'Q/constructor-classes)]
+           (Q/defconstructor Label :QLabel "Third definition.")
+           (= n (count @@#'Q/constructor-classes))))
+  ;; A same-named var in another namespace is independent.
+  (check "other namespace" (= :QPushButton (Q/constructor-class other/Label)))
+  (check "this namespace unaffected" (= :QLabel (Q/constructor-class Label)))
+  (let [b (other/Label {:text "other"})]
+    (check "other namespace creates its class" (= "QPushButton" (:class (Q/info b))))
+    (Q/destroy! b))
   (let [l (Label {:text "again"})]
     (check "redefined constructor creates" (= "again" (Q/get l :text)))
     (Q/destroy! l))
 
+  ;; No generic factory is public.
   (check "make is not public" (nil? (ns-resolve 'cljn-qt.core 'make)))
-  (let [f (Q/make-constructor :QLabel)
-        l (f {:text "anon"})]
-    (check "anonymous constructor registered" (= :QLabel (Q/constructor-class f)))
-    (f {}) (check "anonymous identity stable" (= :QLabel (Q/constructor-class f)))
-    (check "anonymous creates" (= "anon" (Q/get l :text)))
-    (Q/destroy! l))
-  (check "unknown class fails"
-         (try ((Q/make-constructor :QNoSuchClass) {}) false
-              (catch cpp/jank.runtime.object_ref _ true))))
+  (check "make-constructor is not public" (nil? (ns-resolve 'cljn-qt.core 'make-constructor)))
+  (check "constructor-for is private" (:private (meta #'Q/constructor-for)))
+  ;; An unknown class fails on first call: an AOT defqobject class may be
+  ;; registered only after its constructor is defined.
+  (check "unknown class fails when called"
+         (try ((@#'Q/constructor-for :QNoSuchClass) {}) false
+              (catch cpp/jank.runtime.object_ref _ true)))
+  (check "class must be a keyword"
+         (try (@#'Q/constructor-for "QLabel") false
+              (catch cpp/jank.runtime.object_ref _ true)))
+
+  ;; describe takes a constructor as well as a class keyword.
+  (check "describe constructor" (= (Q/describe :QSlider) (Q/describe Q/Slider)))
+  (check "describe class" (= "QSlider" (:class (Q/describe Q/Slider)))))
 
 (defn -main [& _]
   (tests)

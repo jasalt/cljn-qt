@@ -110,7 +110,7 @@
 (defmacro defctor
   "Declare typed constructors for class cls, one per parameter vector of C++
    type names. Arguments convert like `with` values; QObject pointer
-   parameters take ids. Construct with `make`:
+   parameters take ids. Construct with `native/make`:
 
    (defctor QToolBar [] [QString] [QString QWidget*])
    (make QToolBar (str \"Tools\") window)   ; => id

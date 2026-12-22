@@ -13,7 +13,7 @@
 (qt/get lbl :alignment)
 (qt/set! win :size {:width 360 :height 200})
 
-(qt/describe :QSlider)
+(qt/describe qt/Slider)
 (qt/set! lbl :text "x")
 
 (def btn (qt/PushButton {:text "Click me"} win))

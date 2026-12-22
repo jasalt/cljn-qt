@@ -1,0 +1,6 @@
+(ns cljn-qt.constructor-other
+  "A second namespace for constructor-test: a constructor named like one in
+   another namespace but for another class."
+  (:require [cljn-qt.core :as Q]))
+
+(Q/defconstructor Label :QPushButton "Same name as qt/Label, another class.")

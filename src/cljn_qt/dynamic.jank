@@ -193,7 +193,7 @@
               (when (cpp/jqt_dynamic.exists native)
                 (fail! "native class name already in use" {:class native}))
               (build! native shape)
-              (let [ctor (qt/make-constructor (keyword native))]
+              (let [ctor (@#'qt/constructor-for (keyword native))]
                 (swap! classes assoc logical {:spec shape :class native :version version :ctor ctor})
                 ctor))))))))
 

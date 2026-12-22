@@ -304,7 +304,7 @@ namespace jqt_widget
     return m;
   }
 
-  // Registers a generated class for qt/make. The flag lets trampolines use
+  // Registers a generated class for its constructor. The flag lets trampolines use
   // the fallback for virtual calls made before construction finished.
   template <typename T>
   bool register_generated(char const *name)
