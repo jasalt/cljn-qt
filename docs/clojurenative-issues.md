@@ -303,6 +303,28 @@ substitutes from cache.nixos.org instead of building from source.
 
 With cpptrace's default `cache_mode::prioritize_speed`, the libdwarf resolvers are kept in a function-local static map (`get_resolver`'s `resolver_map`). On Windows, its exit-time destructor intermittently crashes in `dwarf_dealloc_die`, from `die_object::release` in `~compile_unit` in `~dwarf_resolver`. The process exits with 139 and buffered stdout is lost. Reproduction: an AOT `-main` that calls `(count (:trace (ex-map (ex-info "probe" {}))))` and prints `done`. 4 of 20 runs exited 139; without the `ex-map` call, 0 of 20 did. `cpptrace::experimental::set_cache_mode(cache_mode::hybrid)` before any trace avoids the crash (0/30). But then every `ex-info` trace repeats dbghelp `SymInitialize`, which serializes threads that throw: cljn-qt's `resource-test` went from about 10 s to over 300 s. `jank.exe` doesn't export cpptrace symbols, so JIT code can't call `set_cache_mode`.
 
+## 15. Function values can't hold metadata, and change identity on first call
+
+**Status:** not verified (tracker not searched). Observed 2026-12-22 with the
+`devenv` ClojureNative build. Related to the cause of #6.
+
+```clojure
+(ns i)
+(defn f [x] x)
+(defn -main [& _]
+  (let [before f]
+    (f 1)
+    (println (meta f) (identical? before f))
+    (println (try (with-meta f {:k 1}) (catch cpp/jank.runtime.object_ref e :error)))))
+```
+
+Expected (Clojure): `{…} true`, then a function with metadata. Actual:
+`nil false`, then `deferred_cpp_function can't hold any metadata`. A
+`defn` value isn't stable: the first call rebinds the var to the compiled
+function, so a map keyed by the value before the call misses the value after
+it. **Workaround:** keep identifying data in var metadata (`(meta #'f)`), which
+survives redefinition, and don't key maps by function values.
+
 ## Already reported
 
 - Integer arithmetic wraps silently: `(+ 2147483647 1)` is `-2147483648`.
