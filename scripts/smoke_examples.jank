@@ -1,0 +1,46 @@
+(ns smoke-examples
+  "Launch each named example through its own -main and check that it opens a
+   window, then close it. Run by scripts/smoke-examples.sh in JIT mode, which
+   lets qt/run! be wrapped without changing the examples or the library."
+  (:require [cljn-qt.core :as qt] [clojure.string :as str])
+  (:include "QApplication" "QWidget"))
+
+(cpp/raw "
+namespace smoke_examples {
+  inline int visible_windows() {
+    int n{ 0 };
+    for(auto const w : QApplication::topLevelWidgets()) if(w->isVisible()) ++n;
+    return n;
+  }
+}")
+
+(defn- launch
+  "Run example's -main until its event loop has settled. Returns nil, or what
+   went wrong."
+  [example]
+  (let [run! qt/run! windows (atom nil)]
+    (try
+      (require (symbol example))
+      (with-redefs [qt/run! (fn [setup & [opts]]
+                              (run! (fn []
+                                      (setup)
+                                      (qt/later! 200 (fn []
+                                                       (reset! windows (cpp/smoke_examples.visible_windows))
+                                                       (cpp/QApplication.closeAllWindows)
+                                                       (qt/stop!))))
+                                    (assoc opts :on-error :quit)))]
+        ((deref (resolve (symbol example "-main")))))
+      (cond (nil? @windows) "did not stay running"
+            (zero? @windows) "showed no window")
+      (catch cpp/jank.runtime.object_ref e (str "threw: " (or (ex-message e) (pr-str e)) " " (pr-str (ex-data e))))
+      (catch cpp/std.exception e (str "threw: " (cpp/.what e))))))
+
+(defn -main [& examples]
+  (let [failed (atom [])]
+    (doseq [example examples]
+      (let [problem (launch example)]
+        (println (if problem (str "FAIL: " example " " problem) (str "ok: " example)))
+        (when problem (swap! failed conj example))))
+    (when (seq @failed)
+      (println "examples failed:" (str/join " " @failed))
+      (cpp/exit 1))))

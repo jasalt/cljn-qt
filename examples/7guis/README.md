@@ -84,7 +84,7 @@ examples/7guis/run checks-all            # every check, offscreen
 QT_QPA_PLATFORM=offscreen examples/7guis/run checks.flight-async  # one feature
 ```
 
-`checks` runs four namespaces: `domain-check` (conversion, booking, timer and CRUD rules), `cells-check` (formula propagation and history), `crud` (Qt model and selection updates in three implementations) and `circles` (mouse input, dialog lifetime and undo). Add the namespace for the feature being changed. `checks-all` runs every check, including seeded traces, live revisions and negative controls; use it after cross-cutting changes. New checks join `checks-all` automatically.
+`checks` runs four namespaces: `domain-check` (conversion, booking, timer and CRUD rules), `cells-check` (formula propagation and history), `crud` (Qt model and selection updates in three implementations) and `circles` (mouse input, dialog lifetime and undo). Add the namespace for the feature being changed. `checks-all` runs every check, including seeded traces, live revisions and negative controls; use it after cross-cutting changes. New checks join `checks-all` automatically. Both run every check even after a failure, then list the failed ones and exit non-zero. `./run-tests` includes `checks-all`.
 
 The runner uses JIT and adds this directory to the module path; it doesn't affect the repository's `./run` or `./dev`. Each namespace compiles for some seconds on first start.
 

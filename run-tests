@@ -38,6 +38,18 @@ check ui-test '^declarative ui build and mount passed$'
 check constructor-test '^constructor vars passed$'
 check observe-test '^observation hook passed$'
 check test-test '^simulated user input passed$'
+# These run in JIT mode, in scripts that aren't ported to Windows.
+script() {
+  echo "== $*"
+  "$@" </dev/null || { echo "run-tests: $* failed" >&2; exit 1; }
+}
+if [[ ${MSYSTEM:-} == CLANG64 ]]; then
+  echo "run-tests: skipping the reload check, example launches and 7GUIs checks on Windows"
+else
+  script timeout "${JQT_TEST_TIMEOUT:-300}" scripts/reload-check.sh
+  script timeout "${JQT_SMOKE_TIMEOUT:-900}" scripts/smoke-examples.sh
+  script examples/7guis/run checks-all
+fi
 # Opt-in: requires private headers matching the installed Qt version.
 if [[ ${JQT_TEST_DYNAMIC:-0} == 1 ]]; then
   JQT_MOC=/nonexistent/moc check dynamic-test '^dynamic moc-free properties, signals, methods and versions passed$'

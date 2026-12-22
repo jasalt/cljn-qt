@@ -3,6 +3,7 @@
 # of scripts/reload-check/view.jank, never the repository.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+name=reload-check
 source scripts/qt-flags.sh
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT

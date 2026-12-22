@@ -1,6 +1,7 @@
 (ns reload.main
   "REPL reload walk-through (release check): a mounted counter keeps working
    while its view namespace is edited and reloaded with require :reload.
+   The library's own namespaces are then reloaded under live widgets.
    Run by scripts/reload-check.sh, which copies scripts/reload-check to a scratch
    module root; the AOT suite can't reload namespaces."
   (:require [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.test :as t]
@@ -59,7 +60,24 @@
       (check "failed render keeps tree" (= root1 (ui/root m))))
     (check "make is not public" (nil? (ns-resolve 'cljn-qt.core 'make)))
     (write! src)
-    (ui/unmount! m))
+    (reload!) (ui/render! m) (t/settle!)
+    ;; 6. Reloading the library keeps constructors, objects, handlers, mounts.
+    (let [label-ctor qt/Label ids (ui/ids m) root2 (ui/root m) clicks @v/clicks
+          plain (qt/PushButton {:text "plain"}) plain-clicks (atom 0)]
+      (qt/on! plain :clicked #(swap! plain-clicks inc))
+      (require 'cljn-qt.core :reload)
+      (require 'cljn-qt.ui :reload)
+      (check "library reload keeps constructors" (identical? label-ctor qt/Label))
+      (step m)
+      (check "one update per click after library reload"
+             (and (= (inc clicks) @v/clicks) (= (str "Count: " @v/n) (text m))))
+      (t/click! plain)
+      (check "qt/on! handler runs once after library reload" (= 1 @plain-clicks))
+      (reload!) (ui/render! m) (t/settle!)
+      (check "library reload keeps widgets" (and (= root2 (ui/root m)) (= ids (ui/ids m))))
+      (qt/destroy! plain))
+    (ui/unmount! m)
+    (check "mount from before the reload unmounts" (nil? (ui/root m))))
   (println (if (seq @failures) (str "FAILED " @failures) "reload walk-through passed")))
 
 ;; Like ./dev: Qt on the main thread. The walk-through runs as setup; nested

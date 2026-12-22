@@ -105,9 +105,14 @@ Connect your editor to the printed port, open
 [`examples/cljn_qt/repl_tour.jank`](examples/cljn_qt/repl_tour.jank) and
 evaluate its forms in order (skip `qt/start!` when the app is already
 running). `./run <example>` builds and runs an AOT binary, and `./run-tests`
-(or `nix develop -c ./run-tests`) runs the headless test suite.
-`scripts/reload-check.sh` checks in JIT mode that a mounted view keeps working
-across `require :reload`.
+(or `nix develop -c ./run-tests`) runs the headless test suite: the AOT tests,
+then three JIT checks that also run on their own (skipped on Windows):
+
+- `scripts/reload-check.sh`: a mounted view keeps working while its namespace,
+  and then cljn-qt itself, is reloaded with `require :reload`.
+- `scripts/smoke-examples.sh`: each example opens a window. Examples needing a
+  session bus or Qt's private headers are left out.
+- `examples/7guis/run checks-all`: the 7GUIs checks.
 
 Without Nix, install ClojureNative, Qt 6 Widgets development files, `pkg-config`, a
 C++ toolchain and, for a Nix ClojureNative on a non-Nix host, `patchelf`.
