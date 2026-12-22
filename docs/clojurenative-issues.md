@@ -325,6 +325,23 @@ function, so a map keyed by the value before the call misses the value after
 it. **Workaround:** keep identifying data in var metadata (`(meta #'f)`), which
 survives redefinition, and don't key maps by function values.
 
+## 16. `count` of rest args hangs after `doseq` over them (more than 10 args)
+
+**Status:** not verified (tracker not searched). Observed 2026-12-22 in JIT
+mode with the Nix ClojureNative build; AOT not tried.
+
+```clojure
+(ns i)
+(defn f [& xs] (doseq [x xs] nil) (println (count xs)))
+(defn -main [& _] (apply f (vec (range 11))))
+```
+
+Expected: `11`. Actual: `count` never returns and keeps a core busy, in
+`jank::runtime::sequence_length`. With 10 arguments it prints `10`. `count`
+without the `doseq`, or after a `loop`/`next` walk, works, and so does the
+same `doseq` over a sequence passed as an ordinary argument. **Workaround:**
+count before the `doseq`, or copy the arguments first with `(vec xs)`.
+
 ## Already reported
 
 - Integer arithmetic wraps silently: `(+ 2147483647 1)` is `-2147483648`.
