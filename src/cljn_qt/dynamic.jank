@@ -11,7 +11,7 @@
 (def ^:private defaults {:int 0 :double 0.0 :bool false :string ""
                          :variant nil :list [] :map {} :object nil})
 
-;; logical name -> {:spec normalized-spec :class "NativeName" :version n}
+;; logical name -> {:spec normalized-spec :class "NativeName" :version n :ctor f}
 (defonce ^:private classes (atom {}))
 ;; native name -> {:extends native-or-nil :handlers {signature handler-symbol}}
 ;; Effective (inherited + own + overridden) handlers, for super.
@@ -111,6 +111,7 @@
                          (when-not (contains? @natives n)
                            (fail! "base is not a runtime class" {:extends extends}))
                          n)
+    (qt/constructor-class extends) (base-native (qt/constructor-class extends))
     (string? extends) (or (:class (get @classes extends))
                           (fail! "unknown runtime base class" {:extends extends}))
     :else (fail! ":extends must be a runtime class name or keyword" {:extends extends})))
@@ -148,8 +149,26 @@
       (reset! complete? true)
       (finally (when-not @complete? (cpp/jqt_dynamic.abort native))))))
 
+(defn- class-key
+  "Class keyword of a constructor, or cls itself when already a keyword."
+  [cls]
+  (or (qt/constructor-class cls) cls))
+
+(defn- constructor
+  "A constructor like those defined by qt/defconstructor for native class
+   native. An anonymous fn keeps its identity, so it is registered directly."
+  [native]
+  (let [cls (keyword native)
+        f (fn ([] (qt/make cls {} 0))
+              ([props] (qt/make cls props 0))
+              ([props parent] (qt/make cls props parent)))]
+    (qt/register-constructor! f cls)
+    f))
+
 (defn define!
-  "Register a runtime QObject class and return its class keyword for qt/make.
+  "Register a runtime QObject class and return its constructor:
+   (ctor props parent), or [ctor props] in a ui view. (qt/constructor-class
+   ctor) is the class keyword, e.g. :Counter or :Counter_2.
 
    (define! \"Counter\"
      {:properties [{:name \"value\" :type :int :default 0}] ; NOTIFY valueChanged
@@ -161,7 +180,8 @@
    and arguments. Identical repeats return the current class. A changed shape
    throws unless opts has {:on-change :version}: then a new immutable class
    version (e.g. :Counter_2) is created and returned. Existing instances keep
-   their old metadata; use the returned keyword (or class-of) for new ones."
+   their old metadata; use the returned constructor for new ones. :extends
+   takes a runtime class name, class keyword or constructor."
   ([logical spec] (define! logical spec {}))
   ([logical spec opts]
    (identifier! logical)
@@ -174,7 +194,7 @@
               ;; Resolve the base now: a new base version is a shape change.
               shape (assoc normalized :extends (base-native (:extends normalized)))]
           (cond
-            (= shape (:spec current)) (keyword (:class current))
+            (= shape (:spec current)) (:ctor current)
             (and current (not= :version (:on-change opts)))
             (fail! "shape changed; pass {:on-change :version} or restart"
                    {:class logical :current (:class current)})
@@ -184,8 +204,9 @@
               (when (cpp/jqt_dynamic.exists native)
                 (fail! "native class name already in use" {:class native}))
               (build! native shape)
-              (swap! classes assoc logical {:spec shape :class native :version version})
-              (keyword native))))))))
+              (let [ctor (constructor native)]
+                (swap! classes assoc logical {:spec shape :class native :version version :ctor ctor})
+                ctor))))))))
 
 (defn class-of
   "Current class keyword for a logical runtime class name, or nil."
@@ -193,15 +214,16 @@
   (some-> (get @classes logical) :class keyword))
 
 (defn superclass
-  "Runtime base class keyword of a runtime class keyword, or nil for QObject."
+  "Runtime base class keyword of a runtime class (keyword or constructor), or
+   nil for QObject."
   [cls]
-  (some-> (get-in @natives [(name cls) :extends]) keyword))
+  (some-> (get-in @natives [(name (class-key cls)) :extends]) keyword))
 
 (defn instance-of?
-  "True when live object id is an instance of class keyword cls or a subclass.
-   Works for runtime and native Qt classes (e.g. :QWidget)."
+  "True when live object id is an instance of cls (class keyword or
+   constructor) or a subclass. Works for runtime and native Qt classes."
   [id cls]
-  (qt/gui #(boolean (cpp/jqt_dynamic.inherits (cpp/cast cpp/qint64 id) (name cls)))))
+  (qt/gui #(boolean (cpp/jqt_dynamic.inherits (cpp/cast cpp/qint64 id) (name (class-key cls))))))
 
 (defn- method-signature
   "Exact signature for a signature string, or for a keyword naming a method
@@ -218,7 +240,8 @@
    m is a method keyword (:advance) or an exact signature (\"advance()\").
    Resolved on every call."
   [cls m]
-  (let [base (get-in @natives [(name cls) :extends])
+  (let [cls (class-key cls)
+        base (get-in @natives [(name cls) :extends])
         handlers (when base (get-in @natives [base :handlers]))
         signature (if (keyword? m)
                     (let [n (str (c/qt-name m) "(")

@@ -29,7 +29,7 @@
 (defn ui []
   (let [cls (dynamic/define! "RuntimeCounter" spec)
         w (qt/make :QWidget {:layout :vbox :window-title "Runtime QObject — no moc"})
-        c (qt/make cls {} w)
+        c (cls {} w)
         l (qt/make :QLabel {:text "Runtime property: 0"} w)
         b (qt/make :QPushButton {:text "Invoke runtime slot"} w)]
     (reset! counter c)

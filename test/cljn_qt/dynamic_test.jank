@@ -37,7 +37,7 @@
                             {:name "enabled" :type :bool}
                             {:name "count" :type :int :notify "tick"}]
                :signals [{:name "tick"}]})
-        o (qt/make cls {:ratio 2.5} w)
+        o (cls {:ratio 2.5} w)
         titles (atom []) ticks (atom 0)]
     (assert (= {:title :string :ratio :real :enabled :bool :count :int}
                (select-keys (:props (qt/describe o)) [:title :ratio :enabled :count])))
@@ -71,7 +71,7 @@
                          {:name "half" :params [:int] :result :double
                           :handler 'cljn-qt.dynamic-test/half}
                          {:name "wrong" :result :int :handler #'wrong}]})
-        o (qt/make cls {} w)
+        o (cls {} w)
         values (atom nil)]
     (qt/on! o :payload (fn [& args] (reset! values (vec args))))
     (d/emit! o "payload(QString,bool,double,int)" "λ" true 2.5 4)
@@ -112,7 +112,7 @@
                           :handler #'pick}
                          {:name "ownerOf" :params [:object] :result :object
                           :handler #'owner-of}]})
-        o (qt/make cls {} w)
+        o (cls {} w)
         other (qt/make :QLabel {:text "target"} w)
         seen (atom nil) targets (atom [])]
     (assert (= {:anything :variant :items :list :options :map :target :object}
@@ -155,14 +155,14 @@
 
 (defn version-tests [w]
   (let [v1 (d/define! "Versioned" {:properties [{:name "a" :type :int :default 1}]})
-        old (qt/make v1 {} w)]
-    (assert (= :Versioned v1 (d/define! "Versioned" {:properties [{:name "a" :type :int :default 1}]})))
+        old (v1 {} w)]
+    (assert (identical? v1 (d/define! "Versioned" {:properties [{:name "a" :type :int :default 1}]})))
     (assert (rejects? #(d/define! "Versioned" {:properties [{:name "b" :type :int}]})))
     (let [v2 (d/define! "Versioned" {:properties [{:name "a" :type :int :default 1}
                                                    {:name "b" :type :string :default "new"}]}
                {:on-change :version})
-          new (qt/make v2 {} w)]
-      (assert (= :Versioned_2 v2 (d/class-of "Versioned")))
+          new (v2 {} w)]
+      (assert (= :Versioned_2 (qt/constructor-class v2) (d/class-of "Versioned")))
       (assert (= "new" (qt/get new :b)))
       ;; The existing instance keeps its immutable metadata.
       (assert (= "Versioned" (:class (qt/info old))))
@@ -193,10 +193,11 @@
                  :slots [{:name "reset" :handler #'child-reset!}]
                  :overrides [{:name "step" :handler #'child-step!}
                              {:name "label" :handler #'child-label}]})
-        b (qt/make base {} w)
-        o (qt/make child {:count 5} w)
+        b (base {} w)
+        o (child {:count 5} w)
         counts (atom []) done (atom 0) resets (atom []) tags (atom [])]
     (assert (= :InheritBase (d/superclass child)))
+    (assert (= :InheritBase (qt/constructor-class base)))
     (assert (nil? (d/superclass base)))
     ;; Inherited properties and signals are visible to introspection.
     (assert (= {:count :int :tag :string} (select-keys (:props (qt/describe o)) [:count :tag])))
@@ -239,7 +240,7 @@
     (assert (rejects? #(d/super :InheritBase "step()")))
     (assert (rejects? #(d/super :InheritBase :step)))
     ;; Identical repeat is idempotent; a new base version is a shape change.
-    (assert (= child (d/define! "InheritChild"
+    (assert (identical? child (d/define! "InheritChild"
                        {:extends "InheritBase"
                         :properties [{:name "tag" :type :string :default "c"}]
                         :signals [{:name "resetTo" :params [:int]}]
@@ -248,7 +249,7 @@
                                     {:name "label" :handler #'child-label}]})))
     ;; Grandchild: chain of three, overriding again.
     (let [gc (d/define! "InheritGrandchild" {:extends child})
-          g (qt/make gc {} w)]
+          g (gc {} w)]
       (d/invoke! g "step()")
       (assert (= 2 (qt/get g :count)))
       (assert (= "child count 2" (d/invoke! g "label()")))
@@ -275,7 +276,7 @@
 
 (defn- demo-tests []
   (let [c @demo/counter]
-    (assert (= :RuntimeCounter (d/define! "RuntimeCounter" demo/spec)))
+    (assert (= :RuntimeCounter (qt/constructor-class (d/define! "RuntimeCounter" demo/spec))))
     (assert (rejects? #(d/define! "RuntimeCounter" {})))
     (assert (= "RuntimeCounter" (:class (qt/info c))))
     (demo/advance!)
@@ -298,8 +299,9 @@
             {:backend :runtime
              :properties [{:name "data" :type :map :default {:a 1}}]
              :methods [{:name "scaled" :params [:int] :result :int :handler #'scaled}]})
-        o (qt/make k {} w)]
-    (assert (= :SpecRuntime k))
+        o (k {} w)]
+    (assert (= :SpecRuntime (qt/constructor-class k)))
+    (assert (identical? k SpecRuntime))
     (assert (= {"a" 1} (qt/get o :data)))   ; QVariantMap keys are strings
     (assert (= 21 (d/invoke! o "scaled(int)" 7)))
     ;; A changed shape with :on-change :version makes a new class version.
@@ -308,8 +310,9 @@
                 :properties [{:name "data" :type :map :default {:a 1}}
                              {:name "extra" :type :int}]
                 :methods [{:name "scaled" :params [:int] :result :int :handler #'scaled}]})]
-      (assert (= :SpecRuntime_2 k2) (pr-str k2))
-      (assert (= 0 (qt/get (qt/make k2 {} w) :extra))))))
+      (assert (= :SpecRuntime_2 (qt/constructor-class k2)) (pr-str k2))
+      (assert (identical? k2 SpecRuntime))
+      (assert (= 0 (qt/get (k2 {} w) :extra))))))
 
 (defn- all-tests [passed]
   (let [w (demo/ui) c @demo/counter]

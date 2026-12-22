@@ -87,9 +87,9 @@
     (qt/run!
       (fn []
         (let [w (qt/make :QWidget {})
-              panel (qt/make :SpecPanel {} w)
-              counter (qt/make :SpecCounter {} w)
-              plain (qt/make :SpecPlain {} w)
+              panel (SpecPanel {} w)
+              counter (SpecCounter {} w)
+              plain (SpecPlain {} w)
               changes (atom [])
               pings (atom [])]
           (assert (= {:width 90 :height 30} (qt/get panel :size-hint)))
@@ -103,8 +103,8 @@
           (cljn-qt.moc/emit! counter "pinged(QString)" "hi")
           (assert (= ["hi"] @pings))
           (assert (= "x" (qt/get plain :label)))
-          (let [merged (qt/make :SpecMerged {} w)
-                widget (qt/make :SpecMergedWidget {} w)]
+          (let [merged (SpecMerged {} w)
+                widget (SpecMergedWidget {} w)]
             (cljn-qt.moc/invoke! merged :bump 2)
             (cljn-qt.moc/invoke! widget :bump 3)
             (assert (= [2 3] [(qt/get merged :total) (qt/get widget :total)]))

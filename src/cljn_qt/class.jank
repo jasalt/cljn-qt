@@ -131,14 +131,16 @@
   (let [c (name cls)]
     (case (:backend spec)
       :generated `(do (widget/defwidget ~cls ~(:extends spec) ~(get spec :overrides {}))
-                      ~(keyword c))
+                      ~cls)
       :moc (do (loaded! cls 'cljn-qt.moc :moc)
                `(do (cljn-qt.moc/defqobject ~cls ~@(moc-declarations spec))
-                    ~(keyword c)))
+                    ~cls))
       :runtime (do (loaded! cls 'cljn-qt.dynamic :runtime)
-                   (if-let [on-change (:on-change spec)]
-                     `(cljn-qt.dynamic/define! ~c ~(runtime-spec spec) {:on-change ~on-change})
-                     `(cljn-qt.dynamic/define! ~c ~(runtime-spec spec)))))))
+                   `(do (def ~cls
+                          ~(if-let [on-change (:on-change spec)]
+                             `(cljn-qt.dynamic/define! ~c ~(runtime-spec spec) {:on-change ~on-change})
+                             `(cljn-qt.dynamic/define! ~c ~(runtime-spec spec))))
+                        ~cls)))))
 
 (defn- literal-spec
   "A spec expression evaluated at expansion time, with vars written back as
@@ -157,7 +159,8 @@
 (defmacro defclass
   "Define a Qt class from one spec; see the namespace doc. Expands to
    defwidget (:generated), defqobject (:moc) or dynamic/define! (:runtime).
-   Evaluates to the class keyword for qt/make. Use as a top-level form.
+   Defines the constructor `cls` in the current namespace and evaluates to it:
+   (Pad props parent), or [Pad props] in a ui view. Use as a top-level form.
 
    spec may be an expression, evaluated when the form expands, so specs
    compose: (defclass Pad (merge-with into common {:backend :moc ...})).

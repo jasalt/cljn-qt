@@ -109,7 +109,7 @@
 (defn make-ui []
   (let [cls (dynamic/define! "Sketch" spec)
         w (qt/make :QWidget {:layout :vbox :window-title "Sketch (0)"})
-        sketch (qt/make cls {} w)
+        sketch (cls {} w)
         canvas (paint/make #'draw {:minimum-size {:width 360 :height 220}
                                    :object-name "canvas"} w)
         status (qt/make :QLabel {:text "0 strokes, 0 points"} w)
