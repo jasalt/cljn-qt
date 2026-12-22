@@ -6,7 +6,7 @@
    checks the migrated copy against the seconds state it replaces, before
    the swap (live.host/upgrade!). migrate goes straight from seconds to
    milliseconds; there is no renamed-but-unconverted step in between."
-  (:require [domain.timer :as timer]))
+  (:require [cljn-qt.core :as qt] [domain.timer :as timer]))
 
 (defn- ->s [{:keys [elapsed-ms duration-ms]}] {:elapsed (/ elapsed-ms 1000.0) :duration (/ duration-ms 1000.0)})
 (defn- ->ms [{:keys [elapsed duration]}] {:elapsed-ms (long (* 1000 elapsed)) :duration-ms (long (* 1000 duration))})
@@ -54,13 +54,13 @@
 
 (defn view [state]
   (let [s @state sec (->s s)]
-    [:QWidget {:layout :vbox :window-title "Timer"}
-     [:QProgressBar {:object-name "gauge" :minimum 0 :maximum 1000 :text-visible false
+    [qt/Widget {:layout :vbox :window-title "Timer"}
+     [qt/ProgressBar {:object-name "gauge" :minimum 0 :maximum 1000 :text-visible false
                      :value (long (* 1000 (timer/progress sec)))}]
-     [:QLabel {:object-name "elapsed" :text (timer/label sec)}]
-     [:QSlider {:object-name "duration" :orientation :horizontal :minimum 0
+     [qt/Label {:object-name "elapsed" :text (timer/label sec)}]
+     [qt/Slider {:object-name "duration" :orientation :horizontal :minimum 0
                 :maximum (timer/->slider timer/max-duration)
                 :value (timer/->slider (:duration sec))
                 :on {:value-changed #(swap! state assoc :duration-ms (* 100 %))}}]
-     [:QPushButton {:object-name "reset" :text "Reset" :on {:clicked #(swap! state assoc :elapsed-ms 0)}}]
-     [:QLabel {:key :ms :object-name "elapsed-ms" :text (str (:elapsed-ms s) " ms")}]]))
+     [qt/PushButton {:object-name "reset" :text "Reset" :on {:clicked #(swap! state assoc :elapsed-ms 0)}}]
+     [qt/Label {:key :ms :object-name "elapsed-ms" :text (str (:elapsed-ms s) " ms")}]]))

@@ -183,7 +183,7 @@
   (u/run-check! "Handler cost: Circle drag moves and Timer ticks"
     (fn [done]
       ;; Closing the last shown window would quit the loop between phases.
-      (let [keeper (qt/make :QWidget {:object-name "keeper"})
+      (let [keeper (qt/Widget {:object-name "keeper"})
             _ (qt/show! keeper)
             _ (warm!)
             h (drag-cost hc/open!)

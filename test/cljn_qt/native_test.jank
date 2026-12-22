@@ -52,7 +52,7 @@ inline bool is_button(QPushButton *b) { return b != nullptr; } }")
          (swap! failures inc) (println "native test failed:" (cpp/.what e)) (qt/stop!))))
 
 (defn- enum-tests [combo]
-  (let [s (qt/make :QSlider {})]
+  (let [s (qt/Slider {})]
     ;; Enums: keyword in, keyword out; integers still accepted.
     (n/with [x QSlider s]
       (cpp/.setOrientation x :vertical)
@@ -92,7 +92,7 @@ inline bool is_button(QPushButton *b) { return b != nullptr; } }")
   (let [l (identity (cpp/jqt_native_test.child w))]
     (assert (= "QLabel" (n/with [x QObject l] (cpp/.className (cpp/.metaObject x)))))
     (assert (= w (n/with [x QWidget l] (cpp/.parentWidget x))))
-    (let [b (qt/make :QPushButton {})]
+    (let [b (qt/PushButton {})]
       (n/with [x QWidget b] (cpp/.setParent x w))
       (assert (= w (n/with [x QWidget b] (cpp/.parentWidget x))))
       (assert (cpp/jqt_native_test.is_button b))
@@ -119,8 +119,8 @@ inline bool is_button(QPushButton *b) { return b != nullptr; } }")
   (let [seen (atom [])
         errors (atom [])
         reporter @qt/on-error
-        t (qt/make :QTimer {})
-        w (qt/make :QWidget {})]
+        t (qt/Timer {})
+        w (qt/Widget {})]
     (reset! qt/on-error (fn [e ctx] (swap! errors conj [(ex-message e) (:phase ctx)])))
     (try
       ;; Public signal; argument converted by C++ type.
@@ -216,9 +216,9 @@ inline bool is_button(QPushButton *b) { return b != nullptr; } }")
      (identical? sentinel (caught #(n/with [c QComboBox combo] (throw sentinel))))]))
 
 (defn- run-tests [passed]
-  (let [w (qt/make :QWidget {:layout :vbox})
-        combo (qt/make :QComboBox {} w)
-        label (qt/make :QLabel {:text "hi"} w)
+  (let [w (qt/Widget {:layout :vbox})
+        combo (qt/ComboBox {} w)
+        label (qt/Label {:text "hi"} w)
         expected ["native failure" {:phase :call :class "QComboBox" :id combo} 1
                   {:phase :convert :class "QComboBox" :id combo}
                   {:phase :convert :class "QPushButton" :id label}
@@ -261,7 +261,7 @@ inline bool is_button(QPushButton *b) { return b != nullptr; } }")
       (assert (thrown? #(n/with [c QComboBox not-an-id] (cpp/.count c)))))
     (typed-signal-tests combo)
     (enum-tests combo)
-    (let [parent (qt/make :QWidget {})
+    (let [parent (qt/Widget {})
           u (pointer-tests parent)]
       (qt/destroy! parent)
       (cpp/jqt.drain_deletes)

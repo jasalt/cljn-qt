@@ -7,15 +7,15 @@
   (:require [cljn-qt.core :as qt]))
 
 (defn- make-counter! [win id]
-  (let [box (qt/make :QWidget {:layout :hbox :object-name (str "counter-" (name id))} win)
-        label (qt/make :QLabel {:object-name (str "count-" (name id)) :text "0"} box)]
+  (let [box (qt/Widget {:layout :hbox :object-name (str "counter-" (name id))} win)
+        label (qt/Label {:object-name (str "count-" (name id)) :text "0"} box)]
     (qt/add! win box)
     {:box box :label label}))
 
 (defn open! []
-  (let [win (qt/make :QWidget {:layout :vbox :window-title "Switch (widget state)"})
-        click (qt/make :QPushButton {:object-name "click" :text "Click"} win)
-        toggle (qt/make :QPushButton {:object-name "toggle" :text "Switch A/B"} win)
+  (let [win (qt/Widget {:layout :vbox :window-title "Switch (widget state)"})
+        click (qt/PushButton {:object-name "click" :text "Click"} win)
+        toggle (qt/PushButton {:object-name "toggle" :text "Switch A/B"} win)
         current (atom [:a (make-counter! win :a)])]
     (qt/on! click :clicked
       (fn [] (let [label (:label (second @current))]

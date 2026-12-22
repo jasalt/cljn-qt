@@ -2,13 +2,13 @@
   (:require [domain.temperature :as temp] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
 (defn field [state units]
-  [:QLineEdit {:object-name (name units) :text (get @state units)
+  [qt/LineEdit {:object-name (name units) :text (get @state units)
                :on {:text-edited #(swap! state temp/edit units %)}}])
 
 (defn view [state]
-  [:QWidget {:layout :hbox :window-title "Temperature Converter"}
-   (field state :celsius) [:QLabel {:text "Celsius ="}]
-   (field state :fahrenheit) [:QLabel {:text "Fahrenheit"}]])
+  [qt/Widget {:layout :hbox :window-title "Temperature Converter"}
+   (field state :celsius) [qt/Label {:text "Celsius ="}]
+   (field state :fahrenheit) [qt/Label {:text "Fahrenheit"}]])
 
 (defn open! []
   (let [state (atom temp/initial)

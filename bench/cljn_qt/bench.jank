@@ -136,17 +136,17 @@ inline QStringList echo_list(QStringList const &l) { return l; } }")
       (println (str (pad label 44) (lpad n 7) "  " (lpad (fixed2 (/ per 1000.0)) 12) " ms"))
       per)))
 
-;; 1k nodes: 100 rows of [:QWidget hbox [:QLabel] … 9 labels], plus the root.
+;; 1k nodes: 100 rows of [qt/Widget hbox [qt/Label] … 9 labels], plus the root.
 (def b7-state (atom {:n 0 :order (vec (range 100))}))
 (defn- b7-view [handlers?]
   (let [{:keys [n order]} @b7-state]
-    [:QWidget {:layout :vbox}
+    [qt/Widget {:layout :vbox}
      (for [r order]
-       [:QWidget {:key r :layout :hbox}
+       [qt/Widget {:key r :layout :hbox}
         (for [c (range 9)]
           (if (and handlers? (= c 8))
-            [:QPushButton {:text "Select" :on {:clicked (fn [& _] (swap! b7-state assoc :n r))}}]
-            [:QLabel {:text (str r "/" c (when (and (= c 0) (= r (mod n 100))) " *"))}]))])]))
+            [qt/PushButton {:text "Select" :on {:clicked (fn [& _] (swap! b7-state assoc :n r))}}]
+            [qt/Label {:text (str r "/" c (when (and (= c 0) (= r (mod n 100))) " *"))}]))])]))
 
 (defn- b7 []
   (let [m (atom nil)]
@@ -167,9 +167,9 @@ inline QStringList echo_list(QStringList const &l) { return l; } }")
         on? #(or (empty? only) (contains? only %))]
   (qt/run!
     (fn []
-      (let [w (qt/make :QWidget {:layout :vbox})
-            slider (qt/make :QSlider {} w)
-            labels (mapv (fn [_] (qt/make :QLabel {} w)) (range 100))]
+      (let [w (qt/Widget {:layout :vbox})
+            slider (qt/Slider {} w)
+            labels (mapv (fn [_] (qt/Label {} w)) (range 100))]
         (println (str (pad "case" 44) (lpad "n" 7) "  " (lpad "per call" 15)))
         (when (on? "B1") (b1 slider))
         (let [worker (if (on? "B2") (b2 w labels) (doto (promise) (deliver nil)))]

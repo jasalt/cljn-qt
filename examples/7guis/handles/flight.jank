@@ -4,12 +4,12 @@
   (:require [domain.flight :as flight] [cljn-qt.core :as qt]))
 
 (defn open! []
-  (let [win (qt/make :QWidget {:layout :vbox :window-title "Book Flight"})
-        kind (qt/make :QComboBox {:object-name "kind"} win)
-        start (qt/make :QLineEdit {:object-name "start" :text (:start flight/initial)} win)
-        return (qt/make :QLineEdit {:object-name "return" :text (:return flight/initial)} win)
-        book (qt/make :QPushButton {:object-name "book" :text "Book"} win)
-        message (qt/make :QLabel {:object-name "message"} win)
+  (let [win (qt/Widget {:layout :vbox :window-title "Book Flight"})
+        kind (qt/ComboBox {:object-name "kind"} win)
+        start (qt/LineEdit {:object-name "start" :text (:start flight/initial)} win)
+        return (qt/LineEdit {:object-name "return" :text (:return flight/initial)} win)
+        book (qt/PushButton {:object-name "book" :text "Book"} win)
+        message (qt/Label {:object-name "message"} win)
         ;; The domain view of what the widgets currently show.
         current (fn [] {:kind (or (qt/current-data kind) :one-way)
                         :start (qt/get start :text)

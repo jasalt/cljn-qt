@@ -13,8 +13,8 @@
 (defn- tests []
   (let [log (atom [])
         record #(swap! log conj %)
-        label (qt/make :QLabel {:text "a"})
-        button (qt/make :QPushButton {:text "b"})]
+        label (qt/Label {:text "a"})
+        button (qt/PushButton {:text "b"})]
     (check "nothing registered" (not (qt/observing)))
     (qt/set! label :text "unseen")
 
@@ -63,7 +63,7 @@
       (qt/unobserve! ::other))
 
     ;; An observer's own writes are not observed (no feedback loop).
-    (let [echo (qt/make :QLabel {})]
+    (let [echo (qt/Label {})]
       (qt/observe! ::echo (fn [m] (when (= label (:id m)) (qt/set! echo :text "echo"))))
       (reset! log [])
       (qt/set! label :text "f")
@@ -76,7 +76,7 @@
 
     ;; Renders: stats are this render's additions.
     (let [state (atom 1)
-          m (ui/mount! nil #(vec (concat [:QWidget {:layout :vbox}] (for [i (range @state)] [:QLabel {:key i :text (str i)}]))))]
+          m (ui/mount! nil #(vec (concat [qt/Widget {:layout :vbox}] (for [i (range @state)] [qt/Label {:key i :text (str i)}]))))]
       (reset! log [])
       (reset! state 3)
       (ui/render! m)

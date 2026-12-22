@@ -108,13 +108,13 @@
 
 (defn make-ui []
   (let [cls (dynamic/define! "Sketch" spec)
-        w (qt/make :QWidget {:layout :vbox :window-title "Sketch (0)"})
+        w (qt/Widget {:layout :vbox :window-title "Sketch (0)"})
         sketch (cls {} w)
         canvas (paint/make #'draw {:minimum-size {:width 360 :height 220}
                                    :object-name "canvas"} w)
-        status (qt/make :QLabel {:text "0 strokes, 0 points"} w)
-        undo (qt/make :QPushButton {:text "Undo (Ctrl+Z)"} w)
-        log (qt/make :QCheckBox {:text "Log changes"} w)]
+        status (qt/Label {:text "0 strokes, 0 points"} w)
+        undo (qt/PushButton {:text "Undo (Ctrl+Z)"} w)
+        log (qt/CheckBox {:text "Log changes"} w)]
     (reset! ui-state {:window w :sketch sketch :canvas canvas :status status})
     (qt/on-event! canvas :mouse-button-press #'press!)
     (qt/on-event! canvas :mouse-move #'move!)

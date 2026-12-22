@@ -34,7 +34,7 @@
   (or (when-let [{:keys [mount]} @host] (when (qt/alive? (ui/root mount)) mount))
       (let [_ (when (nil? @state) (reset! state ((rev 'initial))))
             mount (ui/mount! nil #((rev 'view) state) {:watch [state]})
-            ticker (qt/make :QTimer {:interval 100 :object-name "ticker"} (ui/root mount))
+            ticker (qt/Timer {:interval 100 :object-name "ticker"} (ui/root mount))
             last (atom (now-seconds))]
         (qt/on! ticker :timeout
                 (fn [] (let [t (now-seconds) dt (- t @last)]

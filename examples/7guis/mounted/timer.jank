@@ -7,20 +7,20 @@
 
 (defn view [state]
   (let [s @state]
-    [:QWidget {:layout :vbox :window-title "Timer"}
-     [:QProgressBar {:object-name "gauge" :minimum 0 :maximum 1000 :text-visible false
+    [qt/Widget {:layout :vbox :window-title "Timer"}
+     [qt/ProgressBar {:object-name "gauge" :minimum 0 :maximum 1000 :text-visible false
                      :value (long (* 1000 (timer/progress s)))}]
-     [:QLabel {:object-name "elapsed" :text (timer/label s)}]
-     [:QSlider {:object-name "duration" :orientation :horizontal :minimum 0
+     [qt/Label {:object-name "elapsed" :text (timer/label s)}]
+     [qt/Slider {:object-name "duration" :orientation :horizontal :minimum 0
                 :maximum (timer/->slider timer/max-duration)
                 :value (timer/->slider (:duration s))
                 :on {:value-changed #(swap! state timer/set-duration (timer/<-slider %))}}]
-     [:QPushButton {:object-name "reset" :text "Reset" :on {:clicked #(swap! state timer/reset)}}]]))
+     [qt/PushButton {:object-name "reset" :text "Reset" :on {:clicked #(swap! state timer/reset)}}]]))
 
 (defn open! []
   (let [state (atom timer/initial)
         mount (ui/mount! nil #(view state) {:watch [state]})
-        ticker (qt/make :QTimer {:interval timer/tick-ms} (ui/root mount))
+        ticker (qt/Timer {:interval timer/tick-ms} (ui/root mount))
         last (atom (now-seconds))]
     (qt/on! ticker :timeout
             (fn [] (let [t (now-seconds) dt (- t @last)]

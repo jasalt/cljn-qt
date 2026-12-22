@@ -107,7 +107,7 @@
   "Kind: a repeating QTimer parented to the owner. Delivers (:command spec)
    every (:interval spec) ms."
   [owner {:keys [interval command]} deliver!]
-  (let [t (qt/make :QTimer {:interval interval} owner)]
+  (let [t (qt/Timer {:interval interval} owner)]
     (qt/on! t :timeout #(deliver! command))
     (qt/invoke! t :start)
     #(qt/destroy! t)))

@@ -11,7 +11,7 @@
 (defn debounce
   "Kind: a single-shot QTimer delivering [:fire gen] after ms."
   [owner {:keys [gen ms]} deliver!]
-  (let [t (qt/make :QTimer {:interval ms :single-shot true} owner)]
+  (let [t (qt/Timer {:interval ms :single-shot true} owner)]
     (qt/on! t :timeout #(deliver! [:fire gen]))
     (qt/invoke! t :start)
     #(qt/destroy! t)))

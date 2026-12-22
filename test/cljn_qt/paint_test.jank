@@ -46,7 +46,7 @@
   (assert (thrown #(cpp/jqt_paint.fill "#ffffff")))
   (assert (thrown #(cpp/jqt_paint.polyline "#ffffff" (cpp/cast cpp/double 1) [0 0])))
   (assert (thrown #(paint/make 42 {})))
-  (let [label (qt/make :QLabel {})]
+  (let [label (qt/Label {})]
     (assert (thrown #(paint/update! label)))
     (qt/destroy! label)))
 
@@ -90,7 +90,7 @@
 
 (defn- run-tests [passed]
   (validation-tests)
-  (let [w (qt/make :QWidget {:layout :vbox})
+  (let [w (qt/Widget {:layout :vbox})
         canvas (render-tests w)]
     (qt/destroy! w)
     (qt/later! 0

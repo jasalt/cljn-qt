@@ -18,14 +18,14 @@
 (defn view [state send!]
   (let [st @state
         {:keys [matches]} (:shown st)]
-    [:QWidget {:layout :vbox :window-title (str "Search (" (name (:policy st)) ")")}
-     [:QLineEdit {:object-name "query" :text (:text st) :placeholder-text "Search words"
+    [qt/Widget {:layout :vbox :window-title (str "Search (" (name (:policy st)) ")")}
+     [qt/LineEdit {:object-name "query" :text (:text st) :placeholder-text "Search words"
                   :on {:text-edited #(send! [:edit %])}}]
-     [:QProgressBar {:object-name "progress" :maximum 100 :text-visible false
+     [qt/ProgressBar {:object-name "progress" :maximum 100 :text-visible false
                      :value (long (* 100 (s/progress st)))}]
-     [:QLabel {:object-name "status" :text (s/status-text st)}]
-     [:QLabel {:object-name "matches" :text (clojure.string/join " " matches)}]
-     [:QLabel {:object-name "log" :text (s/log-text st)}]]))
+     [qt/Label {:object-name "status" :text (s/status-text st)}]
+     [qt/Label {:object-name "matches" :text (clojure.string/join " " matches)}]
+     [qt/Label {:object-name "log" :text (s/log-text st)}]]))
 
 (defn- record [stats old new command t]
   (let [stats (-> stats
@@ -79,7 +79,7 @@
    runs out it sends [:fire g] for the generation armed last. Destroying
    the owner destroys it, so a pending debounce never fires after close."
   [owner ms send!]
-  (let [t (qt/make :QTimer {:interval ms :single-shot true} owner)
+  (let [t (qt/Timer {:interval ms :single-shot true} owner)
         armed (atom nil)]
     (qt/on! t :timeout #(send! [:fire @armed]))
     (fn [g]

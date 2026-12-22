@@ -1,11 +1,11 @@
 (ns live.timer.r2
   "Revision 2, a view change: a milliseconds label under the seconds. State
    is unchanged, so migrate is identity."
-  (:require [domain.timer :as timer] [live.timer.r1 :as r1]))
+  (:require [cljn-qt.core :as qt] [domain.timer :as timer] [live.timer.r1 :as r1]))
 
 (defn view [state]
   (conj (r1/view state)
-        [:QLabel {:key :ms :object-name "elapsed-ms" :text (str (long (* 1000 (:elapsed @state))) " ms")}]))
+        [qt/Label {:key :ms :object-name "elapsed-ms" :text (str (long (* 1000 (:elapsed @state))) " ms")}]))
 (def tick r1/tick)
 (def valid? r1/valid?)
 (defn migrate [s] s)

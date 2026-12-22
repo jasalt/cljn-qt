@@ -12,21 +12,21 @@
 (n/defctor QMenu [QWidget*])
 
 (def layout
-  [:QWidget {:layout :vbox :window-title "Circle Drawer"}
-   [:QWidget {:layout [:hbox {:margins 0}]}
-    [:QWidget {:stretch 1}]
-    [:QPushButton {:id :undo :object-name "undo" :text "Undo"}]
-    [:QPushButton {:id :redo :object-name "redo" :text "Redo"}]
-    [:QWidget {:stretch 1}]]])
+  [qt/Widget {:layout :vbox :window-title "Circle Drawer"}
+   [qt/Widget {:layout [:hbox {:margins 0}]}
+    [qt/Widget {:stretch 1}]
+    [qt/PushButton {:id :undo :object-name "undo" :text "Undo"}]
+    [qt/PushButton {:id :redo :object-name "redo" :text "Redo"}]
+    [qt/Widget {:stretch 1}]]])
 
 (defn adjust-dialog!
   "Open the editor for this circle; leave the commit policy to the caller."
   [parent {:keys [x y d]} preview! finish!]
   (let [{:keys [root ids]}
-        (ui/build [:QDialog {:layout :vbox :window-modality :window-modal :object-name "adjust"
+        (ui/build [qt/Dialog {:layout :vbox :window-modality :window-modal :object-name "adjust"
                              :window-title "Adjust diameter"}
-                   [:QLabel {:text (str "Adjust diameter of circle at (" (long x) ", " (long y) ").")}]
-                   [:QSlider {:id :slider :object-name "diameter" :orientation :horizontal
+                   [qt/Label {:text (str "Adjust diameter of circle at (" (long x) ", " (long y) ").")}]
+                   [qt/Slider {:id :slider :object-name "diameter" :orientation :horizontal
                               :minimum circles/min-diameter :maximum circles/max-diameter :value d}]])]
     (n/with [dialog QDialog root, p QWidget parent] (cpp/.setParent dialog p (cpp/.windowFlags dialog)))
     (qt/on! (:slider ids) :value-changed preview!)

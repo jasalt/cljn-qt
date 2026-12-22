@@ -3,8 +3,8 @@
 
 
 (qt/start!)
-(def win (qt/make :QWidget {:window-title "Scratch" :layout :vbox}))
-(def lbl (qt/make :QLabel {:text "Hello"} win))
+(def win (qt/Widget {:window-title "Scratch" :layout :vbox}))
+(def lbl (qt/Label {:text "Hello"} win))
 (qt/show! win)
 
 (qt/set! lbl :text "Hello from the REPL2")
@@ -16,7 +16,7 @@
 (qt/describe :QSlider)
 (qt/set! lbl :text "x")
 
-(def btn (qt/make :QPushButton {:text "Click me"} win))
+(def btn (qt/PushButton {:text "Click me"} win))
 (def n (atom 0))
 (qt/on! btn :clicked #(qt/set! lbl :text (str "Clicks: " (swap! n inc))))
 (swap! n inc)
@@ -25,7 +25,7 @@
 (qt/on! btn :clicked #'on-click)
 (qt/off! btn :clicked)
 
-(def s (qt/make :QSlider {:orientation :horizontal :maximum 100} win))
+(def s (qt/Slider {:orientation :horizontal :maximum 100} win))
 (qt/on! s :value-changed #(qt/set! lbl :text (str "Value " %)))
 (qt/set! s :value 42)
 (qt/set-quiet! s :value 0)

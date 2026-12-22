@@ -113,7 +113,7 @@
                          {:name "ownerOf" :params [:object] :result :object
                           :handler #'owner-of}]})
         o (cls {} w)
-        other (qt/make :QLabel {:text "target"} w)
+        other (qt/Label {:text "target"} w)
         seen (atom nil) targets (atom [])]
     (assert (= {:anything :variant :items :list :options :map :target :object}
                (select-keys (:props (qt/describe o)) [:anything :items :options :target])))

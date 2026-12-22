@@ -137,8 +137,8 @@
         (next)))))
 
 (defn- owner-test [next]
-  (let [owner (qt/make :QWidget {})
-        pending-owner (qt/make :QWidget {})
+  (let [owner (qt/Widget {})
+        pending-owner (qt/Widget {})
         late (atom [])
         pending (task/start! (fn [_] :done) {:owner pending-owner :on-done #(swap! late conj %)
                                              :on-finished #(swap! late conj [:finished %])})

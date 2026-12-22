@@ -98,7 +98,7 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
         moves (atom [])
         m (model/make {:row-count (fn [_] (count @values))
                        :data (fn [_ index role] (when (= role :display) (nth @values (:row index))))})
-        view (qt/make :QListView {})
+        view (qt/ListView {})
         move (fn [first last to]
                (model/move! m first last to
                             #(swap! values (fn [v]
@@ -153,7 +153,7 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
     (assert (write m 0 :edit (atom :payload)))
     (let [held (fn [] (churn) @@stored)]
       (assert (= :payload (held))))
-    (let [w (qt/make :QLabel {})]
+    (let [w (qt/Label {})]
       (assert (write m 0 :edit {:nested [inc]}))
       (assert (= 3 ((first (get @stored "nested")) 2)))
       (qt/destroy! w))
@@ -199,7 +199,7 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
                                  :display (nth @values (:row index))
                                  :tool-tip (str "tip " (:row index))
                                  nil))})
-        view (qt/make :QListView {})]
+        view (qt/ListView {})]
     (model/attach! view m)
     (assert (= {:rows 3 :columns 1} (model/size view)))
     (assert (= ["a" "b" "c"] (model/texts view)))
@@ -210,10 +210,10 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
     (assert (nil? (model/text view 0 1)) "no such column")
     (assert (nil? (model/cell view -1)))
     (assert (thrown (fn [] (model/set-cells! view [[0 0 "x"]]))) "a read-only model refuses writes")
-    (assert (thrown (fn [] (model/texts (qt/make :QLabel {})))) "a non-view is rejected")
+    (assert (thrown (fn [] (model/texts (qt/Label {})))) "a non-view is rejected")
     (qt/destroy! view)
     (qt/destroy! m))
-  (let [win (qt/make :QWidget {})
+  (let [win (qt/Widget {})
         table (n/make QTableWidget (cpp/cast cpp/int 3) (cpp/cast cpp/int 2) win)
         changed (atom [])]
     (qt/on! table :cell-changed (fn [row col] (swap! changed conj [row col])))
@@ -240,7 +240,7 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
   (let [rows (atom 3)
         m (model/make {:row-count (fn [_] @rows)
                        :data (fn [_ index role] (when (= role :display) (str "r" (:row index))))})
-        view (qt/make :QListView {})
+        view (qt/ListView {})
         seen (atom [])]
     (model/attach! view m)
     (model/on-current! view #(swap! seen conj %))
@@ -274,7 +274,7 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
       (model/quietly view (fn [] (model/reset! m #(reset! rows 1))))
       (assert (= before (count @seen)) "a model reset inside quietly is not reported")
       (assert (nil? (model/current-index view)) "the reset cleared Qt's current row"))
-    (assert (thrown (fn [] (model/on-current! (qt/make :QLabel {}) (fn [_] nil)))) "a non-view is rejected")
+    (assert (thrown (fn [] (model/on-current! (qt/Label {}) (fn [_] nil)))) "a non-view is rejected")
     (qt/destroy! view)
     (qt/destroy! m)))
 
@@ -296,7 +296,7 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
             :header-data (fn [_ orientation section role]
                            (when (= role :display)
                              (if (= orientation :horizontal) (str "H" section) (str "V" section))))})
-        win (qt/make :QWidget {})
+        win (qt/Widget {})
         view (n/make QTableView win)
         changes (atom [])]
     (model/attach! view m)
@@ -367,7 +367,7 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
                                       (swap! fetches inc)
                                       (let [n (count @items)]
                                         (model/insert! id n (+ n 9) #(swap! items into (range n (+ n 10))))))})
-        view (qt/make :QListView {:minimum-width 200 :maximum-height 120})]
+        view (qt/ListView {:minimum-width 200 :maximum-height 120})]
     (model/attach! view m)
     (qt/show! view)
     (t/settle!)

@@ -6,22 +6,22 @@
   (:require [domain.crud :as crud] [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
 (def layout
-  [:QWidget {:layout :grid :window-title "CRUD"}
-   [:QWidget {:layout [:hbox {:margins 0}] :cell [0 0]}
-    [:QLabel {:text "Filter prefix:"}]
-    [:QLineEdit {:id :prefix :object-name "prefix"}]]
-   [:QListWidget {:id :list :object-name "people" :cell [1 0]}]
-   [:QWidget {:layout :grid :cell [1 1]}
-    [:QLabel {:text "Name:" :cell [0 0]}]
-    [:QLineEdit {:id :name :object-name "name" :cell [0 1]}]
-    [:QLabel {:text "Surname:" :cell [1 0]}]
-    [:QLineEdit {:id :surname :object-name "surname" :cell [1 1]}]
-    [:QWidget {:cell [2 0 1 2]}]]
-   [:QWidget {:layout [:hbox {:margins 0}] :cell [2 0 1 2]}
-    [:QPushButton {:id :create :object-name "create" :text "Create"}]
-    [:QPushButton {:id :update :object-name "update" :text "Update"}]
-    [:QPushButton {:id :delete :object-name "delete" :text "Delete"}]
-    [:QWidget {:stretch 1}]]])
+  [qt/Widget {:layout :grid :window-title "CRUD"}
+   [qt/Widget {:layout [:hbox {:margins 0}] :cell [0 0]}
+    [qt/Label {:text "Filter prefix:"}]
+    [qt/LineEdit {:id :prefix :object-name "prefix"}]]
+   [qt/ListWidget {:id :list :object-name "people" :cell [1 0]}]
+   [qt/Widget {:layout :grid :cell [1 1]}
+    [qt/Label {:text "Name:" :cell [0 0]}]
+    [qt/LineEdit {:id :name :object-name "name" :cell [0 1]}]
+    [qt/Label {:text "Surname:" :cell [1 0]}]
+    [qt/LineEdit {:id :surname :object-name "surname" :cell [1 1]}]
+    [qt/Widget {:cell [2 0 1 2]}]]
+   [qt/Widget {:layout [:hbox {:margins 0}] :cell [2 0 1 2]}
+    [qt/PushButton {:id :create :object-name "create" :text "Create"}]
+    [qt/PushButton {:id :update :object-name "update" :text "Update"}]
+    [qt/PushButton {:id :delete :object-name "delete" :text "Delete"}]
+    [qt/Widget {:stretch 1}]]])
 
 (defn- fill-list!
   "Replace the list items and select the person with id selected-id (none

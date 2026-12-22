@@ -2,9 +2,9 @@
   (:require [cljn-qt.core :as qt]))
 
 (defn ui []
-  (let [win (qt/make :QWidget {:window-title "Counter" :layout :vbox})
-        lbl (qt/make :QLabel {:text "Count: 0" :object-name "count"} win)
-        btn (qt/make :QPushButton {:text "+1" :object-name "inc"} win)
+  (let [win (qt/Widget {:window-title "Counter" :layout :vbox})
+        lbl (qt/Label {:text "Count: 0" :object-name "count"} win)
+        btn (qt/PushButton {:text "+1" :object-name "inc"} win)
         n   (atom 0)]
     (qt/on! btn :clicked #(qt/set! lbl :text (str "Count: " (swap! n inc))))
     (qt/show! win)

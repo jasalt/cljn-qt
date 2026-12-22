@@ -50,15 +50,15 @@
     :failed (str "Booking failed: " (:reason request))))
 
 (defn- date-field [state send! k enabled? valid?]
-  [:QLineEdit {:object-name (name k) :text (get @state k) :enabled enabled?
+  [qt/LineEdit {:object-name (name k) :text (get @state k) :enabled enabled?
                :style-sheet (if valid? "" flight/invalid-style)
                :on {:text-edited #(send! [:edit k %])}}])
 
 (defn view [state send! kind-widget]
   (let [s @state
         {:keys [start-valid? return-enabled? return-valid? bookable?]} (flight/status s)]
-    [:QWidget {:layout :vbox :window-title "Book Flight"}
-     [:QComboBox {:id :kind :object-name "kind"
+    [qt/Widget {:layout :vbox :window-title "Book Flight"}
+     [qt/ComboBox {:id :kind :object-name "kind"
                   :items (mapv (fn [k] {:text (flight/kind-labels k) :value k}) flight/kinds)
                   :current-value (:kind s)
                   :on {:current-index-changed
@@ -66,10 +66,10 @@
                                  (when (not= k (:kind @state)) (send! [:edit :kind k]))))}}]
      (date-field state send! :start true start-valid?)
      (date-field state send! :return return-enabled? return-valid?)
-     [:QPushButton {:object-name "book" :text "Book"
+     [qt/PushButton {:object-name "book" :text "Book"
                     :enabled (and bookable? (not= :requesting (get-in s [:request :status])))
                     :on {:clicked #(send! [:book])}}]
-     [:QLabel {:object-name "message" :text (status-text s)}]]))
+     [qt/Label {:object-name "message" :text (status-text s)}]]))
 
 (defn simulated-request
   "Kind: a booking service that answers after delay-ms with [:booked n

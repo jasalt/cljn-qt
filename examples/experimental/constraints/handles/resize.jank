@@ -28,11 +28,11 @@
 
 
 (def layout
-  (into [:QWidget {:layout :grid :window-title "Resize image"}
-         [:QLabel {:text "Width" :cell [0 1]}] [:QLabel {:text "Height" :cell [0 2]}]
-         [:QLabel {:text "Initial" :cell [1 0]}] [:QLabel {:text "Relative" :cell [2 0]}]
-         [:QLabel {:text "Absolute" :cell [3 0]}]
-         [:QCheckBox {:id :aspect :object-name "keep-aspect" :text "Keep aspect ratio" :checked true :cell [4 0 1 3]}]]
+  (into [qt/Widget {:layout :grid :window-title "Resize image"}
+         [qt/Label {:text "Width" :cell [0 1]}] [qt/Label {:text "Height" :cell [0 2]}]
+         [qt/Label {:text "Initial" :cell [1 0]}] [qt/Label {:text "Relative" :cell [2 0]}]
+         [qt/Label {:text "Absolute" :cell [3 0]}]
+         [qt/CheckBox {:id :aspect :object-name "keep-aspect" :text "Keep aspect ratio" :checked true :cell [4 0 1 3]}]]
         (map-indexed (fn [i [v object-name cls props]]
                        [cls (assoc props :id v :object-name object-name :cell [(inc (quot i 2)) (inc (mod i 2))])])
                      fields)))

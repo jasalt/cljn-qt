@@ -20,7 +20,7 @@
     [[(apply min cs) (apply min rs)] [(apply max cs) (apply max rs)]]))
 
 (defn open! []
-  (let [win (qt/make :QWidget {:layout :vbox :window-title "Cells"})
+  (let [win (qt/Widget {:layout :vbox :window-title "Cells"})
         st (atom (p/load-cells p/empty-state cells/example))
         model-id (atom nil)
         demand! (fn [cell] (let [[s v] (p/demand @st cell)] (reset! st s) v))

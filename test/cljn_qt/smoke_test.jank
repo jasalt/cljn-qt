@@ -28,12 +28,12 @@
   (let [state (atom {}) ran (atom 0) errors (atom [])]
     (qt/run!
      (fn []
-       (let [w (qt/make :QWidget {:layout :vbox :window-title "Smoke"})
-             l (qt/make :QLabel {:text "hello" :object-name "label" :alignment #{:align-center}} w)
-             slider (qt/make :QSlider {:maximum 10 :orientation :horizontal :minimum-size {:width 20 :height 30}} w)
-             real (qt/make :QDoubleSpinBox {:value 2.5} w)
-             entry (qt/make :QLineEdit {} w)
-             button (qt/make :QPushButton {:text "go"} w)]
+       (let [w (qt/Widget {:layout :vbox :window-title "Smoke"})
+             l (qt/Label {:text "hello" :object-name "label" :alignment #{:align-center}} w)
+             slider (qt/Slider {:maximum 10 :orientation :horizontal :minimum-size {:width 20 :height 30}} w)
+             real (qt/DoubleSpinBox {:value 2.5} w)
+             entry (qt/LineEdit {} w)
+             button (qt/PushButton {:text "go"} w)]
          (reset! state {:w w :l l :s slider :r real :e entry :b button})
          (qt/show! w)
          (qt/later! 15000 qt/quit!)
@@ -52,34 +52,34 @@
            #(do (check "describe" true (contains? (:signals (qt/describe :QSlider)) :value-changed))
                 (check "read-only kind" :read-only (get-in (qt/describe :QLabel) [:props :size-hint]))
                 (check "redeclared property is writable" :bool (get-in (qt/describe :QDialog) [:props :modal]))
-                (let [dialog (qt/make :QDialog {:modal true} w)]
+                (let [dialog (qt/Dialog {:modal true} w)]
                   (check "cached index writes the redeclared property" true (qt/get dialog :modal)))
                 (check "props returns values, not cached metadata" "label" (:object-name (qt/props l)))
                 (check "read-only value converts" true (map? (qt/get l :size-hint)))
                 (check "read-only write throws" :size-hint
                        (:prop (ex-data (thrown (fn [] (qt/set! l :size-hint {:width 1 :height 1}))))))
-                (check "non-widget child" true (pos? (qt/make :QTimer {:interval 10} w)))
+                (check "non-widget child" true (pos? (qt/Timer {:interval 10} w)))
                 (let [before (qt/children w)]
                   (check "invalid layout throws" true
-                         (some? (thrown (fn [] (qt/make :QWidget {:layout :typo} w)))))
+                         (some? (thrown (fn [] (qt/Widget {:layout :typo} w)))))
                   (cpp/jqt.drain_deletes)
                   (check "failed make cleans up" before (qt/children w)))
-                (let [timer (qt/make :QTimer {} w)
-                      child (qt/make :QTimer {} timer)]
+                (let [timer (qt/Timer {} w)
+                      child (qt/Timer {} timer)]
                   (check "QObject parenting" timer (:parent (qt/info child)))
                   (check "widget rejects QObject parent" true
-                         (some? (thrown (fn [] (qt/make :QWidget {} timer)))))
+                         (some? (thrown (fn [] (qt/Widget {} timer)))))
                   (check "explicit add rejects non-widget parent" true
                          (some? (thrown (fn [] (qt/add! timer child))))))
                 (check "invalid parent throws" true
-                       (some? (thrown (fn [] (qt/make :QWidget {} 999999))))))
+                       (some? (thrown (fn [] (qt/Widget {} 999999))))))
            #(let [w (:w @state)
-                  t (qt/make :QTimer {:interval 50} w)
-                  e (qt/make :QLineEdit {:text "hello"} w)
-                  combo (qt/make :QComboBox {:editable true} w)
-                  tool (qt/make :QToolButton {} w)
-                  text (qt/make :QTextEdit {} w)
-                  kids (qt/make :QWidget {} w)
+                  t (qt/Timer {:interval 50} w)
+                  e (qt/LineEdit {:text "hello"} w)
+                  combo (qt/ComboBox {:editable true} w)
+                  tool (qt/ToolButton {} w)
+                  text (qt/TextEdit {} w)
+                  kids (qt/Widget {} w)
                   data-of (fn [x] (ex-data (thrown x)))]
               (check "invoke! no-arg slot" [nil true] [(qt/invoke! t :start) (qt/get t :active)])
               (qt/invoke! t :stop)
@@ -210,7 +210,7 @@
                 (check "app properties" [false "org.cljnqt.Test"]
                        [(qt/get app :quit-on-last-window-closed) (qt/get app :desktop-file-name)])
                 (qt/set! app {:quit-on-last-window-closed true :desktop-file-name ""}))
-              (let [closing (qt/make :QWidget {})]
+              (let [closing (qt/Widget {})]
                 (qt/show! closing)
                 (qt/on-event! closing :close (fn [_] :ignore))
                 (check ":ignore vetoes a close" [false true]
@@ -271,7 +271,7 @@
                 (t/click! button)
                 (check "runtime reporter exception is isolated" true (qt/running?))
                 (reset! qt/on-error (fn [e ctx] (swap! errors conj [(ex-message e) ctx]))))
-           #(let [w (:w @state) a (qt/make :QLabel {} w) b (qt/make :QLabel {} w)]
+           #(let [w (:w @state) a (qt/Label {} w) b (qt/Label {} w)]
               (qt/batch! [[:set! a {:text "a"}] [:set! b :text "b"] [:assoc-state! a :k 1]])
               (check "batch applies in order" ["a" "b" 1] [(qt/get a :text) (qt/get b :text) (qt/state a :k)])
               (check "batch rejects unknown ops before running" ["a" 1]
@@ -281,7 +281,7 @@
                      (let [e (thrown (fn [] (qt/batch! [[:set! a :text "y"] [:set! b :txt "z"]])))]
                        [(:index (ex-data e)) (:prop (ex-data e)) (qt/get a :text)]))
               (qt/batch! [[:destroy! a] [:destroy! b]]))
-           #(let [r (qt/make :QPushButton {} (:w @state))
+           #(let [r (qt/PushButton {} (:w @state))
                   f (fn [] :callable)]
               (check "empty state" {} (qt/state r))
               (check "assoc-state!" {:count 1 :f f} (qt/assoc-state! r :count 1 :f f))
@@ -324,7 +324,7 @@
     (check "timed-out pending job never ran" nil (:late-job @state))
     (check "all steps ran" 29 @ran))
   (let [e (try (qt/run! (fn []
-                          (let [b (qt/make :QPushButton {})]
+                          (let [b (qt/PushButton {})]
                             (qt/on! b :clicked (fn [] (throw (ex-info "strict" {}))))
                             (qt/later! #(t/click! b))))
                         {:on-error :quit})

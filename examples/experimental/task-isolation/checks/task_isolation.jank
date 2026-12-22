@@ -56,7 +56,7 @@
    per owner: :results and :cleanups (vectors, in arrival order)."
   [request! fail? cancel-by moment k]
   (let [seen (atom {:a {:results [] :cleanups []} :b {:results [] :cleanups []}})
-        owners {:a (qt/make :QWidget {:object-name "owner-a"}) :b (qt/make :QWidget {:object-name "owner-b"})}
+        owners {:a (qt/Widget {:object-name "owner-a"}) :b (qt/Widget {:object-name "owner-b"})}
         gates {:a (nw/new-gate) :b (nw/new-gate)}
         finished-before (nw/finished-count)
         tasks (into {} (for [o [:a :b]]

@@ -4,9 +4,9 @@
   (:require [cljn-qt.core :as qt] [cljn-qt.ui :as ui]))
 
 (defn view [n]
-  [:QWidget {:layout :hbox :window-title "Counter"}
-   [:QLineEdit {:object-name "count" :text (str @n) :read-only true}]
-   [:QPushButton {:object-name "increment" :text "Count" :on {:clicked #(swap! n inc)}}]])
+  [qt/Widget {:layout :hbox :window-title "Counter"}
+   [qt/LineEdit {:object-name "count" :text (str @n) :read-only true}]
+   [qt/PushButton {:object-name "increment" :text "Count" :on {:clicked #(swap! n inc)}}]])
 
 (defn open! []
   (let [n (atom 0)

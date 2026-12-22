@@ -41,7 +41,7 @@
   {:row-count (fn [_] (count items))
    :data (fn [_ index role] (when (zero? role) (get items (:row index))))})
 
-; Not via qt/make: like a virtual called from the constructor, the object
+; Not via a constructor: like a virtual called from the constructor, the object
 ; isn't ready, so overrides use the fallback without calling ClojureNative.
 (cpp/raw "namespace jqt_widget_test {
 inline bool unready_falls_back() {
@@ -79,7 +79,7 @@ inline bool unready_falls_back() {
     (qt/destroy! p))
   (let [errors (atom [])
         reporter @qt/on-error
-        p (qt/make :TestPanel {})
+        p (TestPanel {})
         seen (atom [])]
     (reset! qt/on-error (fn [e ctx] (swap! errors conj [(:phase ctx) (:override ctx)])))
     (try
@@ -118,7 +118,7 @@ inline bool unready_falls_back() {
       (assert (= {:width 1 :height 2} (qt/get p :size-hint)))
       (w/set-handlers! 'TestPanel {:size-hint #'hint})
       ;; Generated list model; pure virtuals fall back to safe values.
-      (let [m (qt/make :TestList {})]
+      (let [m (TestList {})]
         (assert (= 2 (rows m)))
         (assert (= "b" (value m 1)))
         (reset! errors [])

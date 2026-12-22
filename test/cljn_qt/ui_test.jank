@@ -68,14 +68,14 @@ namespace cljn_qt_ui_test {
 (defn- build-tests [next]
   (let [clicks (atom 0)
         {:keys [root ids]} (ui/build
-                             [:QWidget {:layout [:vbox {:spacing 3 :margins 2}] :id :root}
-                              [:QLabel {:text "Name" :id :label}]
-                              (for [i (range 3)] [:QPushButton {:text (str "b" i) :id (keyword (str "b" i))
+                             [qt/Widget {:layout [:vbox {:spacing 3 :margins 2}] :id :root}
+                              [qt/Label {:text "Name" :id :label}]
+                              (for [i (range 3)] [qt/PushButton {:text (str "b" i) :id (keyword (str "b" i))
                                                                 :on {:clicked (fn [& _] (swap! clicks inc))}}])
                               nil
-                              [:QWidget {:layout :grid :id :grid}
-                               [:QLabel {:text "cell" :cell [1 2] :id :cell}]
-                               [:QLabel {:text "span" :cell [0 0 1 3]}]]])]
+                              [qt/Widget {:layout :grid :id :grid}
+                               [qt/Label {:text "cell" :cell [1 2] :id :cell}]
+                               [qt/Label {:text "span" :cell [0 0 1 3]}]]])]
     (check "build root id" (= root (:root ids)))
     (check "build ids" (= #{:root :label :b0 :b1 :b2 :grid :cell} (set (keys ids))))
     (check "build props" (= "Name" (qt/get (:label ids) :text)))
@@ -89,14 +89,25 @@ namespace cljn_qt_ui_test {
     (qt/destroy! root))
   ;; Errors: nothing created stays alive.
   (let [before (top-levels)]
-    (check "failed initial mount" (rejects? #(ui/mount! nil (fn [] [:QWidget [:NoSuchClass]]))))
-    (check "duplicate mount id" (rejects? #(ui/mount! nil (fn [] [:QWidget [:QLabel {:id :a}] [:QLabel {:id :a}]]))))
-    (check "duplicate mount key" (rejects? #(ui/mount! nil (fn [] [:QWidget [:QLabel {:key :a}] [:QLabel {:key :a}]]))))
-    (check "bad class rejected" (rejects? #(ui/build [:QWidget {:layout :vbox} [:QLabel] [:NoSuchClass]])))
-    (check "bad prop rejected" (rejects? #(ui/build [:QWidget {:layout :vbox} [:QLabel {:textt "x"}]])))
-    (check "bad node rejected" (rejects? #(ui/build [:QWidget "text"])))
-    (check "bad layout rejected" (rejects? #(ui/build [:QWidget {:layout :zig}])))
-    (check "duplicate id rejected" (rejects? #(ui/build [:QWidget {:layout :vbox} [:QLabel {:id :a}] [:QLabel {:id :a}]])))
+    (check "failed initial mount" (rejects? #(ui/mount! nil (fn [] [qt/Widget [:NoSuchClass]]))))
+    (check "duplicate mount id" (rejects? #(ui/mount! nil (fn [] [qt/Widget [qt/Label {:id :a}] [qt/Label {:id :a}]]))))
+    (check "duplicate mount key" (rejects? #(ui/mount! nil (fn [] [qt/Widget [qt/Label {:key :a}] [qt/Label {:key :a}]]))))
+    (check "bad class rejected" (rejects? #(ui/build [qt/Widget {:layout :vbox} [qt/Label] [:NoSuchClass]])))
+    (let [message (fn [node] (try (ui/parse node) nil (catch cpp/jank.runtime.object_ref e (ex-message e))))]
+      (check "keyword head names the constructor" (re-find #"use the constructor, e.g. \[qt/Label" (message [:QLabel])))
+      (check "function head rejected" (re-find #"must be a constructor" (message [inc])))
+      (check "non-constructor never called" (let [called (atom false)] (message [(fn [& _] (reset! called true))]) (not @called)))
+      (check "empty vector rejected" (some? (message [])))
+      (check "constructor parses without creating"
+             (let [n (top-levels)] (ui/parse [qt/Widget [qt/Label]]) (= n (top-levels)))))
+    (check "invalid tree allocates nothing"
+           (let [n (top-levels)]
+             (rejects? #(ui/build [qt/Widget [qt/Label] [:QLabel]]))
+             (= n (top-levels))))
+    (check "bad prop rejected" (rejects? #(ui/build [qt/Widget {:layout :vbox} [qt/Label {:textt "x"}]])))
+    (check "bad node rejected" (rejects? #(ui/build [qt/Widget "text"])))
+    (check "bad layout rejected" (rejects? #(ui/build [qt/Widget {:layout :zig}])))
+    (check "duplicate id rejected" (rejects? #(ui/build [qt/Widget {:layout :vbox} [qt/Label {:id :a}] [qt/Label {:id :a}]])))
     (qt/later! 0 (fn []
                         (check "failed builds leave nothing behind"
                                (= before (top-levels)))
@@ -105,18 +116,18 @@ namespace cljn_qt_ui_test {
 (defn- todo-view [state]
   (let [{:keys [items title extra boom]} @state]
     (when boom (throw (ex-info "view failed" {})))
-    [:QWidget {:layout :vbox :id :root}
-     [:QLabel (cond-> {:text title :id :title} extra (assoc :tool-tip extra))]
-     [:QLineEdit {:id :input}]
+    [qt/Widget {:layout :vbox :id :root}
+     [qt/Label (cond-> {:text title :id :title} extra (assoc :tool-tip extra))]
+     [qt/LineEdit {:id :input}]
      (for [item items]
-       [:QLabel {:key item :text item :id (keyword item)}])]))
+       [qt/Label {:key item :text item :id (keyword item)}])]))
 
 (defn- shared-construction-tests []
   (doseq [imperative? [true false]
           :let [make (fn [cls props parent]
-                       (if imperative? (qt/make cls props parent) (:root (ui/build [cls props] parent))))]]
-    (let [box (make :QWidget {:layout [:hbox {:spacing 4 :margins [1 2 3 4]}]} nil)
-          combo (make :QComboBox {:items ["Sine" "Square" "Saw"] :current-text "Saw" :stretch 2} box)]
+                       (if imperative? (cls props parent) (:root (ui/build [cls props] parent))))]]
+    (let [box (make qt/Widget {:layout [:hbox {:spacing 4 :margins [1 2 3 4]}]} nil)
+          combo (make qt/ComboBox {:items ["Sine" "Square" "Saw"] :current-text "Saw" :stretch 2} box)]
       (check "construct combo items before selecting by text"
              (= [["Sine" "Square" "Saw"] "Saw" 2]
                 [(qt/items combo) (qt/get combo :current-text) (qt/get combo :current-index)]))
@@ -126,53 +137,53 @@ namespace cljn_qt_ui_test {
                           (let [m (cpp/.contentsMargins l)]
                             (= [4 1 2 3 4] [(cpp/.spacing l) (cpp/.left m) (cpp/.top m) (cpp/.right m) (cpp/.bottom m)])))))
       (qt/destroy! box))
-    (let [grid (make :QWidget {:layout :grid} nil)
-          list-id (make :QListWidget {:items ["a" "b"] :current-row 1 :cell [1 2 2 3]} grid)]
+    (let [grid (make qt/Widget {:layout :grid} nil)
+          list-id (make qt/ListWidget {:items ["a" "b"] :current-row 1 :cell [1 2 2 3]} grid)]
       (check "construct list items before selecting row" (= 1 (qt/get list-id :current-row)))
       (check "construct grid child with cell and spans" (= [1 2 2 3] (grid-position grid list-id)))
       (qt/destroy! grid))
-    (check "reject invalid layout option shape" (rejects? #(make :QWidget {:layout [:hbox 4]} nil)))
-    (check "reject layout on container" (rejects? #(make :QScrollArea {:layout :vbox} nil)))
-    (let [scroll (make :QScrollArea {} nil)]
+    (check "reject invalid layout option shape" (rejects? #(make qt/Widget {:layout [:hbox 4]} nil)))
+    (check "reject layout on container" (rejects? #(make qt/ScrollArea {:layout :vbox} nil)))
+    (let [scroll (make qt/ScrollArea {} nil)]
       (check "failed initialization leaves container slot available"
-             (rejects? #(make :QComboBox {:items [42]} scroll)))
-      (let [child (make :QLabel {:text "ready"} scroll)]
+             (rejects? #(make qt/ComboBox {:items [42]} scroll)))
+      (let [child (make qt/Label {:text "ready"} scroll)]
         (check "attach successfully configured child" (= 0 (ui/child-index scroll child))))
       (qt/destroy! scroll))))
 
 (defn- container-tests []
   (check "scroll rejects multiple children"
-         (rejects? #(ui/build [:QScrollArea [:QLabel] [:QLabel]])))
-  (let [area (qt/make :QScrollArea {:widget-resizable true})
+         (rejects? #(ui/build [qt/ScrollArea [qt/Label] [qt/Label]])))
+  (let [area (qt/ScrollArea {:widget-resizable true})
         content (fn [] (n/with [a QScrollArea area]
                                (when (cpp/cast cpp/bool (cpp/.widget a)) (cpp/jqt.id_of (cpp/.widget a)))))
-        tree (atom [:QLabel {:text "initial"}])
+        tree (atom [qt/Label {:text "initial"}])
         m (ui/mount! area #(deref tree)) old (ui/root m)]
     (check "scroll owns mount" (= old (content)))
-    (check "second content rejected" (rejects? #(qt/make :QLabel {} area)))
-    (reset! tree [:QWidget [:NoSuchClass]])
+    (check "second content rejected" (rejects? #(qt/Label {} area)))
+    (reset! tree [qt/Widget [:NoSuchClass]])
     (check "failed replacement leaves content" (and (rejects? #(ui/render! m)) (= old (content))))
-    (reset! tree [:QWidget {:layout :vbox} [:QLabel]])
+    (reset! tree [qt/Widget {:layout :vbox} [qt/Label]])
     (ui/render! m)
     (check "scroll replacement" (and (not= old (content)) (= (ui/root m) (content))))
     (let [before (ui/root m)]
-      (reset! tree [:QWidget {:layout :vbox} [:QLabel] [:NoSuchClass]])
+      (reset! tree [qt/Widget {:layout :vbox} [qt/Label] [qt/Label {:textt "x"}]])
       (check "partial render fails" (rejects? #(ui/render! m)))
-      (reset! tree [:QWidget {:layout :vbox} [:QLabel]])
+      (reset! tree [qt/Widget {:layout :vbox} [qt/Label]])
       (ui/render! m)
       (check "scroll recovery" (and (not= before (content)) (= (ui/root m) (content)))))
     (ui/unmount! m)
     (check "unmount clears scroll immediately" (nil? (content)))
-    (check "imperative content" (= (qt/make :QLabel {} area) (content)))
+    (check "imperative content" (= (qt/Label {} area) (content)))
     (qt/destroy! area)
     (qt/later! 0 #(check "old content destroyed" (not (qt/alive? old)))))
   ;; takeWidget leaves the old content parentless. The scroll area's own
   ;; removal pass must delete it before a later sibling can fail, or the
   ;; old root's destruction would no longer reach it.
   (let [k (atom :a) bad (atom false)
-        m (ui/mount! nil (fn [] [:QWidget {:layout :vbox}
-                                  [:QScrollArea [:QLabel {:key @k :id :label}]]
-                                  (when @bad [:NoSuchClass])]))
+        m (ui/mount! nil (fn [] [qt/Widget {:layout :vbox}
+                                  [qt/ScrollArea [qt/Label {:key @k :id :label}]]
+                                  (when @bad [qt/Label {:textt "x"}])]))
         old (:label (ui/ids m))]
     (reset! k :b) (reset! bad true)
     (check "failed sibling after scroll swap" (rejects? #(ui/render! m)))
@@ -181,32 +192,32 @@ namespace cljn_qt_ui_test {
     (top-levels)
     (check "taken scroll content destroyed on recovery" (not (qt/alive? old)))
     (ui/unmount! m))
-  (let [child (atom [:QWidget {:id :content}])
-        m (ui/mount! nil (fn [] [:QScrollArea @child])) area (ui/root m)]
-    (reset! child [:QLabel {:id :content}])
+  (let [child (atom [qt/Widget {:id :content}])
+        m (ui/mount! nil (fn [] [qt/ScrollArea @child])) area (ui/root m)]
+    (reset! child [qt/Label {:id :content}])
     (ui/render! m)
     (check "nested scroll replacement" (= 0 (ui/child-index area (:content (ui/ids m)))))
     (reset! child nil)
     (ui/render! m)
     (check "nested scroll removal" (n/with [a QScrollArea area] (not (cpp/cast cpp/bool (cpp/.widget a)))))
     (ui/unmount! m))
-  (let [tabs (qt/make :QTabWidget)
-        timer (qt/make :QTimer {} tabs)
-        page (qt/make :QLabel {:tab-title "First"} tabs)
-        view (atom [:QLabel {:tab-title "Middle"}])
+  (let [tabs (qt/TabWidget)
+        timer (qt/Timer {} tabs)
+        page (qt/Label {:tab-title "First"} tabs)
+        view (atom [qt/Label {:tab-title "Middle"}])
         m (ui/mount! tabs #(deref view))
-        last-page (qt/add! tabs (qt/make :QLabel) {:tab-title "Last"})
+        last-page (qt/add! tabs (qt/Label) {:tab-title "Last"})
         titles (fn [] (n/with [t QTabWidget tabs]
                         [(cpp/jqt.conv.string (cpp/.tabText t 0))
                          (cpp/jqt.conv.string (cpp/.tabText t 1))
                          (cpp/jqt.conv.string (cpp/.tabText t 2))]))]
     (check "container owns timer" (= tabs (:parent (qt/info timer))))
     (check "imperative tabs" (= ["First" "Middle" "Last"] (titles)))
-    (reset! view [:QLabel {:tab-title "Renamed"}])
+    (reset! view [qt/Label {:tab-title "Renamed"}])
     (ui/render! m)
     (check "mounted tab title" (= "Renamed" (second (titles))))
     (qt/set! tabs :current-index 1)
-    (reset! view [:QLineEdit {:tab-title "Replacement"}])
+    (reset! view [qt/LineEdit {:tab-title "Replacement"}])
     (ui/render! m)
     (check "replacement preserves tab position and selection"
            (and (= ["First" "Replacement" "Last"] (titles)) (= 1 (qt/get tabs :current-index))))
@@ -215,9 +226,9 @@ namespace cljn_qt_ui_test {
     (qt/destroy! tabs))
   ;; remove-child! detaches and deletes in one step, so a splitter pane
   ;; (which can only leave by losing its parent) is never a stray top-level.
-  (let [split (qt/make :QSplitter)
-        a (qt/make :QLabel {} split) b (qt/make :QLabel {} split)
-        timer (qt/make :QTimer {} split)
+  (let [split (qt/Splitter)
+        a (qt/Label {} split) b (qt/Label {} split)
+        timer (qt/Timer {} split)
         before (top-levels)]
     (check "splitter places children" (and (ui/places-children? split)
                                             (not (ui/places-children? a))))
@@ -232,25 +243,25 @@ namespace cljn_qt_ui_test {
     (ui/remove-child! split a)
     (check "remove-child! of a dead child is a no-op" (= 0 (ui/child-index split b)))
     (qt/destroy! split))
-  (doseq [cls [:QStackedWidget :QTabWidget :QSplitter]]
+  (doseq [cls [qt/StackedWidget qt/TabWidget qt/Splitter]]
     (let [pages (atom [:a :b :c]) title (atom "B")
-          m (ui/mount! nil (fn [] [cls (if (= cls :QSplitter) {} {:current-index 1})
+          m (ui/mount! nil (fn [] [cls (if (= :QSplitter (qt/constructor-class cls)) {} {:current-index 1})
                                    (for [k @pages]
-                                     [:QLineEdit {:id k :key k :tab-title (if (= k :b) @title (name k))}])]))
+                                     [qt/LineEdit {:id k :key k :tab-title (if (= k :b) @title (name k))}])]))
           root (ui/root m) ids (ui/ids m)]
-      (when-not (= cls :QSplitter)
+      (when-not (= :QSplitter (qt/constructor-class cls))
         (check [cls :initial-index] (= 1 (qt/get root :current-index))))
       (reset! pages [:b :c :d])
       (reset! title "Updated")
       (ui/render! m)
       (check [cls :identity] (= (:b ids) (:b (ui/ids m))))
       (check [cls :order] (= [0 1 2] (mapv #(ui/child-index root ((ui/ids m) %)) @pages)))
-      (when (= cls :QTabWidget)
+      (when (= :QTabWidget (qt/constructor-class cls))
         (check "tab title" (= "Updated" (n/with [t QTabWidget root] (cpp/jqt.conv.string (cpp/.tabText t 0))))))
       (reset! pages [:d :b :c])
       (ui/render! m)
       (check [cls :move] (= [1 2] (mapv #(ui/child-index root (ids %)) [:b :c])))
-      (when-not (= cls :QSplitter)
+      (when-not (= :QSplitter (qt/constructor-class cls))
         (check [cls :controlled-index] (= 1 (qt/get root :current-index))))
       (ui/unmount! m))))
 
@@ -261,17 +272,17 @@ namespace cljn_qt_ui_test {
   (t/settle!))
 
 (defn- creation-tests []
-  (check "reject invalid initializer" (rejects? #(ui/build [:QLabel {:on-create 42}])))
+  (check "reject invalid initializer" (rejects? #(ui/build [qt/Label {:on-create 42}])))
   (let [seen (atom [])
         init (fn [id] (swap! seen conj [id (qt/get id :text)]))
-        area (qt/make :QScrollArea)
-        built (ui/build [:QLabel {:text "ready" :on-create init}] area)]
+        area (qt/ScrollArea)
+        built (ui/build [qt/Label {:text "ready" :on-create init}] area)]
     (check "build initializes configured widget" (= [[(:root built) "ready"]] @seen))
     (qt/destroy! area))
   (let [calls (atom []) keys (atom [:a :b])
-        m (ui/mount! nil (fn [] [:QWidget {:layout :vbox}
+        m (ui/mount! nil (fn [] [qt/Widget {:layout :vbox}
                                  (for [k @keys]
-                                   [:QLabel {:key k :id k :on-create #(swap! calls conj [k %])}])]))
+                                   [qt/Label {:key k :id k :on-create #(swap! calls conj [k %])}])]))
         {:keys [a b]} (ui/ids m)]
     (check "initialize mounted children" (= [[:a a] [:b b]] @calls))
     (reset! keys [:b :c :a])
@@ -280,8 +291,8 @@ namespace cljn_qt_ui_test {
     (check "initialize only inserted child despite fresh hooks and moves"
            (= [[:a a] [:b b] [:c (:c (ui/ids m))]] @calls))
     (ui/unmount! m))
-  (let [area (qt/make :QScrollArea) key (atom :old) failed (atom nil)
-        m (ui/mount! area (fn [] [:QLabel {:key @key
+  (let [area (qt/ScrollArea) key (atom :old) failed (atom nil)
+        m (ui/mount! area (fn [] [qt/Label {:key @key
                                            :on-create (fn [id]
                                                         (check "hook sees attached content" (= 0 (ui/child-index area id)))
                                                         (when (= :bad @key)
@@ -302,7 +313,7 @@ namespace cljn_qt_ui_test {
   ;; A synchronous signal from a reconciliation write unmounts the mount;
   ;; render! must not restore the tree it just retired.
   (let [kill? (atom false) holder (atom nil)
-        m (ui/mount! nil (fn [] [:QSlider {:value (if @kill? 5 0)
+        m (ui/mount! nil (fn [] [qt/Slider {:value (if @kill? 5 0)
                                            :on {:value-changed (fn [_] (ui/unmount! @holder))}}]))]
     (reset! holder m)
     (reset! kill? true)
@@ -310,20 +321,20 @@ namespace cljn_qt_ui_test {
     (check "unmount during reconciliation stays unmounted" (nil? (ui/root m)))
     (check "render! after that unmount throws" (rejects? #(ui/render! m))))
   ;; Same for a root replacement whose :on-create ends the mount.
-  (let [cls (atom :QLabel) holder (atom nil) created (atom nil)
+  (let [cls (atom qt/Label) holder (atom nil) created (atom nil)
         m (ui/mount! nil (fn [] [@cls {:on-create (fn [id]
-                                                    (when (= :QPushButton @cls)
+                                                    (when (= :QPushButton (qt/constructor-class @cls))
                                                       (reset! created id)
                                                       (ui/unmount! @holder)))}]))]
     (reset! holder m)
-    (reset! cls :QPushButton)
+    (reset! cls qt/PushButton)
     (ui/render! m)
     (deleted!)
     (check "unmount during replacement stays unmounted" (nil? (ui/root m)))
     (check "orphan replacement root deleted" (not (qt/alive? @created)))))
 
 (defn- subscription-tests []
-  (let [owner (qt/make :QWidget)
+  (let [owner (qt/Widget)
         state (atom {:count 0})
         calls (atom [])
         cancel! (ui/subscribe! owner [state :count] #(swap! calls conj [%1 %2]))
@@ -348,14 +359,14 @@ namespace cljn_qt_ui_test {
     (check "rejected subscription leaves no watch" (zero? (watches state)))))
 
 (defn- owned-window-tests []
-  (doseq [parent-class [:QWidget :QTabWidget :QScrollArea]]
-    (let [owner (qt/make parent-class (if (= parent-class :QWidget) {:layout :grid} {}))
-          dialog (qt/make :QDialog {} owner)
-          menu (qt/make :QMenu {} owner)
-          {popup :root} (ui/build [:QFrame {:window-type :popup :cell [0 0]
+  (doseq [parent-class [qt/Widget qt/TabWidget qt/ScrollArea]]
+    (let [owner (parent-class (if (= :QWidget (qt/constructor-class parent-class)) {:layout :grid} {}))
+          dialog (qt/Dialog {} owner)
+          menu (qt/Menu {} owner)
+          {popup :root} (ui/build [qt/Frame {:window-type :popup :cell [0 0]
                                             :on-create (fn [id] (check "owned before initializer"
                                                                        (= owner (:parent (qt/info id)))))}] owner)
-          child (qt/make :QLabel {:cell [0 0]} owner)]
+          child (qt/Label {:cell [0 0]} owner)]
       (doseq [id [dialog menu popup]]
         (check [parent-class :owned] (= owner (:parent (qt/info id))))
         (check [parent-class :not-placed] (= -1 (ui/child-index owner id)))
@@ -367,13 +378,13 @@ namespace cljn_qt_ui_test {
       (qt/destroy! owner)
       (deleted!)
       (check "windows die with their owner" (not-any? qt/alive? [dialog menu popup child]))))
-  (check "invalid window type rejected" (rejects? #(ui/build [:QFrame {:window-type :invalid}])))
+  (check "invalid window type rejected" (rejects? #(ui/build [qt/Frame {:window-type :invalid}])))
   (let [order (atom [:a :popup :b]) window-type (atom :popup)
-        m (ui/mount! nil (fn [] [:QWidget {:layout :vbox}
+        m (ui/mount! nil (fn [] [qt/Widget {:layout :vbox}
                                  (for [k @order]
                                    (if (= k :popup)
-                                     [:QFrame {:id k :key k :window-type @window-type}]
-                                     [:QLabel {:id k :key k}]))]))
+                                     [qt/Frame {:id k :key k :window-type @window-type}]
+                                     [qt/Label {:id k :key k}]))]))
         {:keys [a b popup]} (ui/ids m)]
     (reset! order [:popup :b :a])
     (ui/render! m)
@@ -387,11 +398,11 @@ namespace cljn_qt_ui_test {
     (ui/unmount! m)))
 
 (defn- item-data-tests []
-  (doseq [[cls prop signal] [[:QComboBox :current-index :current-index-changed]
-                             [:QListWidget :current-row :current-row-changed]]]
+  (doseq [[cls prop signal] [[qt/ComboBox :current-index :current-index-changed]
+                             [qt/ListWidget :current-row :current-row-changed]]]
     (let [a {:text "Same" :value :alpha}
           b {:text "Same" :value [:beta 2] :roles {:tool-tip "Second" 300 42}}
-          id (qt/make cls {:items [a b] :current-value [:beta 2]})
+          id (cls {:items [a b] :current-value [:beta 2]})
           events (atom [])
           reordered [(assoc b :text "Renamed") a]]
       (qt/on! id signal #(swap! events conj %))
@@ -413,7 +424,7 @@ namespace cljn_qt_ui_test {
       (check [cls :missing-value] (and (not (qt/select-value! id :missing)) (nil? (qt/current-data id))))
       (qt/destroy! id)))
   (let [entries (atom [{:text "x" :value :x} {:text "y" :value :y}])
-        m (ui/mount! nil (fn [] [:QComboBox {:items @entries :current-value :y :quiet #{:current-value}}]))
+        m (ui/mount! nil (fn [] [qt/ComboBox {:items @entries :current-value :y :quiet #{:current-value}}]))
         id (ui/root m) events (atom [])]
     (qt/select-value! id :x)
     (qt/on! id :current-index-changed #(swap! events conj %))
@@ -425,7 +436,7 @@ namespace cljn_qt_ui_test {
 
 (defn- lifetime-tests []
   (let [state (atom 0) views (atom 0)
-        view (fn [] (swap! views inc) [:QLabel {:text (str @state)}])
+        view (fn [] (swap! views inc) [qt/Label {:text (str @state)}])
         quiet? (fn [m] (let [before @views]
                          (swap! state inc)
                          (t/settle!)
@@ -439,7 +450,7 @@ namespace cljn_qt_ui_test {
       (check "ended mount does not render" (quiet? m))
       (check "unmount! after the end is a no-op" (not (rejects? #(ui/unmount! m)))))
     ;; Parent destroyed: Qt deletes the tree with it.
-    (let [parent (qt/make :QWidget {:layout :vbox})
+    (let [parent (qt/Widget {:layout :vbox})
           m (ui/mount! parent view {:watch [state]})
           root (ui/root m)]
       (qt/destroy! parent)
@@ -447,7 +458,7 @@ namespace cljn_qt_ui_test {
       (check "dead parent ends the mount" (and (watch-count-is? state 0) (not (qt/alive? root))))
       (check "dead parent mount does not render" (quiet? m)))
     ;; A separate :owner takes the tree along; two mounts share it.
-    (let [owner (qt/make :QWidget)
+    (let [owner (qt/Widget)
           a (ui/mount! nil view {:watch [state] :owner owner})
           b (ui/mount! nil view {:watch [state] :owner owner})
           roots [(ui/root a) (ui/root b)]]
@@ -456,16 +467,16 @@ namespace cljn_qt_ui_test {
       (deleted!)
       (check "dead owner ends its mounts" (watch-count-is? state 0))
       (check "dead owner deletes the trees" (not-any? qt/alive? roots)))
-    (let [owner (qt/make :QWidget)]
+    (let [owner (qt/Widget)]
       (qt/destroy! owner)
       (top-levels)
       (check "dead owner rejected" (rejects? #(ui/mount! nil view {:watch [state] :owner owner})))
       (check "rejected mount leaves no watch" (= 0 (watches state))))
     ;; Root replacement keeps the mount; the new root becomes its anchor.
-    (let [cls (atom :QLabel)
+    (let [cls (atom qt/Label)
           m (ui/mount! nil (fn [] [@cls {}]) {:watch [state]})
           old (ui/root m)]
-      (reset! cls :QPushButton)
+      (reset! cls qt/PushButton)
       (ui/render! m)
       (deleted!)
       (check "replaced root keeps the mount" (and (not (qt/alive? old)) (= 1 (watches state))
@@ -474,7 +485,7 @@ namespace cljn_qt_ui_test {
       (deleted!)
       (check "new root anchors the mount" (watch-count-is? state 0)))
     ;; Explicit unmount! unfiles the mount from its owner.
-    (let [owner (qt/make :QWidget)
+    (let [owner (qt/Widget)
           m (ui/mount! nil view {:watch [state] :owner owner})]
       (ui/unmount! m)
       (ui/unmount! m)
@@ -483,7 +494,7 @@ namespace cljn_qt_ui_test {
       (check "unmount! is idempotent" (watch-count-is? state 0)))
     ;; Destroying the owner from a watch on a watched atom must not deadlock
     ;; on remove-watch.
-    (let [owner (qt/make :QWidget)
+    (let [owner (qt/Widget)
           m (ui/mount! nil view {:watch [state] :owner owner})]
       (add-watch state ::closer (fn [_ _ _ _] (when (qt/alive? owner) (qt/destroy! owner) (top-levels))))
       (swap! state inc)
@@ -492,8 +503,8 @@ namespace cljn_qt_ui_test {
       (check "owner destroyed inside a watch" (and (watch-count-is? state 0) (nil? (ui/root m)))))))
 
 (defn- mount-tests []
-  (let [cell (atom [0 0]) grid (ui/mount! nil (fn [] [:QWidget {:layout :grid} [:QLabel {:id :l :cell @cell}]]))
-        n (atom 1) box (ui/mount! nil (fn [] [:QWidget {:layout :hbox} [:QLabel {:id :l :stretch @n}]]))
+  (let [cell (atom [0 0]) grid (ui/mount! nil (fn [] [qt/Widget {:layout :grid} [qt/Label {:id :l :cell @cell}]]))
+        n (atom 1) box (ui/mount! nil (fn [] [qt/Widget {:layout :hbox} [qt/Label {:id :l :stretch @n}]]))
         g (:l (ui/ids grid)) b (:l (ui/ids box))]
     (reset! cell [2 3 4 5]) (ui/render! grid)
     (check "cell and spans moved in place" (and (= g (:l (ui/ids grid))) (= [2 3 4 5] (grid-position (ui/root grid) g))))
@@ -503,9 +514,9 @@ namespace cljn_qt_ui_test {
   ;; :items: set before other props, only on change, with signals blocked.
   (let [opts (atom ["one" "two" "three"]) index (atom 1) fired (atom [])
         on {:current-index-changed #(swap! fired conj %)}
-        m (ui/mount! nil (fn [] [:QWidget {:layout :vbox}
-                                  [:QComboBox {:id :c :items @opts :current-index @index :on on}]
-                                  [:QListWidget {:id :l :items @opts :on {:current-row-changed #(swap! fired conj [:row %])}}]]))
+        m (ui/mount! nil (fn [] [qt/Widget {:layout :vbox}
+                                  [qt/ComboBox {:id :c :items @opts :current-index @index :on on}]
+                                  [qt/ListWidget {:id :l :items @opts :on {:current-row-changed #(swap! fired conj [:row %])}}]]))
         {:keys [c l]} (ui/ids m)]
     (check "build :items" (= [["one" "two" "three"] ["one" "two" "three"]] [(qt/items c) (qt/items l)]))
     (check "build :items before :current-index" (= "two" (qt/get c :current-text)))
@@ -524,8 +535,8 @@ namespace cljn_qt_ui_test {
     (reset! opts [])
     (ui/render! m)
     (check "empty :items" (= [[] -1 []] [(qt/items c) (qt/get c :current-index) (qt/items l)]))
-    (check ":items needs an item widget" (rejects? #(ui/build [:QLabel {:items ["x"]}])))
-    (check ":items must be strings" (rejects? #(ui/build [:QComboBox {:items "abc"}])))
+    (check ":items needs an item widget" (rejects? #(ui/build [qt/Label {:items ["x"]}])))
+    (check ":items must be strings" (rejects? #(ui/build [qt/ComboBox {:items "abc"}])))
     (check "set-items! reports change" (= [true false] [(qt/set-items! c ["x"]) (qt/set-items! c ["x"])]))
     (check "quietly blocks and restores"
            (let [before (count @fired)]
@@ -539,8 +550,8 @@ namespace cljn_qt_ui_test {
     (ui/unmount! m))
   ;; :cell outside a grid is ignored: no reorder, no error, no rebuild.
   (let [cell (atom nil)
-        box (ui/mount! nil (fn [] [:QWidget {:layout :vbox} [:QLabel {:id :a :cell @cell}] [:QLabel {:id :b}]]))
-        bare (ui/mount! nil (fn [] [:QWidget [:QLabel {:id :a :cell @cell}]]))
+        box (ui/mount! nil (fn [] [qt/Widget {:layout :vbox} [qt/Label {:id :a :cell @cell}] [qt/Label {:id :b}]]))
+        bare (ui/mount! nil (fn [] [qt/Widget [qt/Label {:id :a :cell @cell}]]))
         {:keys [a b]} (ui/ids box) bare-root (ui/root bare)]
     (reset! cell [1 0])
     (ui/render! box)
@@ -550,8 +561,8 @@ namespace cljn_qt_ui_test {
     (check "layoutless :cell keeps root" (= bare-root (ui/root bare)))
     (ui/unmount! box) (ui/unmount! bare))
   (let [title (atom "one")
-        view (fn [] [:QWidget {:window-title @title}
-                     [:QWidget {:id :branch} [:QLabel {:id :leaf :text "initial"}]]])
+        view (fn [] [qt/Widget {:window-title @title}
+                     [qt/Widget {:id :branch} [qt/Label {:id :leaf :text "initial"}]]])
         m (ui/mount! nil view) first-tree @(:tree m) ids (ui/ids m)]
     (qt/set! (:leaf ids) :text "local")
     (ui/render! m)
@@ -562,9 +573,9 @@ namespace cljn_qt_ui_test {
     (check "pruned descendant ids retained" (= ids (ui/ids m)))
     (check "pruned local state retained" (= "local" (qt/get (:leaf ids) :text)))
     (ui/unmount! m))
-  (let [initial [:QWidget {:layout :vbox} [:QLabel {:id :l :text "old"}]]
+  (let [initial [qt/Widget {:layout :vbox} [qt/Label {:id :l :text "old"}]]
         tree (atom initial) m (ui/mount! nil #(deref tree)) old (ui/root m)]
-    (reset! tree [:QWidget {:layout :vbox} [:QLabel {:id :l :text "changed"}] [:QLabel {:key :new}] [:NoSuchClass]])
+    (reset! tree [qt/Widget {:layout :vbox} [qt/Label {:id :l :text "changed"}] [qt/Label {:key :new}] [qt/Label {:textt "x"}]])
     (check "partial render rejected" (rejects? #(ui/render! m)))
     (reset! tree initial)
     (ui/render! m)
@@ -609,16 +620,16 @@ namespace cljn_qt_ui_test {
     m))
 
 (defn- after-render-tests []
-  (check ":after-render must be callable" (rejects? #(ui/mount! nil (fn [] [:QLabel]) {:after-render 1})))
+  (check ":after-render must be callable" (rejects? #(ui/mount! nil (fn [] [qt/Label]) {:after-render 1})))
   ;; Every committed render, after ids are published, with what happened.
-  (let [s (atom {:text "a" :class :QLabel}) seen (atom [])
+  (let [s (atom {:text "a" :class qt/Label}) seen (atom [])
         m (ui/mount! nil (fn [] (let [{:keys [text class]} @s] [class {:id :l :text text}]))
                      {:after-render (fn [m info]
                                       (swap! seen conj [info (qt/get (:l (ui/ids m)) :text)
                                                         (= (ui/root m) (:l (ui/ids m)))]))})]
     (ui/render! m)
     (swap! s assoc :text "b") (ui/render! m)
-    (swap! s assoc :class :QPushButton) (ui/render! m)
+    (swap! s assoc :class qt/PushButton) (ui/render! m)
     (check "after-render sees each commit"
            (= [[{:initial? true :replaced? false :changed? true} "a" true]
                [{:initial? false :replaced? false :changed? false} "a" true]
@@ -635,7 +646,7 @@ namespace cljn_qt_ui_test {
   ;; (qt/destroy! inside a running loop deletes later; until then the mount
   ;; and its widgets are live, so the callback still runs.)
   (let [kill? (atom false) seen (atom 0) holder (atom nil)
-        m (ui/mount! nil (fn [] [:QSlider {:value (if @kill? 5 0)
+        m (ui/mount! nil (fn [] [qt/Slider {:value (if @kill? 5 0)
                                            :on {:value-changed (fn [_] (ui/unmount! @holder))}}])
                      {:after-render (fn [_ _] (swap! seen inc))})]
     (reset! holder m)
@@ -644,7 +655,7 @@ namespace cljn_qt_ui_test {
     (check "no after-render once a write ended the mount" (and (nil? (ui/root m)) (= 1 @seen))))
   ;; State changed in the callback queues one render; render! inside throws.
   (let [s (atom 0) calls (atom 0) inner (atom nil)
-        m (ui/mount! nil (fn [] [:QLabel {:text (str @s)}])
+        m (ui/mount! nil (fn [] [qt/Label {:text (str @s)}])
                      {:watch [s]
                       :after-render (fn [m _]
                                       (swap! calls inc)
@@ -659,7 +670,7 @@ namespace cljn_qt_ui_test {
     (ui/unmount! m))
   ;; A throwing callback is reported; the commit stands.
   (let [reporter @qt/on-error errors (atom []) s (atom "x")
-        m (ui/mount! nil (fn [] [:QLabel {:text @s}])
+        m (ui/mount! nil (fn [] [qt/Label {:text @s}])
                      {:after-render (fn [_ {:keys [initial?]}] (when-not initial? (throw (ex-info "after" {}))))})]
     (reset! qt/on-error (fn [_ ctx] (swap! errors conj (:phase ctx))))
     (reset! s "y")
@@ -678,7 +689,7 @@ namespace cljn_qt_ui_test {
   (doseq [[label fail!] [["std::exception" #(cpp/cljn_qt_ui_test.native_fail %)]
                          ["error_ref" #(cpp/cljn_qt_ui_test.runtime_fail %)]]]
     (let [reporter @qt/on-error errors (atom []) s (atom "x")
-          m (ui/mount! nil (fn [] [:QLabel {:text @s}])
+          m (ui/mount! nil (fn [] [qt/Label {:text @s}])
                        {:watch [s]
                         :after-render (fn [_ {:keys [initial?]}] (when-not initial? (fail! nil)))})]
       (reset! qt/on-error (fn [_ ctx] (swap! errors conj (select-keys ctx [:phase :kind]))))
@@ -696,7 +707,7 @@ namespace cljn_qt_ui_test {
       (ui/unmount! m)))
   ;; A watched view that throws a C++ exception is reported as :render.
   (let [reporter @qt/on-error errors (atom []) s (atom "x")
-        m (ui/mount! nil (fn [] [:QLabel {:text (if (= "boom" @s) (cpp/cljn_qt_ui_test.native_fail nil) @s)}])
+        m (ui/mount! nil (fn [] [qt/Label {:text (if (= "boom" @s) (cpp/cljn_qt_ui_test.native_fail nil) @s)}])
                      {:watch [s]})]
     (reset! qt/on-error (fn [_ ctx] (swap! errors conj (:phase ctx))))
     (reset! s "boom")
@@ -708,9 +719,9 @@ namespace cljn_qt_ui_test {
 
 (defn- quiet-tests []
   (check "quiet must be a set of property keywords"
-         (every? (fn [q] (rejects? #(ui/build [:QSlider {:quiet q}]))) [true [:value] #{1}]))
+         (every? (fn [q] (rejects? #(ui/build [qt/Slider {:quiet q}]))) [true [:value] #{1}]))
   (let [seen (atom []) external (atom [])
-        slider (fn [v quiet] [:QSlider {:value v :quiet quiet
+        slider (fn [v quiet] [qt/Slider {:value v :quiet quiet
                                         :on {:value-changed #(swap! seen conj [v %])}}])
         node (atom (slider 1 #{}))
         m (ui/mount! nil #(deref node)) id (ui/root m)]
@@ -724,22 +735,22 @@ namespace cljn_qt_ui_test {
     (qt/set! id :value 4)
     (t/drag! id 5)
     (check "imperative and user input still signal" (= [[2 2] [3 4] [3 5]] @seen))
-    (reset! node [:QSlider {:value 6}])
+    (reset! node [qt/Slider {:value 6}])
     (ui/render! m)
     (check "removed handler misses write, external handler survives"
            (and (= 3 (count @seen)) (= [2 4 5 6] @external)))
     (ui/unmount! m))
   (let [seen (atom []) props (atom {:minimum 0 :value 2})
-        m (ui/mount! nil (fn [] [:QSpinBox (assoc @props :quiet #{:value}
+        m (ui/mount! nil (fn [] [qt/SpinBox (assoc @props :quiet #{:value}
                                                   :on {:value-changed #(swap! seen conj %)})]))]
     (reset! props {:minimum 5 :value 7})
     (ui/render! m)
     (check "mixed writes keep key order and only silence value" (and (= [5] @seen) (= 7 (qt/get (ui/root m) :value))))
     (ui/unmount! m))
   (let [seen (atom []) index (atom 0)
-        m (ui/mount! nil (fn [] [:QTabWidget {:current-index @index :quiet #{:current-index}
+        m (ui/mount! nil (fn [] [qt/TabWidget {:current-index @index :quiet #{:current-index}
                                               :on {:current-changed #(swap! seen conj %)}}
-                                 [:QWidget] [:QWidget]]))]
+                                 [qt/Widget] [qt/Widget]]))]
     (reset! index 1)
     (ui/render! m)
     (check "deferred page index write respects quiet" (and (= 1 (qt/get (ui/root m) :current-index)) (empty? @seen)))
@@ -747,14 +758,14 @@ namespace cljn_qt_ui_test {
 
 (defn- handler-tests [next]
   (let [n (atom 0) seen (atom [])
-        m (ui/mount! nil (fn [] [:QPushButton {:text "x" :on {:clicked (let [k @n] (fn [] (swap! seen conj k)))}}]))
+        m (ui/mount! nil (fn [] [qt/PushButton {:text "x" :on {:clicked (let [k @n] (fn [] (swap! seen conj k)))}}]))
         btn (ui/root m)]
     (dotimes [_ 3] (swap! n inc) (ui/render! m))
     (t/click! btn)
     (check "handler swapped, not stacked" (= [3] @seen))
     (ui/unmount! m)
     (let [checked (atom [])
-          c (ui/mount! nil (fn [] [:QCheckBox {:on {"clicked(bool)" #(swap! checked conj %)}}]))]
+          c (ui/mount! nil (fn [] [qt/CheckBox {:on {"clicked(bool)" #(swap! checked conj %)}}]))]
       (t/click! (ui/root c))
       (check "signature handler gets its argument" (= [true] @checked))
       (ui/unmount! c))
@@ -764,7 +775,7 @@ namespace cljn_qt_ui_test {
   ;; The view writes typed text back; an equal write must leave the cursor
   ;; and undo history alone.
   (let [s (atom "abc")
-        m (ui/mount! nil (fn [] [:QLineEdit {:text @s :on {:text-edited #(reset! s %)}}]) {:watch [s]})
+        m (ui/mount! nil (fn [] [qt/LineEdit {:text @s :on {:text-edited #(reset! s %)}}]) {:watch [s]})
         e (ui/root m)]
     (type-at! e 1 "X")
     (qt/later! 20
@@ -778,7 +789,7 @@ namespace cljn_qt_ui_test {
 (defn- selector-tests []
   (let [state (atom {:layout {:size 1} :note 0})
         grid (atom 0)
-        view (fn [] [:QLabel {:text (str (:note @state))}])
+        view (fn [] [qt/Label {:text (str (:note @state))}])
         opts {:watch [[state :layout] [state #(get-in % [:pattern :id])] grid]}
         m (ui/mount! nil view opts)
         renders (fn [] (t/settle!) (:renders (ui/stats m)))]
@@ -808,27 +819,27 @@ namespace cljn_qt_ui_test {
   ;; A change between the view's first read and watch installation is caught
   ;; up with one render; an unchanged start renders once.
   (let [s (atom "before")
-        m (ui/mount! nil (fn [] [:QLabel {:text @s :on-create (fn [_] (reset! s "after"))}])
+        m (ui/mount! nil (fn [] [qt/Label {:text @s :on-create (fn [_] (reset! s "after"))}])
                      {:watch [s]})]
     (t/settle!)
     (check "change during initial mount rendered" (= "after" (qt/get (ui/root m) :text)))
     (check "catch-up is one render" (= 2 (:renders (ui/stats m))))
     (ui/unmount! m))
   (let [s (atom {:shown 1 :other 1})
-        m (ui/mount! nil (fn [] [:QLabel {:text (str (:shown @s))
+        m (ui/mount! nil (fn [] [qt/Label {:text (str (:shown @s))
                                           :on-create (fn [_] (swap! s update :other inc))}])
                      {:watch [[s :shown]]})]
     (t/settle!)
     (check "unselected initial change skips catch-up" (= 1 (:renders (ui/stats m))))
     (ui/unmount! m))
-  (let [s (atom 0) m (ui/mount! nil (fn [] [:QLabel {:text (str @s)}]) {:watch [s]})]
+  (let [s (atom 0) m (ui/mount! nil (fn [] [qt/Label {:text (str @s)}]) {:watch [s]})]
     (t/settle!)
     (check "unchanged initial mount renders once" (= 1 (:renders (ui/stats m))))
     (ui/unmount! m))
   ;; A worker write that lands after the view read but before the watches
   ;; exist. Waiting for the worker inside :on-create pins it in that window.
   (let [s (atom "before")
-        m (ui/mount! nil (fn [] [:QLabel {:text @s :on-create (fn [_] @(future (reset! s "worker")))}])
+        m (ui/mount! nil (fn [] [qt/Label {:text @s :on-create (fn [_] @(future (reset! s "worker")))}])
                      {:watch [s]})]
     (t/settle!)
     (check "worker change during initial mount rendered" (= "worker" (qt/get (ui/root m) :text)))
@@ -839,7 +850,7 @@ namespace cljn_qt_ui_test {
   (dotimes [_ 20]
     (let [s (atom 0)
           writer (future (dotimes [i 200] (reset! s (inc i))))
-          m (ui/mount! nil (fn [] [:QLabel {:text (str @s)}]) {:watch [s]})]
+          m (ui/mount! nil (fn [] [qt/Label {:text (str @s)}]) {:watch [s]})]
       @writer
       (t/settle!)
       (t/settle!)
@@ -872,8 +883,8 @@ namespace cljn_qt_ui_test {
 (defn- flow-tests [next]
   (let [order (atom [:a :b :c])
         weights (atom {:a 1 :b 2})
-        m (ui/mount! nil (fn [] [:QWidget {:layout [:flow {:margins 0 :spacing 0}]}
-                                  (for [k @order] [:QLabel {:key k :id k :text (name k)
+        m (ui/mount! nil (fn [] [qt/Widget {:layout [:flow {:margins 0 :spacing 0}]}
+                                  (for [k @order] [qt/Label {:key k :id k :text (name k)
                                                             :minimum-width 100 :stretch (get @weights k 0)}])]))
         root (ui/root m)
         ids (ui/ids m)]
@@ -888,10 +899,10 @@ namespace cljn_qt_ui_test {
     (check "flow updates stretch after reorder" (= [145 145 100] (mapv #(:width (qt/get (ids %) :size)) @order)))
     (check "flow reconciles keyed order" (= [0 1 2] (mapv #(ui/child-index root (ids %)) [:c :a :b])))
     (ui/unmount! m))
-  (let [{:keys [ids]} (ui/build [:QWidget {:layout [:flow {:spacing 0 :margins 0}] :id :root}
-                                 [:QLabel {:text "aaaa" :minimum-width 100 :maximum-width 100 :id :a}]
-                                 [:QLabel {:text "bbbb" :minimum-width 100 :maximum-width 100 :id :b}]
-                                 [:QLabel {:text "cccc" :minimum-width 100 :maximum-width 100 :id :c}]])
+  (let [{:keys [ids]} (ui/build [qt/Widget {:layout [:flow {:spacing 0 :margins 0}] :id :root}
+                                 [qt/Label {:text "aaaa" :minimum-width 100 :maximum-width 100 :id :a}]
+                                 [qt/Label {:text "bbbb" :minimum-width 100 :maximum-width 100 :id :b}]
+                                 [qt/Label {:text "cccc" :minimum-width 100 :maximum-width 100 :id :c}]])
         {:keys [root a b c]} ids]
     (qt/show! root)
     (n/with [w QWidget root]
@@ -918,7 +929,7 @@ namespace cljn_qt_ui_test {
     (fn []
       (build-tests
         (fn []
-          (reset! survivor (qt/make :QWidget {}))
+          (reset! survivor (qt/Widget {}))
           (qt/show! @survivor)
           (shared-construction-tests)
           (container-tests)

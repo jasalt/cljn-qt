@@ -33,7 +33,7 @@
   (model/text table row col))
 
 (defn open-with! [edit]
-  (let [win (qt/make :QWidget {:layout :vbox :window-title "Cells"})
+  (let [win (qt/Widget {:layout :vbox :window-title "Cells"})
         table (n/make QTableWidget (cpp/cast cpp/int cells/rows) (cpp/cast cpp/int cells/columns) win)
         sheet (atom (cells/load-cells cells/empty-sheet cells/example))
         editing (atom nil)

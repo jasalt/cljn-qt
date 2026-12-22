@@ -15,13 +15,13 @@
   ([submit]
    (let [state (atom flight/initial)
          {:keys [root ids]} (ui/build
-           [:QWidget {:layout :vbox :window-title "Book Flight"}
-            [:QComboBox {:id :kind :object-name "kind" :items (mapv (fn [k] {:text (flight/kind-labels k) :value k}) flight/kinds)
+           [qt/Widget {:layout :vbox :window-title "Book Flight"}
+            [qt/ComboBox {:id :kind :object-name "kind" :items (mapv (fn [k] {:text (flight/kind-labels k) :value k}) flight/kinds)
                          :current-value (:kind @state)}]
-            [:QLineEdit {:id :start :object-name "start" :text (:start @state)}]
-            [:QLineEdit {:id :return :object-name "return" :text (:return @state)}]
-            [:QPushButton {:id :book :object-name "book" :text "Book"}]
-            [:QLabel {:id :message :object-name "message"}]])
+            [qt/LineEdit {:id :start :object-name "start" :text (:start @state)}]
+            [qt/LineEdit {:id :return :object-name "return" :text (:return @state)}]
+            [qt/PushButton {:id :book :object-name "book" :text "Book"}]
+            [qt/Label {:id :message :object-name "message"}]])
          bindings [[:start-valid? :start :style-sheet style]
                    [:return-valid? :return :style-sheet style]
                    [:return-enabled? :return :enabled identity]

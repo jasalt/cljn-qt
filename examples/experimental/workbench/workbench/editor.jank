@@ -71,80 +71,80 @@
                                                        :marks (d/landmarks (:trace s))}]
                              (reset! cache [k v]) v))))
         {:keys [root ids]} (ui/build
-          [:QWidget {:layout :hbox :window-title "Gesture rule workbench"}
+          [qt/Widget {:layout :hbox :window-title "Gesture rule workbench"}
            ;; Left: canvases and every per-event view, sharing one x axis.
-           [:QWidget {:layout [:vbox {:margins 0}] :stretch 3}
-            [:QWidget {:layout [:hbox {:margins 0}]}
-             [:QWidget {:id :before :layout [:vbox {:margins 0}]} [:QLabel {:text "Saved"}]]
-             [:QWidget {:id :after :layout [:vbox {:margins 0}]} [:QLabel {:text "Draft (input)"}]]]
-            [:QWidget {:id :landscape-box :layout [:hbox {:margins 0}] :visible false}
-             [:QLabel {:id :landscape-labels :alignment #{:align-right :align-top} :minimum-width 84 :maximum-width 84}]]
-            [:QWidget {:id :lanes-box :layout [:hbox {:margins 0}] :visible false}
-             [:QLabel {:text "Input\nTransition\nQt events\nSignals\nWrites\nRenders" :alignment #{:align-right :align-top} :minimum-width 84 :maximum-width 84}]]
-            [:QWidget {:id :machine-box :layout [:hbox {:margins 0}] :visible false
+           [qt/Widget {:layout [:vbox {:margins 0}] :stretch 3}
+            [qt/Widget {:layout [:hbox {:margins 0}]}
+             [qt/Widget {:id :before :layout [:vbox {:margins 0}]} [qt/Label {:text "Saved"}]]
+             [qt/Widget {:id :after :layout [:vbox {:margins 0}]} [qt/Label {:text "Draft (input)"}]]]
+            [qt/Widget {:id :landscape-box :layout [:hbox {:margins 0}] :visible false}
+             [qt/Label {:id :landscape-labels :alignment #{:align-right :align-top} :minimum-width 84 :maximum-width 84}]]
+            [qt/Widget {:id :lanes-box :layout [:hbox {:margins 0}] :visible false}
+             [qt/Label {:text "Input\nTransition\nQt events\nSignals\nWrites\nRenders" :alignment #{:align-right :align-top} :minimum-width 84 :maximum-width 84}]]
+            [qt/Widget {:id :machine-box :layout [:hbox {:margins 0}] :visible false
                        :tool-tip "Idle → Over a circle → Dragging. Grey: Saved, blue: Draft, arrow: last Draft transition"}
-             [:QLabel {:text "State" :alignment #{:align-right :align-v-center} :minimum-width 84 :maximum-width 84}]]
-            [:QWidget {:layout [:hbox {:margins 0}]}
-             [:QLabel {:text "Events" :alignment #{:align-right :align-top} :minimum-width 84 :maximum-width 84}]
-             [:QWidget {:layout [:vbox {:margins 0}] :stretch 1}
-              [:QWidget {:id :strip-box :layout [:vbox {:margins 0}]}]
-              [:QSlider {:id :position :orientation :horizontal :minimum 0 :maximum 0
+             [qt/Label {:text "State" :alignment #{:align-right :align-v-center} :minimum-width 84 :maximum-width 84}]]
+            [qt/Widget {:layout [:hbox {:margins 0}]}
+             [qt/Label {:text "Events" :alignment #{:align-right :align-top} :minimum-width 84 :maximum-width 84}]
+             [qt/Widget {:layout [:vbox {:margins 0}] :stretch 1}
+              [qt/Widget {:id :strip-box :layout [:vbox {:margins 0}]}]
+              [qt/Slider {:id :position :orientation :horizontal :minimum 0 :maximum 0
                          :accessible-name "Event position"}]]]
-            [:QWidget {:layout [:hbox {:margins 0}]}
-             [:QPushButton {:id :prev :text "Previous"}] [:QPushButton {:id :next :text "Next"}]
-             [:QPushButton {:id :end :text "Live"}]
-             [:QPushButton {:id :prev-div :text "Previous divergence"}]
-             [:QPushButton {:id :next-div :text "Next divergence"}]
-             [:QPushButton {:id :save :text "Save…" :tool-tip "Save all branches and rules as an EDN replay capsule"}]
-             [:QPushButton {:id :load :text "Load…"}]]]
+            [qt/Widget {:layout [:hbox {:margins 0}]}
+             [qt/PushButton {:id :prev :text "Previous"}] [qt/PushButton {:id :next :text "Next"}]
+             [qt/PushButton {:id :end :text "Live"}]
+             [qt/PushButton {:id :prev-div :text "Previous divergence"}]
+             [qt/PushButton {:id :next-div :text "Next divergence"}]
+             [qt/PushButton {:id :save :text "Save…" :tool-tip "Save all branches and rules as an EDN replay capsule"}]
+             [qt/PushButton {:id :load :text "Load…"}]]]
            ;; Right: rule controls and details for the current event.
-           [:QWidget {:layout [:vbox {:margins 0}] :stretch 2 :minimum-size {:width 380 :height 0} :maximum-size {:width 560 :height 16777215}}
-            [:QLabel {:word-wrap true :text "In Draft: click the circle to grab, move, click to drop. Change snap while grabbed. Escape cancels."}]
-            [:QLabel {:id :saved}]
-            [:QWidget {:layout [:hbox {:margins 0}]}
-             [:QLabel {:text "Draft snap x:"}]
-             [:QSpinBox {:id :sx :minimum 1 :maximum 64 :value 1 :suffix " px" :accessible-name "Draft snap x"}]
-             [:QLabel {:text "y:"}]
-             [:QSpinBox {:id :sy :minimum 1 :maximum 64 :value 1 :suffix " px" :accessible-name "Draft snap y"}]]
-            [:QWidget {:layout [:hbox {:margins 0}]}
-             [:QPushButton {:id :accept :text "Accept draft"}]
-             [:QCheckBox {:id :overlay :text "Overlay" :tool-tip "One canvas: Draft solid, changed Saved circles as dashed grey ghosts"}]]
-            [:QWidget {:layout [:hbox {:margins 0}]}
-             [:QCheckBox {:id :goal-mode :text "Goal mode"
+           [qt/Widget {:layout [:vbox {:margins 0}] :stretch 2 :minimum-size {:width 380 :height 0} :maximum-size {:width 560 :height 16777215}}
+            [qt/Label {:word-wrap true :text "In Draft: click the circle to grab, move, click to drop. Change snap while grabbed. Escape cancels."}]
+            [qt/Label {:id :saved}]
+            [qt/Widget {:layout [:hbox {:margins 0}]}
+             [qt/Label {:text "Draft snap x:"}]
+             [qt/SpinBox {:id :sx :minimum 1 :maximum 64 :value 1 :suffix " px" :accessible-name "Draft snap x"}]
+             [qt/Label {:text "y:"}]
+             [qt/SpinBox {:id :sy :minimum 1 :maximum 64 :value 1 :suffix " px" :accessible-name "Draft snap y"}]]
+            [qt/Widget {:layout [:hbox {:margins 0}]}
+             [qt/PushButton {:id :accept :text "Accept draft"}]
+             [qt/CheckBox {:id :overlay :text "Overlay" :tool-tip "One canvas: Draft solid, changed Saved circles as dashed grey ghosts"}]]
+            [qt/Widget {:layout [:hbox {:margins 0}]}
+             [qt/CheckBox {:id :goal-mode :text "Goal mode"
                           :tool-tip "Click Draft to say where the nearest circle should be at this event. Records no input."}]
-             [:QCheckBox {:id :lock-x :text "Lock x"}] [:QCheckBox {:id :lock-y :text "Lock y"}]]
-            [:QComboBox {:id :candidates :accessible-name "Candidate rules"}]
-            [:QWidget {:layout [:hbox {:margins 0}]}
-             [:QPushButton {:id :use :text "Use candidate" :enabled false}]
-             [:QPushButton {:id :clear-goal :text "Clear goal" :enabled false}]]
-            [:QLabel {:id :goal-status :word-wrap true}]
-            [:QWidget {:layout [:hbox {:margins 0}]} [:QLabel {:text "History branch:"}]
-             [:QComboBox {:id :branch :accessible-name "History branch" :stretch 1}]]
-            [:QWidget {:layout [:hbox {:margins 0}]}
-             [:QCheckBox {:id :show-landscape :text "Rule landscape"}]
-             [:QPushButton {:id :pin :text "Pin Draft rule" :checkable true :visible false}]]
-            [:QLabel {:id :status :word-wrap true}]
-            [:QLabel {:id :delta :word-wrap true :accessible-name "Difference at this event"}]
-            [:QWidget {:layout [:hbox {:margins 0}]}
-             [:QLabel {:text "Shrink keeping:"}]
-             [:QComboBox {:id :shrink-kind :accessible-name "Shrink predicate" :stretch 1}]]
-            [:QWidget {:layout [:hbox {:margins 0}]}
-             [:QPushButton {:id :shrink :text "Shrink"}]
-             [:QPushButton {:id :shrink-save :text "Save as branch" :enabled false}]]
-            [:QLabel {:id :shrink-preview :word-wrap true :text-format :rich-text :visible false}]
-            [:QCheckBox {:id :show-lanes :text "Native lanes"
+             [qt/CheckBox {:id :lock-x :text "Lock x"}] [qt/CheckBox {:id :lock-y :text "Lock y"}]]
+            [qt/ComboBox {:id :candidates :accessible-name "Candidate rules"}]
+            [qt/Widget {:layout [:hbox {:margins 0}]}
+             [qt/PushButton {:id :use :text "Use candidate" :enabled false}]
+             [qt/PushButton {:id :clear-goal :text "Clear goal" :enabled false}]]
+            [qt/Label {:id :goal-status :word-wrap true}]
+            [qt/Widget {:layout [:hbox {:margins 0}]} [qt/Label {:text "History branch:"}]
+             [qt/ComboBox {:id :branch :accessible-name "History branch" :stretch 1}]]
+            [qt/Widget {:layout [:hbox {:margins 0}]}
+             [qt/CheckBox {:id :show-landscape :text "Rule landscape"}]
+             [qt/PushButton {:id :pin :text "Pin Draft rule" :checkable true :visible false}]]
+            [qt/Label {:id :status :word-wrap true}]
+            [qt/Label {:id :delta :word-wrap true :accessible-name "Difference at this event"}]
+            [qt/Widget {:layout [:hbox {:margins 0}]}
+             [qt/Label {:text "Shrink keeping:"}]
+             [qt/ComboBox {:id :shrink-kind :accessible-name "Shrink predicate" :stretch 1}]]
+            [qt/Widget {:layout [:hbox {:margins 0}]}
+             [qt/PushButton {:id :shrink :text "Shrink"}]
+             [qt/PushButton {:id :shrink-save :text "Save as branch" :enabled false}]]
+            [qt/Label {:id :shrink-preview :word-wrap true :text-format :rich-text :visible false}]
+            [qt/CheckBox {:id :show-lanes :text "Native lanes"
                          :tool-tip "Record Qt events, signals, property writes and renders per input event (qt/observe!) while checked"}]
-            [:QLabel {:id :lanes-text :visible false :word-wrap true :text-format :rich-text}]
-            [:QCheckBox {:id :show-machine :text "Interaction state"}]
-            [:QWidget {:layout [:hbox {:margins 0}]}
-             [:QPushButton {:id :insert-release :text "Insert release here" :visible false
+            [qt/Label {:id :lanes-text :visible false :word-wrap true :text-format :rich-text}]
+            [qt/CheckBox {:id :show-machine :text "Interaction state"}]
+            [qt/Widget {:layout [:hbox {:margins 0}]}
+             [qt/PushButton {:id :insert-release :text "Insert release here" :visible false
                             :tool-tip "New branch: a release after this event, then the rest of the trace"}]
-             [:QPushButton {:id :insert-cancel :text "Insert cancel here" :visible false}]]
-            [:QLabel {:id :machine-text :visible false :word-wrap true}]
-            [:QCheckBox {:id :show-why :text "Why?" :tool-tip "Explain the selected (or first changed) circle at this event"}]
-            [:QLabel {:id :why :visible false :word-wrap true :accessible-name "Explanation"
+             [qt/PushButton {:id :insert-cancel :text "Insert cancel here" :visible false}]]
+            [qt/Label {:id :machine-text :visible false :word-wrap true}]
+            [qt/CheckBox {:id :show-why :text "Why?" :tool-tip "Explain the selected (or first changed) circle at this event"}]
+            [qt/Label {:id :why :visible false :word-wrap true :accessible-name "Explanation"
                       :text-interaction-flags #{:text-selectable-by-mouse}}]
-            [:QWidget {:stretch 1}]]])
+            [qt/Widget {:stretch 1}]]])
         overlay? (atom false)
         ;; {:goal g :key [trace before locked] :groups [...]}
         goal-state (atom nil)

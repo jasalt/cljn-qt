@@ -13,9 +13,9 @@
         bind (fn [id] (fn [] (swap! seen conj [id @revision])))
         handlers (mapv bind ids)
         view (fn []
-               [:QWidget {:layout :vbox :window-title (if changing? (str @revision) "same")}
+               [qt/Widget {:layout :vbox :window-title (if changing? (str @revision) "same")}
                 (for [id ids]
-                  [:QPushButton {:key id :id (keyword (str "b" id)) :text (str id)
+                  [qt/PushButton {:key id :id (keyword (str "b" id)) :text (str id)
                                  :on {:clicked (if stable? (handlers id) (bind id))}}])])
         m (ui/mount! nil view)
         button (:b42 (ui/ids m))
@@ -35,7 +35,7 @@
 
 (defn- initial! []
   (let [s (atom "before")
-        m (ui/mount! nil (fn [] [:QLabel {:text @s :on-create (fn [_] (reset! s "after"))}])
+        m (ui/mount! nil (fn [] [qt/Label {:text @s :on-create (fn [_] (reset! s "after"))}])
                      {:watch [s]})]
     (t/settle!)
     (t/settle!)
@@ -46,7 +46,7 @@
 
 (defn- pending! []
   (let [s (atom "a")
-        m (ui/mount! nil (fn [] [:QLabel {:text @s}]) {:watch [s]})]
+        m (ui/mount! nil (fn [] [qt/Label {:text @s}]) {:watch [s]})]
     (reset! s "b")
     (reset! s "c")
     (ui/render! m)

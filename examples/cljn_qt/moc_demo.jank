@@ -45,9 +45,9 @@ inline void destroy() { delete counter; counter = nullptr; }
 (defn close! [] (qt/gui #(cpp/jqt_moc_demo.destroy)))
 
 (defn ui []
-  (let [w (qt/make :QWidget {:layout :vbox :window-title "moc from ClojureNative"})
-        l (qt/make :QLabel {:text "Native signal: 0" :object-name "value"} w)
-        b (qt/make :QPushButton {:text "Emit custom signal"} w)]
+  (let [w (qt/Widget {:layout :vbox :window-title "moc from ClojureNative"})
+        l (qt/Label {:text "Native signal: 0" :object-name "value"} w)
+        b (qt/PushButton {:text "Emit custom signal"} w)]
     (reset! label l)
     (qt/on! b :clicked #'advance!)
     (qt/show! w)

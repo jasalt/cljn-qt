@@ -99,18 +99,18 @@
 
 (defn- panel [v title]
   (let [k #(keyword (str (name v) "-" %))]
-    [:QWidget {:layout :vbox}
-     [:QLabel {:text title}]
-     [:QListView {:id (k "list") :object-name (str (name v) "-list")}]
-     [:QLineEdit {:id (k "name") :object-name (str (name v) "-name") :placeholder-text "Task name"}]
-     [:QWidget {:layout [:grid {:margins 0}]}
-      [:QPushButton {:id (k "add") :object-name (str (name v) "-add") :text "Add" :cell [0 0]}]
-      [:QPushButton {:id (k "rename") :object-name (str (name v) "-rename") :text "Rename" :cell [0 1]}]
-      [:QPushButton {:id (k "toggle-done") :object-name (str (name v) "-toggle-done") :text "Done/undone" :cell [0 2]}]
-      [:QPushButton {:id (k "postpone") :object-name (str (name v) "-postpone") :text "Postpone" :cell [1 0]}]
-      [:QPushButton {:id (k "delete") :object-name (str (name v) "-delete") :text "Delete" :cell [1 1]}]
-      [:QPushButton {:id (k "discard") :object-name (str (name v) "-discard") :text "Discard" :cell [1 2]}]]
-     [:QLabel {:id (k "pending") :object-name (str (name v) "-pending")}]]))
+    [qt/Widget {:layout :vbox}
+     [qt/Label {:text title}]
+     [qt/ListView {:id (k "list") :object-name (str (name v) "-list")}]
+     [qt/LineEdit {:id (k "name") :object-name (str (name v) "-name") :placeholder-text "Task name"}]
+     [qt/Widget {:layout [:grid {:margins 0}]}
+      [qt/PushButton {:id (k "add") :object-name (str (name v) "-add") :text "Add" :cell [0 0]}]
+      [qt/PushButton {:id (k "rename") :object-name (str (name v) "-rename") :text "Rename" :cell [0 1]}]
+      [qt/PushButton {:id (k "toggle-done") :object-name (str (name v) "-toggle-done") :text "Done/undone" :cell [0 2]}]
+      [qt/PushButton {:id (k "postpone") :object-name (str (name v) "-postpone") :text "Postpone" :cell [1 0]}]
+      [qt/PushButton {:id (k "delete") :object-name (str (name v) "-delete") :text "Delete" :cell [1 1]}]
+      [qt/PushButton {:id (k "discard") :object-name (str (name v) "-discard") :text "Discard" :cell [1 2]}]]
+     [qt/Label {:id (k "pending") :object-name (str (name v) "-pending")}]]))
 
 (defn- pending-text [w]
   (let [{:keys [inserts updates deletes]} w]
@@ -124,13 +124,13 @@
   ([state {apply-fn :apply}]
    (let [apply-batch (or apply-fn apply-batch)
          {:keys [root ids]} (ui/build
-           [:QWidget {:layout :vbox :window-title "Tasks: two views, one batch"}
-            [:QWidget {:layout [:hbox {:margins 0}]}
+           [qt/Widget {:layout :vbox :window-title "Tasks: two views, one batch"}
+            [qt/Widget {:layout [:hbox {:margins 0}]}
              (panel :ongoing "Ongoing (not done)")
              (panel :today (str "Today (due day " t/today ")"))]
-            [:QWidget {:layout [:hbox {:margins 0}]}
-             [:QPushButton {:id :apply :object-name "apply" :text "Apply batch"}]
-             [:QLabel {:id :status :object-name "status" :word-wrap true :stretch 1}]]])
+            [qt/Widget {:layout [:hbox {:margins 0}]}
+             [qt/PushButton {:id :apply :object-name "apply" :text "Apply batch"}]
+             [qt/Label {:id :status :object-name "status" :word-wrap true :stretch 1}]]])
          id-of #(ids (keyword (str (name %1) "-" %2)))
          lists (into {} (for [v t/view-names]
                           (let [rows (atom (preview @state v))

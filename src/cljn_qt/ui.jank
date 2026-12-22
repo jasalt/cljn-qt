@@ -1,9 +1,9 @@
 (ns cljn-qt.ui
   "Data-driven widget trees (docs/qt-api/ui.md).
 
-   (ui/build [:QWidget {:layout :vbox}
-              [:QLabel {:text \"Name\" :id :label}]
-              [:QLineEdit {:id :name :on {:text-changed #(prn %)}}]])
+   (ui/build [qt/Widget {:layout :vbox}
+              [qt/Label {:text \"Name\" :id :label}]
+              [qt/LineEdit {:id :name :on {:text-changed #(prn %)}}]])
    ;=> {:root 12 :ids {:label 13 :name 14}}
 
    A node is [class props & children]; props may be omitted. Children may be
@@ -38,10 +38,23 @@
                         :else (fail! "child must be a node vector, a seq of nodes or nil" {:child x})))
           xs))
 
+(defn- head-class
+  "Class keyword of a node head, which must be a constructor such as
+   qt/Label. Never calls the head."
+  [node]
+  (let [head (first node)]
+    (or (qt/constructor-class head)
+        (fail! (if (keyword? head)
+                 (str "node head " head " is a class keyword; use the constructor, e.g. [qt/"
+                      (subs (name head) 1) " props? & children]")
+                 "node head must be a constructor, e.g. [qt/Label props? & children]")
+               {:node node :head head}))))
+
 (defn- parse-node [node ids mounted?]
-  (when-not (and (vector? node) (keyword? (first node)))
-    (fail! "node must be [:Class props? & children]" {:node node}))
-  (let [[cls & more] node
+  (when-not (and (vector? node) (seq node))
+    (fail! "node must be [constructor props? & children]" {:node node}))
+  (let [cls (head-class node)
+        [_ & more] node
         [props children] (if (map? (first more)) [(first more) (rest more)] [{} more])]
     (when-let [on (:on props)]
       (when-not (and (map? on) (every? #(or (keyword? %) (string? %)) (keys on)) (every? ifn? (vals on)))
@@ -66,7 +79,7 @@
         (let [ks (map #(get-in % [:props :key]) (filter #(contains? (:props %) :key) nodes))]
           (when-not (= (count ks) (count (distinct ks)))
             (fail! "duplicate :key among siblings" {:keys (vec ks)}))))
-      (cond-> {:class cls :props props :children nodes}
+      (cond-> {:class cls :ctor (first node) :props props :children nodes}
         mounted? (assoc :source node)))))
 
 (defn parse [node] (parse-node node (atom #{}) false))
@@ -121,8 +134,8 @@
 (defn create!
   "Create one parsed node (without children) under parent (0 for none).
    Returns its id."
-  [{:keys [class props]} parent]
-  (let [id (qt/make class (dissoc props :id :key :on :on-create :quiet) parent)
+  [{:keys [ctor props]} parent]
+  (let [id (ctor (dissoc props :id :key :on :on-create :quiet) parent)
         complete (atom false)]
     (try
       ;; Under one key, so mount! re-renders replace these handlers.

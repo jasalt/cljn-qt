@@ -3,10 +3,10 @@
 
 (defn open! []
   (let [st (e/open (w/book 2000 1000 32) :pull) page (atom 0) reads (atom 0)
-        {:keys [root ids]} (ui/build [:QWidget {:layout :vbox :window-title "Grade book"}
-                                      [:QListView {:id :list :object-name "viewport"}]
-                                      [:QPushButton {:id :page :text "Next 16 students"}]
-                                      [:QPushButton {:id :edit :text "Rescore first student"}]])
+        {:keys [root ids]} (ui/build [qt/Widget {:layout :vbox :window-title "Grade book"}
+                                      [qt/ListView {:id :list :object-name "viewport"}]
+                                      [qt/PushButton {:id :page :text "Next 16 students"}]
+                                      [qt/PushButton {:id :edit :text "Rescore first student"}]])
         nodes #(vec (w/viewport (:book @st) @page 16))
         shown (atom (nodes))
         mdl (m/make {:row-count (fn [_] (count @shown))

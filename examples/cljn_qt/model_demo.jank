@@ -41,14 +41,14 @@
            (fn [xs] (vec (concat (subvec xs 0 row) (subvec xs (inc row))))))))))
 
 (defn make-ui []
-  (let [w (qt/make :QWidget {:layout :vbox :window-title "jank QAbstractListModel"})
-        view (qt/make :QListView {:alternating-row-colors true
+  (let [w (qt/Widget {:layout :vbox :window-title "jank QAbstractListModel"})
+        view (qt/ListView {:alternating-row-colors true
                                   :edit-triggers [:double-clicked :edit-key-pressed]} w)
-        controls (qt/make :QWidget {:layout :hbox} w)
-        entry (qt/make :QLineEdit {:placeholder-text "New item"} controls)
-        add (qt/make :QPushButton {:text "Add"} controls)
-        remove (qt/make :QPushButton {:text "Remove selected"} controls)
-        status (qt/make :QLabel {} w)
+        controls (qt/Widget {:layout :hbox} w)
+        entry (qt/LineEdit {:placeholder-text "New item"} controls)
+        add (qt/PushButton {:text "Add"} controls)
+        remove (qt/PushButton {:text "Remove selected"} controls)
+        status (qt/Label {} w)
         m (model/make {:row-count #'row-count :data #'data
                        :set-data #'set-data :flags #'flags
                        :roles {256 "priority"}} w)]

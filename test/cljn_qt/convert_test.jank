@@ -75,10 +75,10 @@ inline jank::runtime::object_ref type_name(long long id, char const *p) {
 
 (defn- run-tests [passed]
   (interop-tests)
-  (let [w (qt/make :QWidget {:layout :vbox})
-        f (qt/make :QFrame {} w)]
+  (let [w (qt/Widget {:layout :vbox})
+        f (qt/Frame {} w)]
     ;; A 64-bit index must not wrap to row zero on Windows.
-    (let [combo (qt/make :QComboBox {:items ["first"]} w)]
+    (let [combo (qt/ComboBox {:items ["first"]} w)]
       (assert (= "first" (qt/item-data combo 0 :display-role)))
       (assert (nil? (qt/item-data combo 4294967296 :display-role))))
     ;; The reflective API uses the same shapes.

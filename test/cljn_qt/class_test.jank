@@ -86,7 +86,7 @@
   (let [passed (atom false)]
     (qt/run!
       (fn []
-        (let [w (qt/make :QWidget {})
+        (let [w (qt/Widget {})
               panel (SpecPanel {} w)
               counter (SpecCounter {} w)
               plain (SpecPlain {} w)

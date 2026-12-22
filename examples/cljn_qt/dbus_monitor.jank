@@ -80,16 +80,16 @@ public Q_SLOTS:
     (fn []
       (if (and @controls (qt/alive? (:window @controls)))
         (do (qt/show! (:window @controls)) (:window @controls))
-        (let [w (qt/make :QWidget {:layout :vbox :window-title "D-Bus Signal Workbench"
+        (let [w (qt/Widget {:layout :vbox :window-title "D-Bus Signal Workbench"
                                   :size {:width 1000 :height 650}})
-              row (qt/make :QWidget {:layout :hbox} w)
-              search (qt/make :QLineEdit {:object-name "filter" :placeholder-text "Filter signals..."
+              row (qt/Widget {:layout :hbox} w)
+              search (qt/LineEdit {:object-name "filter" :placeholder-text "Filter signals..."
                                          :text @query} row)
-              pause (qt/make :QCheckBox {:text "Pause" :checked @paused?} row)
-              clear (qt/make :QPushButton {:text "Clear"} row)
-              ping (qt/make :QPushButton {:text "Send demo signal"} row)
-              output (qt/make :QPlainTextEdit {:object-name "signals" :read-only true} w)
-              status (qt/make :QLabel {:object-name "status"} w)]
+              pause (qt/CheckBox {:text "Pause" :checked @paused?} row)
+              clear (qt/PushButton {:text "Clear"} row)
+              ping (qt/PushButton {:text "Send demo signal"} row)
+              output (qt/PlainTextEdit {:object-name "signals" :read-only true} w)
+              status (qt/Label {:object-name "status"} w)]
           (reset! controls {:window w :output output :status status})
           (qt/on! search :text-changed #'filter-changed!)
           (qt/on! pause :toggled #'pause-changed!)

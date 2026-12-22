@@ -10,12 +10,12 @@
 (defn- rejects? [f] (try (f) false (catch cpp/jank.runtime.object_ref _ true)))
 
 (defn- tests []
-  (let [w (qt/make :QWidget {:layout :vbox :object-name "root"})
-        edit (qt/make :QLineEdit {:object-name "edit"} w)
-        button (qt/make :QPushButton {:text "b" :checkable true} w)
-        slider (qt/make :QSlider {:maximum 100} w)
-        combo (qt/make :QComboBox {} w)
-        canvas (qt/make :QWidget {:minimum-size {:width 50 :height 50} :mouse-tracking true} w)
+  (let [w (qt/Widget {:layout :vbox :object-name "root"})
+        edit (qt/LineEdit {:object-name "edit"} w)
+        button (qt/PushButton {:text "b" :checkable true} w)
+        slider (qt/Slider {:maximum 100} w)
+        combo (qt/ComboBox {} w)
+        canvas (qt/Widget {:minimum-size {:width 50 :height 50} :mouse-tracking true} w)
         log (atom [])
         record #(swap! log conj %)]
     (qt/on! edit :text-edited #(record [:edited %]))
@@ -102,7 +102,7 @@
     (t/leave! canvas)
     (check "leave!" [{:type :leave}] @log)
 
-    (let [swatch (qt/make :QWidget {:style-sheet "background: #102030" :minimum-size {:width 40 :height 30} :maximum-size {:width 40 :height 30}} w)]
+    (let [swatch (qt/Widget {:style-sheet "background: #102030" :minimum-size {:width 40 :height 30} :maximum-size {:width 40 :height 30}} w)]
       (check "pixel" "#102030" (t/pixel swatch 39 29))
       (check "pixel outside" true (rejects? #(t/pixel swatch 40 0)))
       (check "pixel negative" true (rejects? #(t/pixel swatch 0 -1))))

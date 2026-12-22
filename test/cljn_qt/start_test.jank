@@ -7,7 +7,7 @@
 
 (defn -main [& _]
   (qt/start!)
-  (let [label (qt/make :QLabel {:text "start"})]
+  (let [label (qt/Label {:text "start"})]
     (qt/show! label)
     (let [result @(future
                     (dotimes [i 1000]

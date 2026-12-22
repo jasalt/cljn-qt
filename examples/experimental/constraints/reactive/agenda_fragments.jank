@@ -17,11 +17,11 @@
   ([] (open! (atom v/initial)))
   ([state]
    (let [{:keys [root ids]} (ui/build
-           [:QWidget {:layout :vbox :window-title "Agenda"}
-            [:QWidget {:layout [:hbox {:margins 0}]}
-             [:QComboBox {:id :day :object-name "day"}]
-             [:QPushButton {:id :remove :object-name "remove" :text "Remove"}]
-             [:QLabel {:id :info :object-name "info" :stretch 1}]]])
+           [qt/Widget {:layout :vbox :window-title "Agenda"}
+            [qt/Widget {:layout [:hbox {:margins 0}]}
+             [qt/ComboBox {:id :day :object-name "day"}]
+             [qt/PushButton {:id :remove :object-name "remove" :text "Remove"}]
+             [qt/Label {:id :info :object-name "info" :stretch 1}]]])
          canvas (paint/make (fn [_ _ _] (v/draw @state))
                             {:object-name "canvas" :mouse-tracking true :focus-policy :click-focus
                              :minimum-size {:width 360 :height (+ v/top v/horizon 10)}} root)

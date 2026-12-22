@@ -370,7 +370,7 @@
   (let [reports (atom [])]
     (su/run-check! "Search as you type: three wirings, two policies"
       (fn [done]
-        (let [keeper (qt/make :QWidget {:object-name "keeper"})]
+        (let [keeper (qt/Widget {:object-name "keeper"})]
           (qt/show! keeper)
           (letfn [(run [[[label steps check] & more]]
                     (if-not label

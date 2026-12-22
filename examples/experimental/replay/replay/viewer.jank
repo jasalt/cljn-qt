@@ -57,16 +57,16 @@
   ([] (open! (atom initial)))
   ([state]
    (let [{:keys [root ids]} (ui/build
-           [:QWidget {:layout :vbox :window-title "Replay: before and after a fix (read-only)"}
-            [:QComboBox {:id :fault :object-name "fault"}]
-            [:QLabel {:id :doc :object-name "doc"}]
-            [:QLabel {:id :first :object-name "first"}]
-            [:QWidget {:layout [:hbox {:margins 0}]}
-             [:QLineEdit {:id :ops :object-name "ops" :placeholder-text "commands, e.g. undo release"}]
-             [:QLineEdit {:id :keys :object-name "keys" :placeholder-text "observation keys, e.g. history"}]
-             [:QCheckBox {:id :changed-only :object-name "changed-only" :text "Changed only"}]]
-            [:QListView {:id :rows :object-name "rows" :stretch 1}]
-            [:QLabel {:id :detail :object-name "detail" :word-wrap true}]])
+           [qt/Widget {:layout :vbox :window-title "Replay: before and after a fix (read-only)"}
+            [qt/ComboBox {:id :fault :object-name "fault"}]
+            [qt/Label {:id :doc :object-name "doc"}]
+            [qt/Label {:id :first :object-name "first"}]
+            [qt/Widget {:layout [:hbox {:margins 0}]}
+             [qt/LineEdit {:id :ops :object-name "ops" :placeholder-text "commands, e.g. undo release"}]
+             [qt/LineEdit {:id :keys :object-name "keys" :placeholder-text "observation keys, e.g. history"}]
+             [qt/CheckBox {:id :changed-only :object-name "changed-only" :text "Changed only"}]]
+            [qt/ListView {:id :rows :object-name "rows" :stretch 1}]
+            [qt/Label {:id :detail :object-name "detail" :word-wrap true}]])
          listed (atom [])
          m (model/make {:row-count (fn [_] (count @listed))
                         :data (fn [_ {:keys [row]} role] (when (= role :display) (get @listed row)))}
