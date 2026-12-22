@@ -69,6 +69,14 @@ inline bool unready_falls_back() {
 (defn- run-tests []
   (spec-tests)
   (assert (cpp/jqt_widget_test.unready_falls_back))
+  ;; defwidget defines a constructor in the defining namespace; redefinition
+  ;; keeps both values resolving.
+  (assert (= :TestPanel (qt/constructor-class TestPanel)))
+  (assert (= :TestList (qt/constructor-class TestList)))
+  (assert (= :TestPanel (:cljn-qt/class (meta #'TestPanel))))
+  (let [p (TestPanel {})]
+    (assert (= "TestPanel" (:class (qt/info p))))
+    (qt/destroy! p))
   (let [errors (atom [])
         reporter @qt/on-error
         p (qt/make :TestPanel {})

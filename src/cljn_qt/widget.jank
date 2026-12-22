@@ -194,7 +194,8 @@
       :mouse-press-event #'press!
       :size-hint (fn [_] {:width 200 :height 100})})
 
-   Create instances with (qt/make :Canvas props parent). Keys and handler
+   Create instances with (Canvas props parent), a constructor defined in the
+   current namespace, or as [Canvas props] in a ui view. Keys and handler
    signatures are listed in `overrides`; (doc-overrides) prints them. Pass
    vars for live redefinition. Handlers may be changed later with
    set-handlers!; the set of overridden functions is fixed when the class
@@ -207,6 +208,9 @@
     `(do (cpp/raw ~(cpp-source cls base (keys specs)))
          (check-shape! ~c ~base ~(vec (keys specs)))
          (install! ~c ~specs)
+         (qt/defconstructor ~cls ~(keyword c)
+           ~(str "Create a " c " with props and a parent id: (" c "), (" c
+                 " props), (" c " props parent)."))
          ~c)))
 
 (defn install!
