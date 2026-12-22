@@ -13,7 +13,9 @@
 (defonce ^:private event-handlers (atom {}))
 ;; {id state-map}: arbitrary ClojureNative data attached to live objects.
 (defonce ^:private object-state (atom {}))
-(defonce ^:private pending (atom {}))
+;; :jobs {id {:run f :waiter promise-or-nil}}. A waiter belongs to a blocked
+;; gui caller, which is only queued while the loop is :open?.
+(defonce ^:private queue (atom {:open? false :jobs {}}))
 (defonce ^:private last-job (atom 0))
 (defonce ^:private started? (atom false))
 (defonce ^:private running (atom false))
@@ -30,16 +32,39 @@
                   " " (pr-str (ex-data e))))))
 (defonce on-error (atom print-error))
 
-(defn- await [p]
-  (cpp/jqt.await_promise p (cpp/cast cpp/double *gui-timeout-ms*) :cljn-qt/timeout))
+(defn- await
+  ([p] (await p *gui-timeout-ms*))
+  ([p timeout-ms]
+   (cpp/jqt.await_promise p (cpp/cast cpp/double timeout-ms) :cljn-qt/timeout)))
 
-(defn- post-job! [delay-ms f]
+(defn- claim-job!
+  "Remove job id from the queue and return it, or nil when someone else
+   already did. Whoever claims a job decides whether it runs."
+  [id]
+  (get-in (first (swap-vals! queue update :jobs dissoc id)) [:jobs id]))
+
+(defn- stopped-error [] (ex-info "cljn-qt: GUI event loop is stopped" {:started? false}))
+
+(defn- post-job! [delay-ms job]
   (let [id (swap! last-job inc)]
-    (swap! pending assoc id f)
+    ;; A gui caller can lose a race with the stopping loop: refuse the job
+    ;; here, since nothing would run it or wake the caller.
+    (when-not (get-in (swap! queue (fn [q] (if (and (:waiter job) (not (:open? q)))
+                                            q
+                                            (assoc-in q [:jobs id] job))))
+                      [:jobs id])
+      (throw (stopped-error)))
     (when-not (cpp/jqt.post (cpp/cast cpp/qint64 id) (cpp/cast cpp/int delay-ms))
-      (swap! pending dissoc id)
+      (claim-job! id)
       (throw (ex-info "cljn-qt: no Qt application to schedule on" {})))
     id))
+
+(defn- close-queue!
+  "Drop all queued jobs and fail the gui callers waiting for one."
+  []
+  (let [[{:keys [jobs]}] (swap-vals! queue assoc :open? false :jobs {})]
+    (doseq [{:keys [waiter]} (vals jobs) :when waiter]
+      (deliver waiter [:err (stopped-error)]))))
 
 (defn- call-on-gui [f]
   (let [p (promise)
@@ -47,33 +72,44 @@
                                   (catch cpp/jank.runtime.object_ref e [:err e])
                                   (catch cpp/jank.error_ref _ [:err (ex-info "cljn-qt: ClojureNative runtime error on GUI thread" {:kind :jank-error})])
                                   (catch cpp/std.exception e [:err (ex-info (cpp/.what e) {:kind :exception})]))))
-        id (post-job! 0 job)]
-    (let [result (await p)]
-      (if (= :cljn-qt/timeout result)
-        (do (swap! pending dissoc id)
-            (throw (ex-info "cljn-qt: GUI thread busy" {:timeout-ms *gui-timeout-ms*})))
-        (let [[k v] result] (if (= :ok k) v (throw v)))))))
+        id (post-job! 0 {:run job :waiter p})
+        result (await p)
+        timed-out? (= :cljn-qt/timeout result)
+        never-ran? (and timed-out? (some? (claim-job! id)))
+        ;; It may have finished between the timeout and the claim.
+        result (if (and timed-out? (not never-ran?)) (await p 0) result)]
+    (cond
+      never-ran?
+      (throw (ex-info "cljn-qt: GUI thread busy" {:timeout-ms *gui-timeout-ms* :started? false}))
+      (= :cljn-qt/timeout result)
+      (throw (ex-info "cljn-qt: GUI thread busy; the call has started and may still take effect"
+                      {:timeout-ms *gui-timeout-ms* :started? true}))
+      :else
+      (let [[k v] result] (if (= :ok k) v (throw v))))))
 
 (defn gui
-  "Run zero-arg f on Qt's GUI thread and return its result. Safe from any thread."
+  "Run zero-arg f on Qt's GUI thread and return its result. Safe from any
+   thread. Another thread waits up to *gui-timeout-ms*, then throws with
+   :started? in ex-data: false means f never ran and never will, true means
+   it is running and may still take effect, so don't blindly retry. When the
+   loop stops first, the call throws at once and f never runs."
   [f]
   (cond
     (cpp/jqt.on_gui_thread) (f)
     @started? (call-on-gui f)
     (not (cpp/jqt.app_exists)) (f)
-    :else (throw (ex-info "cljn-qt: GUI event loop is stopped" {}))))
+    :else (throw (stopped-error))))
 
 (defn run-job! [id]
-  (when-let [work (clojure.core/get @pending id)]
-    (swap! pending dissoc id)
-    (work))
+  (when-let [{:keys [run]} (claim-job! id)]
+    (run))
   nil)
 
 (defn later!
   "Run f asynchronously on the GUI thread, now or after delay-ms."
   ([f] (later! 0 f))
   ([delay-ms f]
-   (post-job! delay-ms f)
+   (post-job! delay-ms {:run f})
    nil))
 
 ;; ------------------------------------------------------------ observers
@@ -248,13 +284,13 @@
 (defn- prepare! [opts]
   (reset! callback-mode (or (:on-error opts) :print))
   (reset! loop-ready (promise))
-  (reset! pending {})
+  (reset! queue {:open? true :jobs {}})
   (reset! started? true)
   (when (and (:nrepl? opts) @nrepl-start) (@nrepl-start)))
 
 (defn- finish! []
   (reset! started? false)
-  (reset! pending {})
+  (close-queue!)
   (cpp/jqt.drain_deletes)
   (reset! running false))
 

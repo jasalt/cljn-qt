@@ -94,7 +94,7 @@ in `src/cljn_qt/kernel.hpp`. It waits on the same condition variable as
 ClojureNative's `promise::deref`, checking readiness under the promise lock
 with a monotonic deadline. This depends on runtime internals. Replace the
 helper with timed `deref` once it supports promises, keeping the timeout
-sentinel so `call-on-gui` still removes pending jobs.
+sentinel so `call-on-gui` can still tell whether its job had started.
 
 ## Vars carry no `:ns`/`:name` metadata
 

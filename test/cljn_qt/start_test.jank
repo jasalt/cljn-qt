@@ -5,8 +5,55 @@
 (defn message [f]
   (try (f) nil (catch cpp/jank.runtime.object_ref e (ex-message e))))
 
+(defn- failure
+  "[message started?] of what (f) throws, or [:returned value]."
+  [f]
+  (try [:returned (f)]
+       (catch cpp/jank.runtime.object_ref e [(ex-message e) (:started? (ex-data e))])))
+
+(defn- sleep-ms [n] (cpp/QThread.msleep (cpp/cast (:unsigned long) n)))
+
+(defn- wait-until [f]
+  (loop [n 5000]
+    (or (f) (when (pos? n) (sleep-ms 1) (recur (dec n))))))
+
+(defn- timeout-tests
+  "A timeout says whether the job took effect, and a job reported as not
+   started never runs."
+  []
+  (let [n (atom 0)
+        result (binding [qt/*gui-timeout-ms* 50]
+                 (failure #(qt/gui (fn [] (sleep-ms 400) (swap! n inc)))))]
+    (assert (= ["cljn-qt: GUI thread busy; the call has started and may still take effect" true] result))
+    (assert (= 1 (qt/gui #(deref n))) "the started job took effect once"))
+  (let [n (atom 0) blocked (atom false)]
+    (qt/later! #(do (reset! blocked true) (sleep-ms 400)))
+    (assert (wait-until #(deref blocked)))
+    (assert (= ["cljn-qt: GUI thread busy" false]
+               (binding [qt/*gui-timeout-ms* 50] (failure #(qt/gui (fn [] (swap! n inc)))))))
+    (assert (= 0 (qt/gui #(deref n))) "the job that never started doesn't run later")))
+
+(defn- stop-with-waiting-caller!
+  "Stop the loop while a gui call is queued behind the running job. The
+   caller fails at once instead of waiting out its timeout."
+  []
+  (let [blocked (atom false) calling (atom false) ran (atom false) result (atom nil)]
+    (qt/later! #(do (reset! blocked true)
+                    (wait-until (fn [] @calling))
+                    (sleep-ms 200) ; the caller queues its job
+                    (qt/stop!)))
+    (assert (wait-until #(deref blocked)))
+    (future (reset! result (binding [qt/*gui-timeout-ms* 60000]
+                             (reset! calling true)
+                             (failure #(qt/gui (fn [] (reset! ran true)))))))
+    (assert (wait-until #(deref result)) "the waiting caller was released")
+    (assert (= ["cljn-qt: GUI event loop is stopped" false] @result))
+    (assert (not @ran))))
+
 (defn -main [& _]
   (qt/start!)
+  ;; Destroying the label must not stop the loop before the later checks.
+  (qt/set! (qt/app) :quit-on-last-window-closed false)
   (let [label (qt/Label {:text "start"})]
     (qt/show! label)
     (let [result @(future
@@ -15,7 +62,9 @@
                       (assert (= (str i) (qt/get label :text))))
                     (qt/get label :text))]
       (assert (= "999" result)))
-    (qt/gui #(do (qt/destroy! label) (qt/stop!))))
+    (qt/destroy! label))
+  (timeout-tests)
+  (stop-with-waiting-caller!)
   (loop [remaining 5000]
     (when (qt/running?)
       (assert (pos? remaining))

@@ -33,14 +33,19 @@ References:
 
 - Every public operation may be called from any thread. Off the GUI thread,
   the call is queued with `jqt::post` and the caller waits for the result, up
-  to `*gui-timeout-ms*` (default 5000 ms). On timeout the caller gets
-  `"cljn-qt: GUI thread busy"`.
+  to `*gui-timeout-ms*` (default 5000 ms).
+- On timeout the call throws `"cljn-qt: GUI thread busy"`. `:started?` in its
+  `ex-data` tells what happened to the work: `false` means it never ran and
+  never will, so retrying is safe; `true` means it is running and may still
+  take effect.
+- A call still queued when the loop stops throws
+  `"cljn-qt: GUI event loop is stopped"` at once, and its work never runs.
 - `(gui f)` runs `f` on the GUI thread and returns its result.
   `(later! f)` and `(later! delay-ms f)` queue `f` without waiting.
 - Signal handlers and `later!` jobs run synchronously on the GUI thread.
   Their errors go to `@on-error`.
 - Native callbacks hold only integer ids and look up ClojureNative functions in
-  `live-handlers` or `pending`. They never capture ClojureNative closures.
+  `live-handlers` or `queue`. They never capture ClojureNative closures.
 - Integer handles are only meaningful through the kernel. The kernel checks
   thread ownership for you, so a handle may be passed between threads.
   Qt object pointers must never leave the GUI thread.
@@ -51,6 +56,7 @@ Lifecycle rules (see [core](core.md#lifecycle-and-nrepl) for details):
 |---|---|
 | On the GUI thread | Runs inline |
 | Event loop started | Queues and waits |
+| Loop stops while waiting | Throws `"cljn-qt: GUI event loop is stopped"` |
 | No application exists | Runs inline |
 | Application exists but loop stopped | Throws `"cljn-qt: GUI event loop is stopped"` |
 
