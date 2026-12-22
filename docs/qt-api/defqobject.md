@@ -3,7 +3,8 @@
 `cljn-qt.moc/defqobject` generates a real QObject subclass through Qt's moc.
 It removes embedded C++ class syntax and callback glue without replacing Qt's
 meta-object system. Requires moc when compiling/loading declarations; ordinary
-AOT execution does not invoke moc.
+AOT execution does not invoke moc. `(defqobject Counter …)` defines the
+constructor `Counter` in the current namespace and evaluates to it.
 
 ## Raw versus DSL demos
 

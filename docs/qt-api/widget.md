@@ -17,6 +17,9 @@ call ClojureNative. It uses only public Qt headers and works in both JIT and AOT
 (def pad (Pad {:window-title "pad"}))
 ```
 
+`defwidget` defines the constructor `Pad` in the current namespace and
+evaluates to it.
+
 ## Supported overrides
 
 The set is curated. Each entry in `w/overrides` has a C++ signature, rules

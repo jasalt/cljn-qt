@@ -65,10 +65,11 @@ The renderer needs to map a vector head to a class key without creating an objec
 | F. Realize at definition time, then use an accumulating identity index | First design, replaced. Forcing the `defn` value to compile before registering it worked, but correctness depended on that call. Without it the lookup test failed under JIT (it passed in the AOT build). A variant of the macro that called the private factory through its var also failed with `Invalid call to var_unbound_root` in `widget-test` (cause not isolated), so it was dropped for the simpler form. |
 | **G. Anonymous `fn` values in an accumulating identity index** | Implemented. |
 
-Implemented as option G. A probe (2026-12-22) showed that an anonymous `fn` keeps its identity across calls, unlike a `defn` value, which the first call replaces. So `qt/make-constructor` returns an anonymous `fn` and records it in a map from function to class key that only grows. `qt/defconstructor` is `(def Name (make-constructor :QName))` with `:cljn-qt/class`, `:doc` and `:arglists` metadata on the var. `qt/constructor-class` is one map lookup and never calls its argument.
+Implemented as option G. A probe (2026-12-22) showed that an anonymous `fn` keeps its identity across calls, unlike a `defn` value, which the first call replaces. So the private `constructor-for` creates one anonymous `fn` per class key on first request, records it in a map from function to class key, and returns the same value after that. `qt/defconstructor` is `(def Name (constructor-for :QName))` with `:cljn-qt/class`, `:doc` and `:arglists` metadata on the var. `qt/constructor-class` is one map lookup and never calls its argument.
 
-- Redefinition adds an entry and keeps the old one, so values held by mounted trees still resolve to the class key.
-- Runtime classes (`dynamic/define!`) use `make-constructor` directly; the open question about anonymous functions is resolved by the same probe.
+- Redefinition returns the same value, so values held by mounted trees stay valid and the map doesn't grow. A same-named var in another namespace for another class is independent.
+- No public function creates an object from a class keyword. The class isn't checked when the constructor is defined, because an AOT `defqobject` class is registered by a static initializer that may run later. Calling a constructor of an unknown class throws.
+- Runtime classes (`dynamic/define!`) use `constructor-for` directly; the open question about anonymous functions is resolved by the same probe.
 - Unknown heads are rejected with the offending value and, for keywords, the constructor to use.
 
 `test/cljn_qt/constructor_test.jank` covers lookup before and after first use, redefinition (old and new values), a non-constructor head that is never called, and coverage against the native class list.

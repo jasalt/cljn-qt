@@ -29,8 +29,13 @@ naming the constructor to use.
   `dynamic/superclass` and `dynamic/super` accept a constructor or a class
   keyword. `:extends` in a `:runtime` spec accepts a runtime class name, a
   class keyword or a constructor.
-- `(qt/make-constructor :QFoo)` returns an anonymous constructor for a class
-  keyword. Use it for classes created at run time.
+- `defwidget`, `defqobject`, `defclass` and `dynamic/define!` all evaluate to
+  the constructor. Before, they returned a string, nil, a keyword or a symbol.
+- `(qt/describe qt/Slider)` works the same as `(qt/describe :QSlider)`.
+- Each class has exactly one constructor value. Redefining a constructor, or
+  defining another var for the same class, reuses it.
+- There is no public way to create an object from a class keyword. Pick the
+  constructor in code, e.g. `({:label qt/Label :button qt/PushButton} kind)`.
 - Property, signal and layout keywords are unchanged: `:window-title`,
   `:clicked`, `:vbox`.
 - Serialized views need an application-defined map from data to constructors.
@@ -50,9 +55,9 @@ To compare, use the class keyword rather than the function:
 
 ## Reloading
 
-Constructors are anonymous functions that keep their identity. The lookup from
-function to class only grows, so a constructor value captured before a reload
-still resolves and creates objects. See
+Constructors are anonymous functions that keep their identity. Each class has
+one, so a constructor value captured before a reload is the same value after
+it. See
 [`docs/clojurenative-issues.md`](../clojurenative-issues.md) #6 and #15 for why
 `defn` values can't be used.
 
