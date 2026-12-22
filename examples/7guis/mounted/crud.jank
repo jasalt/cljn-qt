@@ -29,9 +29,10 @@
 (defn view [state]
   (let [{:keys [selected]} @state]
     [:QWidget {:layout :grid :window-title "CRUD"}
-     [:QLabel {:text "Filter prefix:" :cell [0 0]}]
-     [:QLineEdit {:object-name "prefix" :text (:prefix @state) :cell [0 1]
-                  :on {:text-edited #(swap! state (fn [s] (deselect-hidden (assoc s :prefix %))))}}]
+     [:QWidget {:layout [:hbox {:margins 0}] :cell [0 0]}
+      [:QLabel {:text "Filter prefix:"}]
+      [:QLineEdit {:object-name "prefix" :text (:prefix @state)
+                   :on {:text-edited #(swap! state (fn [s] (deselect-hidden (assoc s :prefix %))))}}]]
      [:QListView {:id :list :object-name "people" :cell [1 0]}]
      [:QWidget {:layout :grid :cell [1 1]}
       [:QLabel {:text "Name:" :cell [0 0]}] (assoc-in (field state :name) [1 :cell] [0 1])

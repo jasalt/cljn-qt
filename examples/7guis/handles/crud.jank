@@ -7,8 +7,9 @@
 
 (def layout
   [:QWidget {:layout :grid :window-title "CRUD"}
-   [:QLabel {:text "Filter prefix:" :cell [0 0]}]
-   [:QLineEdit {:id :prefix :object-name "prefix" :cell [0 1]}]
+   [:QWidget {:layout [:hbox {:margins 0}] :cell [0 0]}
+    [:QLabel {:text "Filter prefix:"}]
+    [:QLineEdit {:id :prefix :object-name "prefix"}]]
    [:QListWidget {:id :list :object-name "people" :cell [1 0]}]
    [:QWidget {:layout :grid :cell [1 1]}
     [:QLabel {:text "Name:" :cell [0 0]}]
