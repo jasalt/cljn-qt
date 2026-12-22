@@ -40,7 +40,7 @@
         show-value! (fn [cell] (put! table cell (cells/display (cells/value @sheet cell))))
         show-values! (fn [cells]
                        (put-many! table (mapv (fn [cell] [cell (cells/display (cells/value @sheet cell))]) cells)))]
-    (qt/set! table :object-name "cells")
+    (qt/set! table {:object-name "cells" :minimum-size {:width 420 :height 260}})
     (qt/add! win table {:stretch 1})
     (n/with [t QTableWidget table]
       (cpp/.setEditTriggers t cpp/QAbstractItemView.NoEditTriggers)
@@ -67,7 +67,6 @@
                         (reset! editing nil)
                         (show-value! cell)))))
     (qt/assoc-state! win :sheet sheet)
-    (qt/set! win :minimum-size {:width 640 :height 420})
     (qt/show! win)
     win))
 

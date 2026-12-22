@@ -46,11 +46,10 @@
                win)
         view (n/make QTableView win)]
     (reset! model-id table)
-    (qt/set! view :object-name "cells")
+    (qt/set! view {:object-name "cells" :minimum-size {:width 420 :height 260}})
     (model/attach! view table)
     (qt/add! win view {:stretch 1})
     (qt/assoc-state! win :pull {:state st :model table :reads reads})
-    (qt/set! win :minimum-size {:width 640 :height 420})
     (qt/show! win)
     win))
 
