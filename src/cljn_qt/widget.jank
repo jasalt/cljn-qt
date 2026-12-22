@@ -195,7 +195,8 @@
       :size-hint (fn [_] {:width 200 :height 100})})
 
    Create instances with (Canvas props parent), a constructor defined in the
-   current namespace, or as [Canvas props] in a ui view. Keys and handler
+   current namespace, or as [Canvas props] in a ui view. Evaluates to the
+   constructor. Keys and handler
    signatures are listed in `overrides`; (doc-overrides) prints them. Pass
    vars for live redefinition. Handlers may be changed later with
    set-handlers!; the set of overridden functions is fixed when the class
@@ -211,7 +212,7 @@
          (qt/defconstructor ~cls ~(keyword c)
            ~(str "Create a " c " with props and a parent id: (" c "), (" c
                  " props), (" c " props parent)."))
-         ~c)))
+         ~cls)))
 
 (defn install!
   "Set all handlers of a defwidget class (used by defwidget)."

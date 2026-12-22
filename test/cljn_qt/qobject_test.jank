@@ -21,8 +21,9 @@
 ;; Identical native declarations may be repeated in one JIT session/unit.
 (moc/defqobject DslRepeat (property value :int)
   (slot resetValue [value :int] #'demo/reset-counter!))
-(moc/defqobject DslRepeat (property value :int)
-  (slot resetValue [value :int] #'demo/reset-counter!))
+;; defqobject evaluates to the constructor it defines.
+(def repeat-result (moc/defqobject DslRepeat (property value :int)
+  (slot resetValue [value :int] #'demo/reset-counter!)))
 
 (defn press! [self e] (qt/set! self :presses (inc (qt/get self :presses))) (qt/assoc-state! self :at [(:x e) (:y e)]) true)
 (defn pad-hint [_] {:width 150 :height 60})
@@ -53,6 +54,8 @@
                  '((whatever x []))]]
     (assert (rejects? #(generator/source "test" 'Validation forms))))
   (assert (rejects? #(generator/source "test" 'bad-name '())))
+  (assert (identical? DslRepeat repeat-result))
+  (assert (= :DslRepeat (qt/constructor-class repeat-result)))
   ;; Class shape: base and overrides.
   (doseq [forms ['((extends :QLabel))                               ; unsupported base
                  '((extends :QWidget) (extends :QWidget))          ; twice

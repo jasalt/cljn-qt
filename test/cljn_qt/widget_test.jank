@@ -35,6 +35,14 @@
    :close-event (fn [id _] (not (qt/state id :veto)))
    :resize-event (fn [id e] (swap! (qt/state id :seen) conj (select-keys e [:type :width])))})
 
+;; defwidget evaluates to the constructor it defines.
+(def panel-result (w/defwidget TestPanel :QWidget
+  {:size-hint #'hint
+   :minimum-size-hint #'minimum-hint
+   :mouse-press-event (fn [id e] (swap! (qt/state id :seen) conj e) true)
+   :close-event (fn [id _] (not (qt/state id :veto)))
+   :resize-event (fn [id e] (swap! (qt/state id :seen) conj (select-keys e [:type :width])))}))
+
 (def items ["a" "b"])
 
 (w/defwidget TestList :QAbstractListModel
@@ -54,6 +62,8 @@ inline bool unready_falls_back() {
        (catch cpp/std.exception _ true)))
 
 (defn- spec-tests []
+  (assert (identical? TestPanel panel-result))
+  (assert (= :TestPanel (qt/constructor-class panel-result)))
   ;; A different override set under a compiled name is refused up front.
   (let [shape w/check-shape!]
     (assert (thrown? #(shape 'TestPanel :QWidget [:size-hint])))

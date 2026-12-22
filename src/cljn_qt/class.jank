@@ -130,11 +130,9 @@
 (defn- expand [cls spec]
   (let [c (name cls)]
     (case (:backend spec)
-      :generated `(do (widget/defwidget ~cls ~(:extends spec) ~(get spec :overrides {}))
-                      ~cls)
+      :generated `(widget/defwidget ~cls ~(:extends spec) ~(get spec :overrides {}))
       :moc (do (loaded! cls 'cljn-qt.moc :moc)
-               `(do (cljn-qt.moc/defqobject ~cls ~@(moc-declarations spec))
-                    ~cls))
+               `(cljn-qt.moc/defqobject ~cls ~@(moc-declarations spec)))
       :runtime (do (loaded! cls 'cljn-qt.dynamic :runtime)
                    `(do (def ~cls
                           ~(if-let [on-change (:on-change spec)]

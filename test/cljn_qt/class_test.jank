@@ -41,7 +41,19 @@
 (defn- error-of [f]
   (try (f) nil (catch cpp/jank.runtime.object_ref e [(ex-message e) (ex-data e)])))
 
+(def panel-result (cls/defclass SpecPanel
+  {:backend :generated
+   :extends :QWidget
+   :overrides {:size-hint #'hint}}))
+(def plain-result (cls/defclass SpecPlain
+  {:backend :moc
+   :properties [{:name "label" :type :string :default "x"}]}))
+
 (defn validation-tests []
+  ;; defclass evaluates to the constructor for every backend.
+  (assert (identical? SpecPanel panel-result))
+  (assert (identical? SpecPlain plain-result))
+  (assert (= :SpecPanel (qt/constructor-class panel-result)))
   (let [rejects (fn [spec] (error-of #(cls/check! 'X spec)))]
     ;; Capability errors name the backends that can build the spec.
     (let [[msg data] (rejects {:backend :generated :extends :QWidget

@@ -18,7 +18,8 @@
 
 (defmacro defqobject
   "Define a moc-backed QObject class and a constructor for it in the current
-   namespace: (Name props parent), or [Name props] in a ui view.
+   namespace: (Name props parent), or [Name props] in a ui view. Evaluates
+   to the constructor.
    (extends :QWidget)                       ; default QObject
    (override :size-hint #'hint)             ; cljn-qt.widget/overrides
    (property value :int {:default 0 :notify changed})
@@ -46,7 +47,7 @@
          (qt/defconstructor ~class-name ~(keyword (name class-name))
            ~(str "Create a " class-name " with props and a parent id: (" class-name
                  "), (" class-name " props), (" class-name " props parent)."))
-         nil)))
+         ~class-name)))
 
 (defn dispatch-slot! [ns-name var-name self args]
   (let [s (symbol ns-name var-name)
