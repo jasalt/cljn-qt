@@ -627,6 +627,73 @@ namespace cljn_qt_ui_test {
     (check "omitted prop left" (= "tip" (qt/get (:title (ui/ids m)) :tool-tip)))
     m))
 
+(defn- nil-view-tests []
+  ;; nil destroys the widgets and keeps the mount; :show shows new windows.
+  (let [s (atom nil) seen (atom [])
+        m (ui/mount! nil (fn [] (when-let [{:keys [text key cls]} @s]
+                                  [(or cls qt/Dialog) {:id :d :key key :window-title text}]))
+                     {:watch [s] :show true
+                      :after-render (fn [m info] (swap! seen conj [info (some? (ui/root m)) (ui/ids m)]))})
+        visible? #(qt/get (ui/root m) :visible)]
+    (check "nil at mount" (and (nil? (ui/root m)) (= {} (ui/ids m)) (= 1 (watches s))))
+    (check "after-render sees the nil root"
+           (= [[{:initial? true :replaced? false :changed? true} false {}]] @seen))
+    (ui/render! m)
+    (check "nil to nil changes nothing" (= {:initial? false :replaced? false :changed? false} (first (last @seen))))
+    (reset! s {:text "a"})
+    (t/settle!)
+    (let [a (ui/root m)]
+      (check "watch creates the root" (and (some? a) (= a (:d (ui/ids m))) (visible?)))
+      (check "appearing root is :replaced?" (:replaced? (first (last @seen))))
+      (reset! s nil)
+      (t/settle!)
+      (deleted!)
+      (check "nil destroys the root" (and (not (qt/alive? a)) (nil? (ui/root m)) (= {} (ui/ids m))))
+      (check "mount outlives its nil root" (= 1 (watches s)))
+      (reset! s {:text "b"})
+      (t/settle!)
+      (check "root comes back shown" (and (some? (ui/root m)) (not= a (ui/root m)) (visible?))))
+    ;; A closed (hidden) window stays closed unless it is a new window.
+    (qt/set! (ui/root m) :visible false)
+    (swap! s assoc :text "c")
+    (t/settle!)
+    (check "update leaves a closed window closed" (and (= "c" (qt/get (ui/root m) :window-title)) (not (visible?))))
+    (swap! s assoc :key 2)
+    (t/settle!)
+    (check "new key is a new window" (visible?))
+    (qt/set! (ui/root m) :visible false)
+    (reset! (:dirty m) true)
+    (ui/render! m)
+    (check "recovery leaves a closed window closed" (not (visible?)))
+    (qt/destroy! (ui/root m))
+    (deleted!)
+    (check "destroying the root still ends the mount" (watch-count-is? s 0))
+    (check "render! after the end rejected" (rejects? #(ui/render! m))))
+  ;; Without :show the caller shows the root.
+  (let [m (ui/mount! nil (fn [] [qt/Widget]))]
+    (check "not shown by default" (not (qt/get (ui/root m) :visible)))
+    (ui/unmount! m))
+  ;; Parent, owner and unmount! end a mount that has no root.
+  (let [s (atom nil) view (fn [] (when @s [qt/Label {:text "x"}]))]
+    (let [parent (qt/Widget {:layout :vbox}) m (ui/mount! parent view {:watch [s]})]
+      (reset! s true)
+      (t/settle!)
+      (check "root appears in its parent" (= 0 (ui/child-index parent (ui/root m))))
+      (reset! s nil)
+      (t/settle!)
+      (qt/destroy! parent)
+      (deleted!)
+      (check "dead parent ends a nil mount" (watch-count-is? s 0)))
+    (let [owner (qt/Widget)]
+      (ui/mount! nil view {:watch [s] :owner owner})
+      (qt/destroy! owner)
+      (deleted!)
+      (check "dead owner ends a nil mount" (watch-count-is? s 0)))
+    (let [m (ui/mount! nil view {:watch [s]})]
+      (ui/unmount! m)
+      (check "unmount! ends a nil mount" (watch-count-is? s 0))
+      (check "ended nil mount can't render" (rejects? #(ui/render! m))))))
+
 (defn- after-render-tests []
   (check ":after-render must be callable" (rejects? #(ui/mount! nil (fn [] [qt/Label]) {:after-render 1})))
   ;; Every committed render, after ids are published, with what happened.
@@ -956,6 +1023,7 @@ namespace cljn_qt_ui_test {
           (selector-tests)
           (initial-mount-tests)
           (after-render-tests)
+          (nil-view-tests)
           (quiet-tests)
           (let [m (mount-tests)]
             (handler-tests

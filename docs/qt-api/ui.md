@@ -158,9 +158,29 @@ leave it as a stray top-level window.
      (for [{:keys [id text]} items]
        [qt/Label {:key id :text text}])]))
 
-(reset! app (ui/mount! nil view {:watch [state]}))
-(qt/show! (ui/root @app))
+(reset! app (ui/mount! nil view {:watch [state] :show true}))
 ```
+
+- `:show true` shows each window the view creates: the first root, one that
+  appears after `nil`, and one replacing a root of another class or `:key`.
+  Other renders don't reopen a window the user closed. Without `:show`, call
+  `(qt/show! (ui/root m))`.
+- The view may return `nil`, at first or later. Its widgets are destroyed,
+  `ui/root` is `nil` and `ui/ids` is `{}`, but the mount stays and renders
+  again on the next change, creating new widgets. A window that exists only
+  while there is something to show:
+
+  ```clojure
+  (ui/mount! nil
+             #(when-let [job (:job @state)]
+                [qt/Dialog {:window-title (:name job) :layout :vbox}
+                 [qt/ProgressBar {:value (:percent job)}]])
+             {:watch [[state :job]] :show true :owner main-window})
+  ```
+
+  Destroying the last visible window this way can end the event loop, like
+  closing it. Set `:quit-on-last-window-closed false` on `(qt/app)` if the
+  application should keep running without windows.
 
 - Each `:watch` entry is an atom or `[atom selector]` (also accepted by
   [`ui/subscribe!`](#owner-bound-subscriptions)). For example,

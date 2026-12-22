@@ -392,15 +392,16 @@
                  (install-watch! owner spec f)))))
 
 (defn- retire!
-  "Mark m unmounted and unfile it. Returns its last tree, or nil when m was
-   already retired. GUI thread."
+  "End m and unfile it. Returns its last tree, or nil when it had none (the
+   view returned nil) or m had already ended. GUI thread."
   [m]
-  (when-let [t @(:tree m)]
-    (reset! (:tree m) nil)
-    (doseq [cancel! @(:subscriptions m)] (cancel!))
-    (reset! (:subscriptions m) [])
-    (doseq [id [(:id t) (:parent m) (:owner m)]] (unfile! id m))
-    t))
+  (when (compare-and-set! (:ended m) false true)
+    (let [t @(:tree m)]
+      (reset! (:tree m) nil)
+      (doseq [cancel! @(:subscriptions m)] (cancel!))
+      (reset! (:subscriptions m) [])
+      (doseq [id [(or (:id t) 0) (:parent m) (:owner m)]] (unfile! id m))
+      t)))
 
 (swap! qt/forget-hooks assoc ::subscriptions
        (fn [id]
@@ -441,16 +442,29 @@
   [m info]
   (when-let [f (:after-render m)]
     ;; A write during the render may have destroyed an anchor.
-    (when @(:tree m)
+    (when-not @(:ended m)
       (reset! (:in-after-render m) true)
       (try (report! "after-render" #(f m info))
            (finally (reset! (:in-after-render m) false))))))
+
+(defn- visible? [id]
+  (and (contains? (:props (qt/describe id)) :visible) (qt/get id :visible)))
+
+(defn- show-root! [id]
+  (when (contains? (:props (qt/describe id)) :visible) (qt/show! id)))
 
 (defn mount!
   "Render (view) into parent (nil for a top-level window) and keep it in sync.
    Each :watch entry is an atom or [atom selector]. A change to the selected
    value schedules a render; changes in one turn cause one render.
    Returns a mount; see render!, ids, unmount!.
+
+   The view may return nil, at first or later: its widgets are destroyed, root
+   is nil, and the mount stays and renders again on the next change.
+
+   opts :show true shows each window the view creates: the first root, one
+   that appears after nil, and one replacing a root of another class or key.
+   A window the user closed is not shown again by other renders.
 
    opts :after-render (fn [m info]) runs on the GUI thread after each
    render that commits, once ids and root are current. info has :initial?,
@@ -471,15 +485,16 @@
              (fail! ":after-render is not callable" {}))
          m {:view view :parent (or parent 0) :watch (mapv first specs)
             :owner (or (:owner opts) 0) :serial (swap! mount-serial inc)
+            :show (boolean (:show opts)) :ended (atom false)
             :tree (atom nil) :dirty (atom false) :ids (atom {}) :queued (atom false)
             :subscriptions (atom [])
             :after-render (:after-render opts) :in-after-render (atom false)
             :stats (atom {:renders 0 :created 0 :destroyed 0 :moved 0})}
          schedule (fn [_ _]
-                    (when (and @(:tree m) (compare-and-set! (:queued m) false true))
+                    (when (and (not @(:ended m)) (compare-and-set! (:queued m) false true))
                       (qt/later! 0 (fn []
                                      (reset! (:queued m) false)
-                                     (when @(:tree m)
+                                     (when-not @(:ended m)
                                        (report! "render" #(render! m)))))))]
      (qt/gui #(let [_ (doseq [[k id] {:parent (:parent m) :owner (:owner m)}]
                         (when (and (pos? id) (not (qt/alive? id)))
@@ -488,57 +503,90 @@
                     ;; before the watches exist (in :on-create, or from
                     ;; another thread) is caught up below.
                     seen (mapv (fn [[a select]] (select @a)) specs)
-                    tree (create-tree! (parse-view (view)) (:parent m))]
+                    source (view)
+                    tree (when (some? source) (create-tree! (parse-view source) (:parent m)))]
                 (reset! (:tree m) tree)
-                (doseq [id [(:id tree) (:parent m) (:owner m)]] (file! id m))
+                (doseq [id [(or (:id tree) 0) (:parent m) (:owner m)]] (file! id m))
                 ;; Here, not after qt/gui returns: an anchor destroyed in
                 ;; between would retire the mount before its watches exist.
                 (reset! (:subscriptions m) (mapv (fn [spec] (install-watch! nil spec schedule)) specs))
-                (reset! (:ids m) (:ids tree))
+                (reset! (:ids m) (or (:ids tree) {}))
                 (swap! (:stats m) update :renders inc)
                 ;; Later changes reach the watches; earlier ones only show
                 ;; here. One queued render, and none when nothing changed.
                 (when (some (fn [[[a select] v]] (not= v (select @a))) (map vector specs seen))
                   (schedule nil nil))
+                (when (and tree (:show m)) (show-root! (:id tree)))
                 (after-render! m {:initial? true :replaced? false :changed? true})))
      m)))
 
+(defn- commit-root!
+  "Make tree m's current one and file it. GUI thread."
+  [m tree]
+  (file! (:id tree) m)
+  (reset! (:tree m) tree)
+  (reset! (:dirty m) false))
+
+(defn- create-root!
+  "Create new as m's root, in place of old (or nil). An :on-create hook may
+   end the mount meanwhile; the new tree is then dropped."
+  [m old new]
+  (let [parent (:parent m)
+        tree (create-tree! new parent (:id old))]
+    (if @(:ended m)
+      (remove-child! parent (:id tree))
+      (do
+        (when (if old
+                ;; Recovery rebuilds the same window: one the user closed
+                ;; stays closed. A new identity is a new window.
+                (or (and (zero? (:parent m)) (visible? (:id old)))
+                    (and (:show m) (not= (node-key [old]) (node-key [new]))))
+                (:show m))
+          (show-root! (:id tree)))
+        (if @(:ended m)
+          (remove-child! parent (:id tree))
+          (do
+            ;; Re-file before the old root goes: with no event loop its
+            ;; deletion (and the forget hook) runs synchronously.
+            (when old (unfile! (:id old) m))
+            (commit-root! m tree)
+            (when old (remove-child! parent (:id old)))))))))
+
+(defn- drop-root!
+  "The view returned nil: destroy the widgets and keep the mount."
+  [m old]
+  ;; Unfile first: this root's destruction must not end the mount.
+  (unfile! (:id old) m)
+  (reset! (:tree m) nil)
+  (reset! (:ids m) {})
+  (reset! (:dirty m) false)
+  (remove-child! (:parent m) (:id old)))
+
 (defn render!
   "Re-render m now, on the GUI thread. A root of another class (or key)
-   replaces the whole tree."
+   replaces the whole tree; a view returning nil destroys it."
   [m]
   (qt/gui
     #(let [_ (when @(:in-after-render m)
                (fail! "render! called from the mount's own :after-render" {}))
+           _ (when @(:ended m) (fail! "mount was unmounted" {}))
            old @(:tree m)
            source ((:view m))
            dirty? @(:dirty m)
-           new (when-not (and old (not dirty?) (vector? source) (unchanged? (:source old) source))
+           new (when-not (or (nil? source)
+                             (and old (not dirty?) (vector? source) (unchanged? (:source old) source)))
                  (parse-view source))
            before @(:stats m)
-           replaced? (boolean (and new (or dirty? (not= (node-key [old]) (node-key [new])))))]
-       (when-not old (fail! "mount was unmounted" {}))
+           changed? (boolean (or new (and old (nil? source))))
+           replaced? (boolean (and changed?
+                                   (or (nil? old) (nil? new) dirty?
+                                       (not= (node-key [old]) (node-key [new])))))]
+       (when @(:ended m) (fail! "mount was unmounted" {}))
        (cond
-         replaced?
-         (let [parent (:parent m)
-               tree (create-tree! new parent (:id old))]
-           ;; An :on-create hook may have ended the mount meanwhile.
-           (when-not @(:tree m)
-             (remove-child! parent (:id tree)))
-           (when (and @(:tree m) (zero? (:parent m))
-                      (contains? (:props (qt/describe (:id old))) :visible)
-                      (qt/get (:id old) :visible)
-                      (contains? (:props (qt/describe (:id tree))) :visible))
-             (qt/show! (:id tree)))
-           ;; Re-file before the old root goes: with no event loop its
-           ;; deletion (and the forget hook) runs synchronously.
-           (when @(:tree m)
-             (unfile! (:id old) m)
-             (file! (:id tree) m)
-             (reset! (:tree m) tree)
-             (reset! (:dirty m) false)
-             (remove-child! parent (:id old))))
-         new
+         (not changed?) nil
+         (nil? new) (drop-root! m old)
+         replaced? (create-root! m old new)
+         :else
          (do (reset! (:dirty m) true)
              (when (and (pos? (:parent m))
                         (not= (:tab-title (:props old)) (:tab-title (:props new))))
@@ -554,10 +602,10 @@
        (when (qt/observing)
          (qt/emit! {:kind :render :root (:id @(:tree m)) :replaced replaced?
                     :stats (merge-with - @(:stats m) before)}))
-       (after-render! m {:initial? false :replaced? replaced? :changed? (boolean new)})
+       (after-render! m {:initial? false :replaced? replaced? :changed? changed?})
        nil)))
 
-(defn root "The root object id of m." [m] (:id @(:tree m)))
+(defn root "The root object id of m, or nil when the view returned nil or m has ended." [m] (:id @(:tree m)))
 (defn ids "{id-keyword object-id} from the latest render." [m] @(:ids m))
 (defn stats "Render, create, destroy and move counts." [m] @(:stats m))
 
