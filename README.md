@@ -29,8 +29,52 @@ ClojureNative keeps supporting during its
   [qt/Widget {:layout :vbox}
    [qt/Label {:text (str "Count: " @n)}]
    [qt/PushButton {:text "+1" :on {:clicked #(swap! n inc)}}]])
-(qt/show! (ui/root (ui/mount! nil #'view {:watch [n]})))
+(def app (ui/mount! nil #'view {:watch [n] :show true}))
 ```
+
+## Handles or mounted views
+
+The same constructors serve two styles. Mounted views build on handles, and
+one app can use both.
+
+| | Handles (`cljn-qt.core`) | Mounted (`cljn-qt.ui`) |
+|---|---|---|
+| Create | `(qt/Label opts parent)` | `[qt/Label opts]` in a view function |
+| Arrange | `:layout` on the parent, then create children in it | `:layout` on the parent, children nested in its vector |
+| Listen | `(qt/on! id :clicked f)`, `qt/off!` | `:on {:clicked f}` |
+| Update | The handler writes every affected widget with `qt/set!` | The handler changes an atom; the view derives the widgets |
+| Find a widget | Keep the returned id, or `(qt/find parent "name")` | `:id :input` in the view, then `(:input (ui/ids app))` |
+| Show a window | `(qt/show! win)` | `:show true`, or `(qt/show! (ui/root app))` |
+| Dispose | `(qt/destroy! win)` | `(ui/unmount! app)`, or return `nil` to remove only the widgets |
+
+The [7GUIs examples](examples/7guis/README.md) implement the same tasks in
+both styles.
+
+### State ownership
+
+Decide for each property who owns it:
+
+- **Application:** derived from state, such as labels, enabled flags and
+  progress. Describe it in the view and don't also write it with `qt/set!`.
+- **Qt:** caret, focus, scroll position and selection during interaction.
+  Leave it out of the view; it survives renders because widgets are kept.
+- **Shared:** editable values such as text. The user edits them and the
+  application may replace them. Store each edit in state:
+
+  ```clojure
+  [qt/LineEdit {:text (:name @state)
+                :on {:text-edited #(swap! state assoc :name %)}}]
+  ```
+
+A render writes a property only when its *described* value changed since the
+last render, and skips the write if Qt already holds that value. So a `:text`
+that ignores edits leaves typed text alone until the described text changes,
+which then replaces it. A property the view stops passing keeps its value;
+pass `nil` to reset it.
+
+`:text-edited` fires only for user edits. `:text-changed` and `:value-changed`
+also fire when a render writes the value; list the property in
+[`:quiet`](docs/qt-api/ui.md#controlled-widgets) to prevent that.
 
 ## Project affiliation
 
