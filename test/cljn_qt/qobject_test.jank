@@ -110,12 +110,14 @@
       (fn []
         (let [window (demo/ui)
               c @demo/counter
-              types (qt/make :DslTypes {} window)
-              repeated (qt/make :DslRepeat {} window)
+              types (DslTypes {} window)
+              repeated (DslRepeat {} window)
               changes (atom [])
               payload (atom nil)
               pings (atom 0)]
-          (let [pad (qt/make :DslPad {} window)
+          (assert (= :DslTypes (qt/constructor-class DslTypes)))
+          (assert (= :DslPad (qt/constructor-class DslPad)))
+          (let [pad (DslPad {} window)
                 pressed (atom [])
                 taps (atom [])]
             (assert (= {:width 150 :height 60} (qt/get pad :size-hint)))
