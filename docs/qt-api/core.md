@@ -5,8 +5,8 @@ values, replaceable handlers and synchronous GUI-thread calls.
 
 ```clojure
 (require '[cljn-qt.core :as qt])
-(def win (qt/make :QWidget {:window-title "Hello" :layout :vbox}))
-(def label (qt/make :QLabel {:text "Hello"} win))
+(def win (qt/Widget {:window-title "Hello" :layout :vbox}))
+(def label (qt/Label {:text "Hello"} win))
 (qt/show! win)
 (qt/set! label :text "Updated from the REPL")
 ```
@@ -17,7 +17,7 @@ values, replaceable handlers and synchronous GUI-thread calls.
 
 - Lifecycle: `start!`, `run!`, `stop!`/`quit!`, `running?`.
 - Application: `(qt/app)` returns the `QApplication`'s object id, so `get` and `set!` reach its properties, e.g. `(qt/set! (qt/app) {:quit-on-last-window-closed false :desktop-file-name "org.example.App" :application-name "Example"})`. Keep a tray application running with no visible window, and let Wayland compositors match the window to its desktop entry.
-- Objects: `make`, `add!`, `show!`, `destroy!`, `alive?`, `info`, `tree`, `find`, `children`.
+- Objects: the constructors (`Widget`, `Label`, `PushButton`, …), `add!`, `show!`, `destroy!`, `alive?`, `info`, `tree`, `find`, `children`.
 - Properties: `get`, `set!`, `set-quiet!`, `props`, `describe`.
 - Items: `items`, `set-items!`, `item-data`, `current-data`, `select-value!` for `QComboBox` and `QListWidget`. See [item values and roles](#item-values-and-roles).
 - Quiet sections: `(qt/quietly id f)` runs `f` on the GUI thread with `id`'s signals blocked and restores the previous state, even when `f` throws. Use it for several writes that are not user input, e.g. `(qt/quietly list #(do (qt/set-items! list labels) (qt/set! list :current-row row)))`. Other objects still emit.
@@ -29,11 +29,15 @@ values, replaceable handlers and synchronous GUI-thread calls.
 - Observation: `(qt/observe! key f)` calls `f` on the GUI thread with one map per property write made through `set!`/`set-quiet!`, per signal or event delivered to cljn-qt handlers, and per `ui/mount!` render. Every map has `:kind` (`:write`, `:signal`, `:event`, `:render`), a process-wide increasing `:seq` and `:t-ns`. Writes add `:id :prop :value :old :new :quiet`, where `:old`/`:new` are read back from Qt. Signals add `:id :signal :args :handlers` and events add `:id :event :consumed`. Renders add `:root :replaced :stats`, the counts this render added. Re-registering a key replaces that observer in place; `(qt/unobserve! key)` removes one and `(qt/unobserve!)` removes all. Nothing is built while no observer is registered. Writes or signals caused by an observer are not observed, and a throwing observer is reported through `on-error` with `:phase :observer` without stopping the occurrence or other observers. Libraries can report their own occurrences with `(when (qt/observing) (qt/emit! {:kind ...}))`. Qt's own internal changes, and writes made through `cpp/` interop, are not seen. See the [ADR](../adr/2026-12-13-observation-hook.md).
 - Batching: `(qt/batch! [[:set! a {:text "x"}] [:show! w]])` runs several `set!`, `set-quiet!`, `show!`, `destroy!`, `add!` and `assoc-state!` operations in one GUI-thread call. Ops are checked first, then run in order; a failure throws with `:index` and `:op`.
 
-`(make cls props parent)` accepts the same construction options as [`ui/build`](ui.md):
+Each built-in class has a constructor named after it without the leading `Q`:
+`(qt/Label)`, `(qt/Label props)` and `(qt/Label props parent)` create a
+`QLabel`. `[qt/Label props]` describes the same node in a [`ui`](ui.md) tree
+without creating anything. Constructors accept the same construction options
+as `ui/build`:
 
 ```clojure
-(def bar (qt/make :QWidget {:layout [:hbox {:margins 0 :spacing 4}]} win))
-(qt/make :QComboBox {:items ["Sine" "Square" "Saw"] :current-text "Saw"} bar)
+(def bar (qt/Widget {:layout [:hbox {:margins 0 :spacing 4}]} win))
+(qt/ComboBox {:items ["Sine" "Square" "Saw"] :current-text "Saw"} bar)
 ```
 
 `:layout` accepts `:vbox`, `:hbox`, `:grid`, or `:flow` (a wrapping row),
@@ -41,13 +45,13 @@ optionally paired with a map of `:spacing` and `:margins` (one integer or
 `[left top right bottom]`). `:items` populates a `QComboBox` or `QListWidget`
 before Qt properties are written, so initial selection can refer to an item.
 
-`make` places ordinary child widgets through the parent's layout or container. Pass
+A constructor places ordinary child widgets through the parent's layout or container. Pass
 `:stretch` for a box or flow layout, or `:cell [row column]` (optionally with
 row and column spans) for a grid. For an existing child, `place!` accepts
 those same placement options; `add!` accepts `{:stretch n}` or
 `{:row r :column c}`.
 
-For `QStackedWidget`, `QTabWidget` and `QSplitter`, `make` and `add!` append a page or pane instead. Supply a tab label with `(make :QWidget {:tab-title "Tasks"} tabs)` or `(add! tabs page {:tab-title "Tasks"})`. Set `:current-index` after adding pages. A `QScrollArea` takes one content widget; adding a different widget while occupied throws. Non-widget objects such as timers still use ordinary parent ownership with `make`.
+For `QStackedWidget`, `QTabWidget` and `QSplitter`, a constructor and `add!` append a page or pane instead. Supply a tab label with `(qt/Widget {:tab-title "Tasks"} tabs)` or `(add! tabs page {:tab-title "Tasks"})`. Set `:current-index` after adding pages. A `QScrollArea` takes one content widget; adding a different widget while occupied throws. Non-widget objects such as timers still use ordinary parent ownership with their constructors.
 
 Windows such as `QDialog`, `QMenu`, and `QMainWindow` keep their window
 behavior when given a parent. The parent owns them, but they do not consume a
@@ -56,7 +60,7 @@ widget class, use the construction-only `:window-type` option (`:window`,
 `:dialog`, `:tool`, `:popup`, or `:tooltip`):
 
 ```clojure
-(qt/make :QFrame {:window-type :popup :layout :vbox} win)
+(qt/Frame {:window-type :popup :layout :vbox} win)
 ```
 
 This does not show, position, or make the new window modal.
@@ -87,7 +91,7 @@ Read-only properties (`describe` reports them as `:read-only`) read with the sam
 ## Item values and roles
 
 ```clojure
-(qt/make :QComboBox
+(qt/ComboBox
   {:items [{:text "Studio" :value :north :roles {:tool-tip "North entrance"}}
            {:text "Studio" :value :south}]
    :current-value :south})
@@ -113,7 +117,7 @@ selection signals unless the widget is quieted.
 
 ## Threading and REPL rules
 
-Object operations (`make`, `get`, `set!`, `on!`, `gui`, …) may be called from any thread while the event loop runs: calls from outside the GUI thread are queued and waited on, up to `*gui-timeout-ms*` (default 5000). Before an application exists they run inline; once the loop has stopped, calls from other threads throw `"cljn-qt: GUI event loop is stopped"`. Lifecycle functions have their own thread rules (see [below](#lifecycle-and-nrepl)): `run!` must be called on the application thread. Handlers and `later!` jobs run on the GUI thread. Do long work in a `future`, then update widgets with normal API calls or `later!`; a busy GUI thread causes callers to receive a `"GUI thread busy"` exception. `cljn-qt.task` runs background work with progress, cancellation and results delivered on the GUI thread. See [threads.md](threads.md).
+Object operations (the constructors, `get`, `set!`, `on!`, `gui`, …) may be called from any thread while the event loop runs: calls from outside the GUI thread are queued and waited on, up to `*gui-timeout-ms*` (default 5000). Before an application exists they run inline; once the loop has stopped, calls from other threads throw `"cljn-qt: GUI event loop is stopped"`. Lifecycle functions have their own thread rules (see [below](#lifecycle-and-nrepl)): `run!` must be called on the application thread. Handlers and `later!` jobs run on the GUI thread. Do long work in a `future`, then update widgets with normal API calls or `later!`; a busy GUI thread causes callers to receive a `"GUI thread busy"` exception. `cljn-qt.task` runs background work with progress, cancellation and results delivered on the GUI thread. See [threads.md](threads.md).
 
 Re-evaluating `on!` replaces that signal's handler (or the handler under the same key). Pass a var (`#'on-click`) when redefinition should take effect immediately. Use `defonce` for windows you do not want to recreate on every evaluation.
 

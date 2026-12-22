@@ -13,13 +13,13 @@ function. The design and its rules are in the
 ```clojure
 (let [{:keys [root ids]}
       (ui/build
-        [:QWidget {:layout [:vbox {:spacing 6 :margins 8}] :window-title "Login"}
-         [:QLabel {:text "Name"}]
-         [:QLineEdit {:id :name :on {:return-pressed #(submit!)}}]
-         [:QWidget {:layout :grid}
-          [:QLabel {:text "Remember" :cell [0 0]}]
-          [:QCheckBox {:id :remember :cell [0 1]}]
-          [:QPushButton {:text "OK" :cell [1 0 1 2] :on {:clicked #(submit!)}}]]])]
+        [qt/Widget {:layout [:vbox {:spacing 6 :margins 8}] :window-title "Login"}
+         [qt/Label {:text "Name"}]
+         [qt/LineEdit {:id :name :on {:return-pressed #(submit!)}}]
+         [qt/Widget {:layout :grid}
+          [qt/Label {:text "Remember" :cell [0 0]}]
+          [qt/CheckBox {:id :remember :cell [0 1]}]
+          [qt/PushButton {:text "OK" :cell [1 0 1 2] :on {:clicked #(submit!)}}]]])]
   (qt/show! root)
   (qt/get (:name ids) :text))
 ```
@@ -46,10 +46,10 @@ shares its spare width in proportion to positive `:stretch` factors. Children
 without stretch keep their preferred width. To keep related controls
 together, put them in a child widget with its own layout.
 
-Props may be omitted (`[:QLabel]`). Children can be seqs (`(for …)`) and
-`nil`s, which are skipped, so `(when show? [:QLabel …])` works.
+Props may be omitted (`[qt/Label]`). Children can be seqs (`(for …)`) and
+`nil`s, which are skipped, so `(when show? [qt/Label …])` works.
 `(ui/build node parent)` builds into an existing widget. Layouts, items,
-ordinary Qt properties and placement share the [`qt/make`](core.md) path.
+ordinary Qt properties and placement share the [constructors'](core.md) path.
 Tree identity and lifecycle keys such as `:id`, `:key`, and `:on-create`
 are specific to `cljn-qt.ui`.
 
@@ -59,7 +59,7 @@ for that build is destroyed first.
 ## Controlled widgets
 
 ```clojure
-[:QSpinBox {:minimum 30 :maximum 300 :value bpm
+[qt/SpinBox {:minimum 30 :maximum 300 :value bpm
             :quiet #{:value}
             :on {:value-changed set-bpm!}}]
 ```
@@ -77,7 +77,7 @@ include `:minimum` in the set to silence that write too.
 ## One-time setup
 
 ```clojure
-[:QPushButton {:text "Continue" :on-create #(icons/install! % :continue)}]
+[qt/PushButton {:text "Continue" :on-create #(icons/install! % :continue)}]
 ```
 
 `:on-create` runs on the GUI thread after the widget has its properties,
@@ -95,10 +95,10 @@ values that need to change on later renders.
 own children. Put `:layout` on the content widget, not the container.
 
 ```clojure
-(ui/build [:QTabWidget {:current-index 1}
-           [:QScrollArea {:tab-title "Entries" :widget-resizable true}
-            [:QWidget {:layout :vbox} [:QLabel {:text "First entry"}]]]
-           [:QSplitter {:tab-title "Details"} [:QListWidget] [:QTextEdit]]])
+(ui/build [qt/TabWidget {:current-index 1}
+           [qt/ScrollArea {:tab-title "Entries" :widget-resizable true}
+            [qt/Widget {:layout :vbox} [qt/Label {:text "First entry"}]]]
+           [qt/Splitter {:tab-title "Details"} [qt/ListWidget] [qt/TextEdit]]])
 
 ;; Or mount an independently reactive tree in an existing empty scroll area:
 (ui/mount! area #'entries-view {:watch [entries]})
@@ -149,14 +149,14 @@ leave it as a stray top-level window.
 
 (defn view []
   (let [{:keys [title items]} @state]
-    [:QWidget {:layout :vbox :window-title title}
-     [:QLineEdit {:id :input
+    [qt/Widget {:layout :vbox :window-title title}
+     [qt/LineEdit {:id :input
                   :on {:return-pressed
                        #(let [input (:input (ui/ids @app))]
                           (add-item! (qt/get input :text))
                           (qt/set! input :text ""))}}]
      (for [{:keys [id text]} items]
-       [:QLabel {:key id :text text}])]))
+       [qt/Label {:key id :text text}])]))
 
 (reset! app (ui/mount! nil view {:watch [state]}))
 (qt/show! (ui/root @app))
@@ -275,7 +275,7 @@ are skipped:
 (let [n (atom 0)
       increment! (fn [] (swap! n inc))]
   (ui/mount! nil
-    (fn [] [:QPushButton {:text (str @n) :on {:clicked increment!}}])
+    (fn [] [qt/PushButton {:text (str @n) :on {:clicked increment!}}])
     {:watch [n]}))
 ```
 
@@ -288,11 +288,11 @@ and pass the lookup to the view:
 
 (defn seq-view [step-handler]
   (let [{:keys [rows]} @grid]
-    [:QWidget {:layout :vbox}
+    [qt/Widget {:layout :vbox}
      (for [[r {:keys [on]}] (map-indexed vector rows)]
-       [:QWidget {:key r :layout :hbox}
+       [qt/Widget {:key r :layout :hbox}
         (for [st (range 16)]
-          [:QPushButton {:key st :checkable true :checked (contains? on st)
+          [qt/PushButton {:key st :checkable true :checked (contains? on st)
                          :on {:clicked (step-handler r st)}}])])]))
 
 (let [step-handler (memoize (fn [r st] (fn [] (toggle-step! r st))))]

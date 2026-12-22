@@ -110,7 +110,7 @@ These are stored writable properties; no external atom backing, read-only
 accessors or reset methods yet.
 
 ```clojure
-(def c (qt/make :Counter))       ; within qt/run! setup or after qt/start!
+(def c (Counter))                ; within qt/run! setup or after qt/start!
 (qt/get c :value)
 (qt/on! c :changed println)
 (qt/set! c :value 4)             ; stores and emits, unless unchanged
@@ -160,7 +160,7 @@ of `qt/run!`; they never unwind through Qt's event loop.
 ### Ownership and cleanup
 
 ```clojure
-(def c (qt/make :Counter {} window)) ; parent-owned, like other Qt objects
+(def c (Counter {} window))        ; parent-owned, like other Qt objects
 (qt/alive? c)
 (qt/off! c :changed)
 (qt/destroy! c)                      ; deleteLater; handle dies after Qt processes it

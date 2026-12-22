@@ -74,7 +74,7 @@ C++ exceptions do not supply a throw-site trace.
 
 ## Classes
 
-QObject and every class `qt/make` knows (`QWidget`, `QComboBox`, `QLabel`, …)
+QObject and every class with a `qt/` constructor (`QWidget`, `QComboBox`, `QLabel`, …)
 are predefined; declaring them is a no-op. For any other public Qt class,
 declare it at top level. Repeating a declaration (`require :reload`) is
 harmless, as for `defenum`, `defsignal` and `defctor`:
@@ -143,7 +143,7 @@ Arguments convert as above. Repeating a declaration is harmless. Static
 methods need no declaration: `(cpp/QDir.cleanPath (str "/a/../b"))`.
 Parameters of view types such as `QAnyStringView` (`QColor::fromString`)
 don't convert; wrap them in a `cpp/raw` function taking `QString`. Classes in
-`qt/make`'s built-in list don't need `defctor`.
+the `qt/` constructors' built-in list don't need `defctor`.
 
 ### Enums and flags
 
@@ -230,7 +230,7 @@ them when the code compiles instead, and convert arguments by C++ type:
 - **Don't block the GUI thread on a worker** that itself calls `with` (or any
   `qt/` function): the worker waits for the GUI thread, which times out as
   "GUI thread busy". Send results back with `qt/later!`.
-- Qt objects owned by cljn-qt (`qt/make`, children) are destroyed by Qt
+- Qt objects owned by cljn-qt (the `qt/` constructors, children) are destroyed by Qt
   parenting or `qt/destroy!`. Don't `delete` them through the pointer.
 - Calls run unchecked native code. A wrong argument type fails at compile
   time; a logic error, such as an out-of-range index, does whatever Qt does.

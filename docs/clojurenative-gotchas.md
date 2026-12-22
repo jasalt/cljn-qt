@@ -173,7 +173,7 @@ has more variants.
 The whole `do` is analyzed before the `cpp/raw` is compiled. As separate
 top-level forms it works. Emit declarations from one macro and reference them
 from later forms, or dispatch at runtime: `defqobject` registers a factory from
-inside the `cpp/raw` (a static initializer) and `qt/make` looks it up by name.
+inside the `cpp/raw` (a static initializer) and a constructor looks it up by name.
 
 ## Downcasting QObject pointers
 
@@ -248,7 +248,7 @@ conversion's checking matters.
 Qt owns is freed with plain `delete`: parented children, `deleteLater`,
 `qt/destroy!`. That aborts with `free(): invalid size`. Construct objects
 that Qt will own with `native/defctor` and `native/make`, which allocate
-with C++ `new` on the GUI thread, or use `qt/make`.
+with C++ `new` on the GUI thread, or use a `qt/` constructor.
 
 ## Enums need one `convert<T>` specialization each
 

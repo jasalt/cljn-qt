@@ -11,7 +11,7 @@
   (:require [domain.flight :as flight] [mounted.flight :as m] [support.effects :as fx]
             [cljn-qt.core :as qt] [cljn-qt.native :as n] [cljn-qt.ui :as ui]))
 
-;; QVariantAnimation isn't in the qt/make class list: construct it typed.
+;; QVariantAnimation has no qt/ constructor: construct it typed.
 (n/defctor QVariantAnimation [QObject*])
 
 (def fade-ms 300)

@@ -92,8 +92,8 @@ esac
 
 (defn -main [& _]
   (qt/run! (fn []
-             (let [w (qt/make :QWidget {:window-title "my-app" :layout :vbox})]
-               (qt/make :QLabel {:text "Hello"} w)
+             (let [w (qt/Widget {:window-title "my-app" :layout :vbox})]
+               (qt/Label {:text "Hello"} w)
                (qt/show! w)))))
 ```
 

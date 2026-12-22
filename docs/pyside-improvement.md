@@ -11,7 +11,7 @@ rules:
 
 | Layer | Use it for | Checked |
 |-------|-----------|---------|
-| Data-oriented Qt (`qt/make`, `get`, `set!`, `on!`) | The default: any whitelisted or runtime class | At runtime, with suggestions |
+| Data-oriented Qt (constructors such as `qt/Label`, `get`, `set!`, `on!`) | The default: any whitelisted or runtime class | At runtime, with suggestions |
 | Typed native (`native/with`) | Non-slot API, hot paths; bind once per operation | C++ calls at compile time, object ids at runtime |
 | Typed signals (`defsignal`, `connect!`) | Check signal signatures, not faster delivery (B3) | Signal declaration at compile time, connection at runtime |
 | Class definition (runtime, moc, generated) | New classes, virtual overrides | Depends on the backend |
@@ -177,7 +177,7 @@ application code, beyond `native/with`.
     Overloads are written `(defsignal QComboBox activated [int])`.
   - Kebab-case keywords map to C++ names, as in the rest of the API.
   - Overloaded signals take an explicit parameter list, e.g.
-    `[:QComboBox/activated [:int]]`.
+    `[qt/ComboBox/activated [:int]]`.
   - Connections use the receiver as context, are keyed like `qt/on!`, and are
     removed with `qt/off!`.
   - Exact C++ spelling stays available in the escape hatch.
@@ -302,7 +302,7 @@ Also done: [`cljn-qt.ui`](qt-api/ui.md)
 grid cells, spans, spacing and margins as data. Order:
 
 1. **Data-driven construction, not reactive:**
-   `(ui/build [:QWidget {:layout :vbox} [:QLabel {:id :l :text "x"}]])`
+   `(ui/build [qt/Widget {:layout :vbox} [qt/Label {:id :l :text "x"}]])`
    returns `{:root id :ids {:l id}}`.
    This is useful on its own and fixes the tree format.
 2. **Design ADR for reconciliation**, covering:

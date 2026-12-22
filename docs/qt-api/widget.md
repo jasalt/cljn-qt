@@ -14,7 +14,7 @@ call ClojureNative. It uses only public Qt headers and works in both JIT and AOT
    :size-hint (fn [_] {:width 200 :height 100})
    :close-event (fn [id _] (not (qt/state id :dirty)))})   ; false vetoes
 
-(def pad (qt/make :Pad {:window-title "pad"}))
+(def pad (Pad {:window-title "pad"}))
 ```
 
 ## Supported overrides
@@ -51,7 +51,7 @@ models, use `cljn-qt.model`'s notification functions (`insert!`, `changed!`,
 The fallback is used, and ClojureNative is not called, when:
 
 - the object is still being constructed. Virtual functions called from a
-  constructor are skipped this way. Only `qt/make` marks the object ready, so
+  constructor are skipped this way. Only the constructor marks the object ready, so
   a class instantiated directly in C++ always uses the fallback;
 - the handler returns `:default`, or `nil` for value overrides;
 - the handler throws, or its result does not convert. The error goes to
@@ -68,7 +68,7 @@ The fallback is used, and ClojureNative is not called, when:
   handlers. A different base or key set throws an ex-info naming the compiled
   shape: use a new name or restart.
 - `defwidget` compiles C++, so it must be a top-level form ahead of the first
-  `qt/make`.
+  a constructor such as `Pad`.
 - A generated class has no `Q_OBJECT`, so it can't add signals, slots or
   properties. Use `qt/state` for data, and a separate `defqobject` or runtime
   object for new signals (plan phase 3b).

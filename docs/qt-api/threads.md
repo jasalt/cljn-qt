@@ -253,8 +253,8 @@ graph on the GUI thread:
 ```clojure
 (let [{:keys [status value]} @(r/resource #(search @query))]
   (case status
-    :loading [:QLabel {:text "Searching..."}]
-    :error   [:QLabel {:text "Search failed"}]
+    :loading [qt/Label {:text "Searching..."}]
+    :error   [qt/Label {:text "Search failed"}]
     [result-list value]))
 ```
 

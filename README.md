@@ -7,6 +7,9 @@ object calls made from other threads run on the GUI thread while its event
 loop runs. Optional layers on top add declarative UI, custom painting, list
 models, class definitions and typed C++ access.
 
+Version 0.2.0 replaces class keywords with constructors (`qt/Label` for `QLabel`);
+see the [migration guide](docs/qt-api/migrating-to-0.2.md).
+
 Formerly jank-qt: namespaces are now `cljn-qt.*` and headers `cljn_qt/*.hpp`.
 The tooling and sources still use the `jank` binary and `.jank` files, which
 ClojureNative keeps supporting during its
@@ -15,17 +18,17 @@ ClojureNative keeps supporting during its
 ```clojure
 (require '[cljn-qt.core :as qt] '[cljn-qt.ui :as ui])
 
-(def win (qt/make :QWidget {:window-title "Hello" :layout :vbox}))
-(def label (qt/make :QLabel {:text "Hello"} win))
+(def win (qt/Widget {:window-title "Hello" :layout :vbox}))
+(def label (qt/Label {:text "Hello"} win))
 (qt/show! win)
 (qt/set! label :text "Updated from the REPL")
 
 ;; Or declaratively, re-rendered when the atom changes:
 (defonce n (atom 0))
 (defn view []
-  [:QWidget {:layout :vbox}
-   [:QLabel {:text (str "Count: " @n)}]
-   [:QPushButton {:text "+1" :on {:clicked #(swap! n inc)}}]])
+  [qt/Widget {:layout :vbox}
+   [qt/Label {:text (str "Count: " @n)}]
+   [qt/PushButton {:text "+1" :on {:clicked #(swap! n inc)}}]])
 (qt/show! (ui/root (ui/mount! nil #'view {:watch [n]})))
 ```
 
@@ -169,6 +172,7 @@ Match the `.desktop` filename to the reported ID, with `.desktop` appended. To g
 
 API guides in [`docs/qt-api`](docs/qt-api):
 
+- [Migrating from 0.1.0](docs/qt-api/migrating-to-0.2.md): constructors replace `qt/make` and class keywords
 - [Core](docs/qt-api/core.md): objects, properties, signals, events, values, threading and error rules
 - [Declarative UI](docs/qt-api/ui.md): `ui/build` and `ui/mount!`
 - [Simulated user input](docs/qt-api/test.md): `cljn-qt.test` for offscreen tests

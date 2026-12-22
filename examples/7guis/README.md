@@ -31,9 +31,9 @@ It's short and direct. But every handler has to know every widget its change aff
 
 ```clojure
 (defn view [n]
-  [:QWidget {:layout :hbox}
-   [:QLineEdit {:text (str @n) :read-only true}]
-   [:QPushButton {:text "Count" :on {:clicked #(swap! n inc)}}]])
+  [qt/Widget {:layout :hbox}
+   [qt/LineEdit {:text (str @n) :read-only true}]
+   [qt/PushButton {:text "Count" :on {:clicked #(swap! n inc)}}]])
 
 (ui/mount! nil #(view n) {:watch [n]})
 ```

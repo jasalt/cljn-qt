@@ -40,7 +40,7 @@ The raw examples (`moc-demo`, `dbus-monitor`) and moc-backed DSL examples
      :slots [{:name "advance" :handler #'advance!}]
      :methods [{:name "scaled" :params [:int] :result :int :handler #'scaled}]}))
 
-(def obj (qt/make Counter {:value 5}))
+(def obj (Counter {:value 5}))
 (qt/on! obj :value-changed println)
 (d/invoke! obj :advance)             ; => nil, prints 6
 (d/invoke! obj :scaled 10)           ; => 60
@@ -52,7 +52,8 @@ The raw examples (`moc-demo`, `dbus-monitor`) and moc-backed DSL examples
 ```
 
 `define!` is a function, not a macro: declarations are runtime data. It returns
-the class keyword for `qt/make`.
+a constructor: `(Counter props parent)`, or `[Counter props]` in a `ui` tree.
+`(qt/constructor-class Counter)` is the class keyword.
 
 ### Properties
 

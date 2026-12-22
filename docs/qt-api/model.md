@@ -10,8 +10,8 @@ Run `./dev model-demo` (REPL) or `./run model-demo` (AOT).
 (defn cell [id {:keys [row]} role]
   (when (= role :display) (nth (qt/state id :items []) row)))
 ;; Inside Qt setup:
-(let [w (qt/make :QWidget {:layout :vbox})
-      v (qt/make :QListView {} w)
+(let [w (qt/Widget {:layout :vbox})
+      v (qt/ListView {} w)
       m (model/make {:row-count #'rows :data #'cell} w)]
   (qt/assoc-state! m :items ["One" "Two"])
   (model/attach! v m)

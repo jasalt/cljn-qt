@@ -17,10 +17,11 @@ that builds it:
    :signals [{:name "pinged" :params [:string]}]
    :slots [{:name "bump" :params [:int] :handler #'bump!}]})
 
-(qt/make :Pad {} window)
+(Pad {} window)
 ```
 
-`defclass` evaluates to the class keyword. It expands to the backend's own
+`defclass` defines the constructor `Pad` in the current namespace and
+evaluates to it. It expands to the backend's own
 form, so everything in that backend's guide still applies.
 
 | Backend | Expands to | Base | Overrides | New metadata | Needs |
@@ -124,11 +125,11 @@ backends differ:
 |---|---|---|---|
 | Re-evaluate the same definition | replaces handlers | no-op | returns the existing class |
 | Change the shape | throws; new name or restart | throws; restart | throws; or a new version with `:on-change :version` |
-| Existing instances | unchanged | unchanged | keep the old class; recreate them from the new keyword |
+| Existing instances | unchanged | unchanged | keep the old class; recreate them from the new constructor |
 | Class built | at compile time (C++) | at compile time (moc + C++) | when `define!` runs, no compiler |
 
 With `:on-change :version` in a `:runtime` spec, a changed shape creates a
-new class (`:Pad_2`) and `defclass` returns its keyword.
+new class (`:Pad_2`) and `defclass` redefines the constructor `Pad` to create it.
 `dynamic/class-of` returns the latest version.
 Old versions stay allocated and instances are not migrated. Runtime
 subclasses pick up a new base version only when they are redefined.
@@ -148,7 +149,7 @@ from public-header helpers instead of subclasses:
 
 | Need | Use |
 |---|---|
-| UI | whitelisted native widgets via `qt/make` (properties, signals, layouts) |
+| UI | whitelisted native widgets via constructors such as `qt/Label` (properties, signals, layouts) |
 | Mouse, key, resize, close events | `qt/on-event!` |
 | Custom drawing | [`paint/make`](paint.md) |
 | List model | [`model/make`](model.md) |
