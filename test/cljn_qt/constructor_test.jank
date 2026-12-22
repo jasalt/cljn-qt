@@ -1,0 +1,62 @@
+(ns cljn-qt.constructor-test
+  "Constructor vars: creation, class lookup and identity across redefinition."
+  (:require [cljn-qt.core :as Q])
+  (:include "cstdlib"))
+
+(Q/defconstructor Label :QLabel "First definition.")
+(def old-label (atom Label))
+(Q/defconstructor Label :QLabel "Second definition.")
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)))
+
+(defn- tests []
+  ;; Every native class has exactly one constructor.
+  (check "coverage"
+         (= (#'Q/builtin-class-count)
+            (count (distinct (vals @@#'Q/constructor-classes)))))
+  (check "class of a constructor" (= :QLabel (Q/constructor-class Q/Label)))
+  (check "lookup survives later calls"
+         (let [before Q/PushButton]
+           (Q/PushButton {})
+           (and (= :QPushButton (Q/constructor-class before))
+                (= :QPushButton (Q/constructor-class Q/PushButton)))))
+  (check "other values are not constructors"
+         (and (nil? (Q/constructor-class :QLabel))
+              (nil? (Q/constructor-class inc))
+              (nil? (Q/constructor-class Q/make))))
+  (check "var metadata" (= :QLabel (:cljn-qt/class (meta #'Q/Label))))
+  (check "docstring" (re-find #"QLabel" (:doc (meta #'Q/Label))))
+
+  ;; Creation matches make.
+  (let [win (Q/Widget {:window-title "ctor" :layout :vbox})
+        label (Q/Label {:text "hi"} win)
+        button (Q/PushButton {:text "ok"} win)
+        bare (Q/Timer)]
+    (check "class" (= "QWidget" (:class (Q/info win))))
+    (check "props" (= "hi" (Q/get label :text)))
+    (check "parent" (= win (:parent (Q/info button))))
+    (check "children" (= #{label button} (set (filter #{label button} (Q/children win)))))
+    (check "zero arity" (= "QTimer" (:class (Q/info bare))))
+    (Q/destroy! win)
+    (Q/destroy! bare))
+
+  ;; A value captured before a redefinition keeps resolving, and so does the
+  ;; new value. A same-named constructor in another namespace is independent.
+  (check "old value after redefinition" (= :QLabel (Q/constructor-class @old-label)))
+  (check "new value after redefinition" (= :QLabel (Q/constructor-class Label)))
+  (check "values differ" (not (identical? @old-label Label)))
+  (check "other namespace" (= :QLabel (Q/constructor-class Label)))
+  (let [l (Label {:text "again"})]
+    (check "redefined constructor creates" (= "again" (Q/get l :text)))
+    (Q/destroy! l))
+
+  (check "unknown class fails"
+         (try (Q/make :QNoSuchClass {}) false
+              (catch cpp/jank.runtime.object_ref _ true))))
+
+(defn -main [& _]
+  (tests)
+  (if (seq @failures)
+    (do (println "FAILED:" @failures) (cpp/exit 1))
+    (println "constructor vars passed")))

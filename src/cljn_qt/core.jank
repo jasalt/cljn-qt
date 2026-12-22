@@ -570,6 +570,57 @@
                    (cpp/jqt.destroy id)
                    (when-not @running (cpp/jqt.drain_deletes))))))))))
 
+;; Constructor identity. A defn value can't hold metadata and is replaced by
+;; its compiled twin on first call (docs/clojurenative-issues.md #6, #15), so
+;; a constructor is recognised by a map from function values to class keys.
+;; defconstructor realizes the value before registering it. The map only
+;; grows: values captured before a redefinition keep resolving.
+(defonce ^:private constructor-classes (atom {}))
+
+(defn constructor-class
+  "Class keyword (:QLabel) of a constructor such as Label, or nil for any
+   other value. Never calls f."
+  [f]
+  (clojure.core/get @constructor-classes f))
+
+(defn register-constructor!
+  "Record f as the constructor of cls. Used by defconstructor."
+  [f cls]
+  (swap! constructor-classes assoc f cls)
+  nil)
+
+(defmacro defconstructor
+  "Define sym as a constructor of the class keyword cls: (sym), (sym props)
+   and (sym props parent) create an object like make. As the head of a ui node
+   vector, sym describes the node instead. The var carries :cljn-qt/class."
+  [sym cls doc]
+  `(do
+     (defn ~(vary-meta sym assoc :cljn-qt/class cls) ~doc
+       ([] (make ~cls {} 0))
+       ([props#] (if (= props# ::realize) ~cls (make ~cls props# 0)))
+       ([props# parent#] (make ~cls props# parent#)))
+     ;; The first call replaces the deferred function by its compiled value.
+     (~sym ::realize)
+     (register-constructor! ~sym ~cls)
+     (var ~sym)))
+
+(defmacro ^:private defconstructors [& names]
+  `(do
+     ~@(map (fn [n]
+              `(defconstructor ~n ~(keyword (str "Q" n))
+                 ~(str "Create a Q" n " with props and a parent id: (" n "), ("
+                       n " props), (" n " props parent). See make.")))
+            names)))
+
+(defconstructors
+  CalendarWidget CheckBox ComboBox CommandLinkButton DateEdit DateTimeEdit Dial
+  DoubleSpinBox FontComboBox Frame GroupBox KeySequenceEdit LCDNumber Label
+  LineEdit ListView ListWidget PlainTextEdit ProgressBar PushButton RadioButton
+  ScrollArea ScrollBar Slider SpinBox Splitter StackedWidget TabWidget TextEdit
+  TimeEdit ToolButton Widget MainWindow Dialog Menu Timer)
+
+(defn- builtin-class-count [] (gui #(cpp/jqt.builtin_class_count)))
+
 (defn app
   "Object id of the QApplication, created if needed. Its properties work with
    get and set!: (set! (app) {:quit-on-last-window-closed false

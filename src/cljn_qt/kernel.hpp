@@ -395,6 +395,14 @@ namespace jqt
 #undef JQT_IS
     return !std::strcmp(name, "QObject");
   }
+  inline int builtin_class_count()
+  {
+    int n{};
+#define JQT_COUNT(T) ++n;
+    JQT_CLASSES(JQT_COUNT)
+#undef JQT_COUNT
+    return n;
+  }
   // A fresh parentless QWidget reports Qt::Window even when it is meant
   // to become an ordinary child. Specialized window types and explicitly
   // requested window types instead retain their flags when parented.
