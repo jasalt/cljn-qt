@@ -347,6 +347,7 @@
 ;; map from function values to class keys. Each class has one constructor.
 (defonce ^:private constructor-classes (atom {})) ; fn -> class keyword
 (defonce ^:private class-constructors (atom {}))  ; class keyword -> fn
+(defonce ^:private constructor-names (atom {}))   ; class keyword -> "qt/Label"
 
 (defn constructor-class
   "Class keyword (:QLabel) of a constructor such as Label, or nil for any
@@ -596,7 +597,8 @@
    vars. The class isn't checked here: in an AOT module a defqobject class is
    registered by a static initializer that may run after this. Calling the
    constructor of an unknown class throws."
-  [cls]
+  ([cls] (constructor-for cls (name cls)))
+  ([cls display]
   (or (clojure.core/get @class-constructors cls)
       (do (when-not (keyword? cls)
             (throw (ex-info (str "cljn-qt: class must be a keyword: " (pr-str cls)) {:class cls})))
@@ -609,8 +611,40 @@
                      (fn [m] (if (contains? m cls)
                                m
                                (do (swap! constructor-classes assoc f cls)
+                                   (swap! constructor-names assoc cls display)
                                    (assoc m cls f)))))
-              cls)))))
+              cls))))))
+
+(defn- similarity
+  "Sort key of candidate against query strings: a shared prefix first, then
+   the smallest edit distance."
+  [queries candidate]
+  (let [d (apply min (map #(@#'c/edit-distance % candidate) queries))
+        prefix? (some #(or (str/starts-with? % candidate) (str/starts-with? candidate %)) queries)]
+    [(if prefix? 0 1) d]))
+
+(defn nearest-constructors
+  "How code names the registered constructors nearest to x (a keyword, symbol
+   or string such as :QLable, 'Label or \"PushButon\"), best first: an exact
+   class match alone, else up to three close names. For error messages."
+  [x]
+  (let [q (name x)
+        ;; :QLabel and Label both mean qt/Label.
+        queries (distinct (cond-> [q] (and (str/starts-with? q "Q") (> (count q) 1)) (conj (subs q 1))))
+        entries (for [[cls display] @constructor-names]
+                  [cls display (last (str/split display #"/"))])
+        exact (some (fn [[cls display short]]
+                      (when (or (= q (name cls)) (= q short) (= q display)) display))
+                    entries)]
+    (if exact
+      [exact]
+      (->> entries
+           (map (fn [[cls display short]]
+                  [(first (sort [(similarity queries (name cls)) (similarity queries short)])) display]))
+           (filter (fn [[[prefix? d] _]] (or (zero? prefix?) (<= d (max 2 (quot (count q) 3))))))
+           (sort-by (fn [[k display]] [k display]))
+           (take 3)
+           (mapv second)))))
 
 (defmacro defconstructor
   "Define sym as a constructor of the class keyword cls: (sym), (sym props)
@@ -622,7 +656,8 @@
   [sym cls doc]
   `(def ~(vary-meta sym assoc :cljn-qt/class cls :doc doc
                     :arglists ''([] [props] [props parent]))
-     (@(var cljn-qt.core/constructor-for) ~cls)))
+     (@(var cljn-qt.core/constructor-for)
+       ~cls ~(if (= "cljn-qt.core" (str (ns-name *ns*))) (str "qt/" sym) (str (ns-name *ns*) "/" sym)))))
 
 (defmacro ^:private defconstructors [& names]
   `(do

@@ -33,7 +33,8 @@ Each built-in class has a constructor named after it without the leading `Q`:
 `(qt/Label)`, `(qt/Label props)` and `(qt/Label props parent)` create a
 `QLabel`. `[qt/Label props]` describes the same node in a [`ui`](ui.md) tree
 without creating anything. `(qt/describe qt/Label)` lists its properties,
-signals and methods. Constructors accept the same construction options as
+signals and methods. `(qt/nearest-constructors :QLable)` returns the names of
+the closest constructors (`["qt/Label"]`), as `ui` error messages do. Constructors accept the same construction options as
 `ui/build`:
 
 ```clojure

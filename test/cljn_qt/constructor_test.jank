@@ -76,6 +76,13 @@
          (try (@#'Q/constructor-for "QLabel") false
               (catch cpp/jank.runtime.object_ref _ true)))
 
+  ;; Names for error messages: built-ins as qt/Name, others by namespace.
+  (check "nearest built-in" (= ["qt/Label"] (Q/nearest-constructors :QLabel)))
+  (check "nearest by short name" (= ["qt/Label"] (Q/nearest-constructors "Label")))
+  (check "nearest misspelt" (= "qt/ComboBox" (first (Q/nearest-constructors 'ComboBx))))
+  ;; A class keeps the name it was first registered under.
+  (check "class keeps its first name" (= ["qt/PushButton"] (Q/nearest-constructors :QPushButton)))
+  (check "nothing near" (= [] (Q/nearest-constructors :Zzzzzzzzzzzz)))
   ;; describe takes a constructor as well as a class keyword.
   (check "describe constructor" (= (Q/describe :QSlider) (Q/describe Q/Slider)))
   (check "describe class" (= "QSlider" (:class (Q/describe Q/Slider)))))

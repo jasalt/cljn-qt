@@ -15,8 +15,10 @@ There is no compatibility mode. Code that needs the old API can use the
 
 A constructor name is the Qt class name without the leading `Q`. Calling it
 creates an object. As the head of a `ui` node vector it describes the node and
-creates nothing. `ui/parse` and `ui/build` reject a keyword head with a message
-naming the constructor to use.
+creates nothing. `ui/parse` and `ui/build` reject a keyword, symbol or string
+head with a message naming the nearest constructors, also for misspellings
+(`[:QLable]` suggests `qt/Label`). The names are in the error's
+`:suggestions`, and `(qt/nearest-constructors x)` returns them.
 
 ## What changed
 

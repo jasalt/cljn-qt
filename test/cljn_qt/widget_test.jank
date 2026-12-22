@@ -64,6 +64,8 @@ inline bool unready_falls_back() {
 (defn- spec-tests []
   (assert (identical? TestPanel panel-result))
   (assert (= :TestPanel (qt/constructor-class panel-result)))
+  ;; Error messages name a defined class by its namespace.
+  (assert (= ["cljn-qt.widget-test/TestPanel"] (qt/nearest-constructors 'TestPanel)))
   ;; A different override set under a compiled name is refused up front.
   (let [shape w/check-shape!]
     (assert (thrown? #(shape 'TestPanel :QWidget [:size-hint])))

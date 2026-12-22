@@ -6,7 +6,7 @@
               [qt/LineEdit {:id :name :on {:text-changed #(prn %)}}]])
    ;=> {:root 12 :ids {:label 13 :name 14}}
 
-   A node is [class props & children]; props may be omitted. Children may be
+   A node is [constructor props & children]; props may be omitted. Children may be
    nested seqs (from for/map) and nils, which are skipped.
 
    Props are qt/set! properties, plus:
@@ -24,7 +24,8 @@
              before the other props, with signals blocked, only on change
    build is not reactive. mount! keeps a tree in sync with a view function,
    following docs/adr/2026-12-09-declarative-ui-reconciliation.md."
-  (:require [cljn-qt.core :as qt])
+  (:require [cljn-qt.core :as qt]
+            [clojure.string :as str])
   (:include "cljn_qt/kernel.hpp"))
 
 (def ^:private reserved #{:id :key :layout :on :on-create :quiet :cell :stretch :items :current-value :tab-title :window-type})
@@ -40,15 +41,21 @@
 
 (defn- head-class
   "Class keyword of a node head, which must be a constructor such as
-   qt/Label. Never calls the head."
+   qt/Label. Never calls the head. A keyword, symbol or string head is
+   rejected with the nearest constructor names."
   [node]
   (let [head (first node)]
     (or (qt/constructor-class head)
-        (fail! (if (keyword? head)
-                 (str "node head " head " is a class keyword; use the constructor, e.g. [qt/"
-                      (subs (name head) 1) " props? & children]")
-                 "node head must be a constructor, e.g. [qt/Label props? & children]")
-               {:node node :head head}))))
+        (if (or (keyword? head) (symbol? head) (string? head))
+          (let [names (qt/nearest-constructors head)]
+            (fail! (str "node head " (pr-str head) " is not a constructor"
+                        (if (seq names)
+                          (str "; use the constructor, e.g. [" (first names) " props? & children]"
+                               (when (next names) (str " (or " (str/join ", " (rest names)) ")")))
+                          "; use a constructor such as qt/Label"))
+                   {:node node :head head :suggestions names}))
+          (fail! "node head must be a constructor, e.g. [qt/Label props? & children]"
+                 {:node node :head head})))))
 
 (defn- parse-node [node ids mounted?]
   (when-not (and (vector? node) (seq node))

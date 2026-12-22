@@ -94,7 +94,15 @@ namespace cljn_qt_ui_test {
     (check "duplicate mount key" (rejects? #(ui/mount! nil (fn [] [qt/Widget [qt/Label {:key :a}] [qt/Label {:key :a}]]))))
     (check "bad class rejected" (rejects? #(ui/build [qt/Widget {:layout :vbox} [qt/Label] [:NoSuchClass]])))
     (let [message (fn [node] (try (ui/parse node) nil (catch cpp/jank.runtime.object_ref e (ex-message e))))]
-      (check "keyword head names the constructor" (re-find #"use the constructor, e.g. \[qt/Label" (message [:QLabel])))
+      (check "keyword head names the constructor" (re-find #"use the constructor, e.g. \[qt/Label " (message [:QLabel])))
+      (check "symbol head names the constructor" (re-find #"e.g. \[qt/Label " (message ['Label])))
+      (check "string head names the constructor" (re-find #"e.g. \[qt/PushButton " (message ["QPushButton"])))
+      (check "misspelt head suggests" (re-find #"e.g. \[qt/Label " (message [:QLable])))
+      (check "misspelt head without Q" (re-find #"e.g. \[qt/PushButton " (message ['PushButon])))
+      (check "unrelated head gets no wrong guess" (re-find #"use a constructor such as qt/Label$" (message [:Zzzzzzzzzz])))
+      (check "suggestions in ex-data"
+             (= ["qt/Label"] (try (ui/parse [:QLabel]) nil
+                                  (catch cpp/jank.runtime.object_ref e (:suggestions (ex-data e))))))
       (check "function head rejected" (re-find #"must be a constructor" (message [inc])))
       (check "non-constructor never called" (let [called (atom false)] (message [(fn [& _] (reset! called true))]) (not @called)))
       (check "empty vector rejected" (some? (message [])))
