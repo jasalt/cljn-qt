@@ -1,0 +1,8 @@
+(ns reload.view (:require [cljn-qt.core :as qt]))
+(defonce n (atom 0))
+(defonce clicks (atom 0))
+(defn on-click [] (swap! clicks inc) (swap! n inc))
+(defn view []
+  [qt/Widget {:layout :vbox :object-name "root"}
+   [qt/Label {:text (str "Count: " @n) :object-name "count" :id :count}]
+   [qt/PushButton {:text "+1" :object-name "inc" :id :inc :on {:clicked on-click}}]])

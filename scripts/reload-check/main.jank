@@ -1,0 +1,68 @@
+(ns reload.main
+  "REPL reload walk-through (release check): a mounted counter keeps working
+   while its view namespace is edited and reloaded with require :reload.
+   Run by scripts/reload-check.sh, which copies scripts/reload-check to a scratch
+   module root; the AOT suite can't reload namespaces."
+  (:require [cljn-qt.core :as qt] [cljn-qt.ui :as ui] [cljn-qt.test :as t]
+            [clojure.string :as str] [reload.view :as v]))
+
+(def ^:private view-file (str (cpp/std.string (cpp/std.getenv "RELOAD_ROOT")) "/reload/view.jank"))
+
+(defn- id [m nm] (get (ui/ids m) (keyword nm)))
+(defn- text [m] (qt/get (id m "count") :text))
+(defn- step [m] (t/click! (id m "inc")) (t/settle!) (t/settle!))
+(defn- write! [s] (spit view-file s))
+(defn- reload! [] (require 'reload.view :reload))
+(def failures (atom []))
+(defn- check [l ok] (println (if ok "ok:" "FAIL:") l) (when-not ok (swap! failures conj l)))
+
+(defn- walk []
+  (let [src (slurp view-file)
+        m (ui/mount! nil #'v/view {:watch [v/n]})
+        root0 (ui/root m) label0 (id m "count") button0 (id m "inc")]
+    (step m)
+    (check "click before reload" (and (= 1 @v/n) (= "Count: 1" (text m))))
+    ;; 1. Reload unchanged source: handler replaced, not duplicated.
+    (reload!) (ui/render! m) (t/settle!)
+    (step m)
+    (check "one update per click after reload" (and (= 2 @v/n) (= 2 @v/clicks) (= "Count: 2" (text m))))
+    (check "reload keeps widgets" (and (= root0 (ui/root m)) (= label0 (id m "count")) (= button0 (id m "inc"))))
+    ;; 2. Props change from edited source: same ids.
+    (write! (str/replace src "\"Count: \"" "\"Total: \""))
+    (reload!) (ui/render! m) (t/settle!)
+    (check "props change applied" (= "Total: 2" (text m)))
+    (check "props change keeps ids" (and (= root0 (ui/root m)) (= label0 (id m "count")) (= button0 (id m "inc"))))
+    (step m)
+    (check "click after props change" (and (= 3 @v/clicks) (= "Total: 3" (text m))))
+    ;; 3. Class change: QLabel -> QLineEdit replaces that widget only.
+    (write! (-> src (str/replace "\"Count: \"" "\"Total: \"")
+                (str/replace "qt/Label" "qt/LineEdit")))
+    (reload!) (ui/render! m) (t/settle!)
+    (let [label1 (id m "count")]
+      (check "class change replaces widget" (and (not= label0 label1) (= -1 (ui/child-index root0 label0))
+                                                 (= "QLineEdit" (:class (qt/info label1)))))
+      (check "class change keeps siblings and root" (and (= root0 (ui/root m)) (= button0 (id m "inc")))))
+    (step m)
+    (check "click after class change" (and (= 4 @v/clicks) (= "Total: 4" (text m))))
+    ;; 4. Root class change replaces the tree.
+    (write! (-> src (str/replace "[qt/Widget {:layout :vbox" "[qt/Frame {:layout :vbox")))
+    (reload!) (ui/render! m) (t/settle!)
+    (check "root class change replaces root" (and (not= root0 (ui/root m)) (= "QFrame" (:class (qt/info (ui/root m))))))
+    (step m)
+    (check "click after root replacement" (and (= 5 @v/clicks) (= "Count: 5" (text m))))
+    ;; 5. Keyword head after reload is rejected with guidance; tree unchanged.
+    (write! (str/replace src "qt/Label" ":QLabel"))
+    (reload!)
+    (let [root1 (ui/root m)
+          msg (try (ui/render! m) nil (catch cpp/jank.runtime.object_ref e (ex-message e)))]
+      (check "keyword head rejected with guidance" (and msg (re-find #"use the constructor, e.g. \[qt/Label" msg)))
+      (check "failed render keeps tree" (= root1 (ui/root m))))
+    (check "make is not public" (nil? (ns-resolve 'cljn-qt.core 'make)))
+    (write! src)
+    (ui/unmount! m))
+  (println (if (seq @failures) (str "FAILED " @failures) "reload walk-through passed")))
+
+;; Like ./dev: Qt on the main thread. The walk-through runs as setup; nested
+;; settles process the events it needs.
+(defn -main [& _]
+  (qt/run! (fn [] (try (walk) (finally (qt/stop!))))))
