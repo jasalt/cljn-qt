@@ -154,17 +154,6 @@
   [cls]
   (or (qt/constructor-class cls) cls))
 
-(defn- constructor
-  "A constructor like those defined by qt/defconstructor for native class
-   native. An anonymous fn keeps its identity, so it is registered directly."
-  [native]
-  (let [cls (keyword native)
-        f (fn ([] (qt/make cls {} 0))
-              ([props] (qt/make cls props 0))
-              ([props parent] (qt/make cls props parent)))]
-    (qt/register-constructor! f cls)
-    f))
-
 (defn define!
   "Register a runtime QObject class and return its constructor:
    (ctor props parent), or [ctor props] in a ui view. (qt/constructor-class
@@ -204,7 +193,7 @@
               (when (cpp/jqt_dynamic.exists native)
                 (fail! "native class name already in use" {:class native}))
               (build! native shape)
-              (let [ctor (constructor native)]
+              (let [ctor (qt/make-constructor (keyword native))]
                 (swap! classes assoc logical {:spec shape :class native :version version :ctor ctor})
                 ctor))))))))
 

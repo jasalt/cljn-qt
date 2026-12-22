@@ -24,7 +24,7 @@
   (check "other values are not constructors"
          (and (nil? (Q/constructor-class :QLabel))
               (nil? (Q/constructor-class inc))
-              (nil? (Q/constructor-class Q/make))))
+              (nil? (Q/constructor-class Q/make-constructor))))
   (check "var metadata" (= :QLabel (:cljn-qt/class (meta #'Q/Label))))
   (check "docstring" (re-find #"QLabel" (:doc (meta #'Q/Label))))
 
@@ -51,8 +51,15 @@
     (check "redefined constructor creates" (= "again" (Q/get l :text)))
     (Q/destroy! l))
 
+  (check "make is not public" (nil? (ns-resolve 'cljn-qt.core 'make)))
+  (let [f (Q/make-constructor :QLabel)
+        l (f {:text "anon"})]
+    (check "anonymous constructor registered" (= :QLabel (Q/constructor-class f)))
+    (f {}) (check "anonymous identity stable" (= :QLabel (Q/constructor-class f)))
+    (check "anonymous creates" (= "anon" (Q/get l :text)))
+    (Q/destroy! l))
   (check "unknown class fails"
-         (try (Q/make :QNoSuchClass {}) false
+         (try ((Q/make-constructor :QNoSuchClass) {}) false
               (catch cpp/jank.runtime.object_ref _ true))))
 
 (defn -main [& _]

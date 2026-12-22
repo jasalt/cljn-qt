@@ -341,7 +341,7 @@
         (try (spec-of class id)
              (finally (cpp/jqt.destroy id))))))
 
-;; From the object itself, so objects of classes qt/make can't create
+;; From the object itself, so objects of classes the constructors can't create
 ;; (returned from C++, built with native/make) still work.
 (defn- object-spec [id]
   (let [class (cpp/jqt.class_name id)]
@@ -532,14 +532,15 @@
               (cpp/jqt.reparent child parent)))))
   child)
 
-(defn make
-  "Create an object. Configure :layout, populate :items, and apply Qt props
-   before placing ordinary child widgets in their parent's layout or container.
-   Dialogs, menus and other windows are owned but not placed. Set the optional
-   construction-only :window-type (:window, :dialog, :tool, :popup, :tooltip)
-   to give a widget explicit window behavior."
-  ([cls] (make cls {} 0))
-  ([cls props] (make cls props 0))
+;; Private: callers use constructors such as Label (see defconstructor).
+(defn- make*
+  "Create an object of the class keyword cls. Configure :layout, populate
+   :items, and apply Qt props before placing ordinary child widgets in their
+   parent's layout or container. Dialogs, menus and other windows are owned
+   but not placed. Set the optional construction-only :window-type (:window,
+   :dialog, :tool, :popup, :tooltip) to give a widget explicit window behavior."
+  ([cls] (make* cls {} 0))
+  ([cls props] (make* cls props 0))
   ([cls props parent]
    (let [class (name cls) layout (:layout props)
          window-type (window-type-code (:window-type props))]
@@ -572,9 +573,9 @@
 
 ;; Constructor identity. A defn value can't hold metadata and is replaced by
 ;; its compiled twin on first call (docs/clojurenative-issues.md #6, #15), so
-;; a constructor is recognised by a map from function values to class keys.
-;; defconstructor realizes the value before registering it. The map only
-;; grows: values captured before a redefinition keep resolving.
+;; a constructor is an anonymous fn, which keeps its identity, recognised by a
+;; map from function values to class keys. The map only grows: values
+;; captured before a redefinition keep resolving.
 (defonce ^:private constructor-classes (atom {}))
 
 (defn constructor-class
@@ -583,33 +584,35 @@
   [f]
   (clojure.core/get @constructor-classes f))
 
-(defn register-constructor!
-  "Record f as the constructor of cls. Used by defconstructor."
-  [f cls]
-  (swap! constructor-classes assoc f cls)
-  nil)
+(defn make-constructor
+  "An anonymous constructor for the class keyword cls, registered like those
+   defconstructor defines: (f), (f props) and (f props parent). For classes
+   created at run time, where no var names the constructor."
+  [cls]
+  (let [f (fn ([] (make* cls {} 0))
+              ([props] (make* cls props 0))
+              ([props parent] (make* cls props parent)))]
+    (swap! constructor-classes assoc f cls)
+    f))
 
 (defmacro defconstructor
   "Define sym as a constructor of the class keyword cls: (sym), (sym props)
-   and (sym props parent) create an object like make. As the head of a ui node
-   vector, sym describes the node instead. The var carries :cljn-qt/class."
+   and (sym props parent) create an object of the class. As the head of a ui
+   node vector, sym describes the node instead. The var carries :cljn-qt/class.
+   The value is an anonymous fn: unlike a defn value it keeps its identity
+   from the first call (docs/clojurenative-issues.md #15), so the identity
+   index can hold it."
   [sym cls doc]
-  `(do
-     (defn ~(vary-meta sym assoc :cljn-qt/class cls) ~doc
-       ([] (make ~cls {} 0))
-       ([props#] (if (= props# ::realize) ~cls (make ~cls props# 0)))
-       ([props# parent#] (make ~cls props# parent#)))
-     ;; The first call replaces the deferred function by its compiled value.
-     (~sym ::realize)
-     (register-constructor! ~sym ~cls)
-     (var ~sym)))
+  `(def ~(vary-meta sym assoc :cljn-qt/class cls :doc doc
+                    :arglists ''([] [props] [props parent]))
+     (cljn-qt.core/make-constructor ~cls)))
 
 (defmacro ^:private defconstructors [& names]
   `(do
      ~@(map (fn [n]
               `(defconstructor ~n ~(keyword (str "Q" n))
                  ~(str "Create a Q" n " with props and a parent id: (" n "), ("
-                       n " props), (" n " props parent). See make.")))
+                       n " props), (" n " props parent).")))
             names)))
 
 (defconstructors
