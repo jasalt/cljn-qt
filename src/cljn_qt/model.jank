@@ -43,10 +43,12 @@
     (set? f) (reduce bit-or 0 (map flag-value f))
     :else (throw (ex-info "cljn-qt: flags must be a keyword, set or integer" {:flags f}))))
 
+(declare CljnListModel CljnTableModel)
+
 (defn- build!
-  "Shared by make and make-table: validate handlers, create a class-name
-   object and store the handlers in its state."
-  [class-name required {:keys [data set-data flags roles] :as handlers} parent]
+  "Shared by make and make-table: validate handlers, create an object with
+   the constructor ctor and store the handlers in its state."
+  [ctor required {:keys [data set-data flags roles] :as handlers} parent]
   (doseq [k required]
     (when-not (ifn? (clojure.core/get handlers k))
       (throw (ex-info (str "cljn-qt: model requires callable " (pr-str required)) {:handlers handlers}))))
@@ -65,7 +67,7 @@
   (check-roles! roles)
   (qt/gui
     (fn []
-      (let [id (qt/make class-name {} (or parent 0))
+      (let [id (ctor {} (or parent 0))
             complete? (atom false)]
         (try
           (qt/swap-state! id assoc :model-handlers
@@ -98,7 +100,7 @@
    :fetch-more adds rows with insert!, now or later from a task's callback.
    Vars are resolved on each call, so redefinition is live. Returns the id."
   ([handlers] (make handlers 0))
-  ([handlers parent] (build! :CljnListModel [:row-count :data] handlers parent)))
+  ([handlers parent] (build! CljnListModel [:row-count :data] handlers parent)))
 
 (defn make-table
   "Create a table model (QAbstractTableModel) for QTableView and similar. The
@@ -112,7 +114,7 @@
    for the rest. Notify with insert!, remove!, move!, reset!, changed! (whole
    rows) and changed-cells! (a rectangle). Returns the id."
   ([handlers] (make-table handlers 0))
-  ([handlers parent] (build! :CljnTableModel [:row-count :column-count :data] handlers parent)))
+  ([handlers parent] (build! CljnTableModel [:row-count :column-count :data] handlers parent)))
 
 (defn- handlers [id] (:model-handlers (qt/state id)))
 (defn- handler [id k]

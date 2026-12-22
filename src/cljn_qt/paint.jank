@@ -71,7 +71,7 @@
   ([f props parent]
    (when-not (ifn? f) (throw (ex-info "paint: handler must be callable" {})))
    (qt/gui (fn []
-             (let [id (qt/make :CljnPaintWidget props parent)
+             (let [id (CljnPaintWidget props parent)
                    complete? (atom false)]
                (try
                  (qt/assoc-state! id :paint-handler f)
