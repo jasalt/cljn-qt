@@ -1,0 +1,4 @@
+(ns trace-control)
+
+(defn -main [& _]
+  (println "control done"))

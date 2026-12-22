@@ -1,0 +1,5 @@
+(ns trace-exit)
+
+(defn -main [& _]
+  (println "trace frames:" (count (:trace (ex-map (ex-info "probe" {})))))
+  (println "done"))

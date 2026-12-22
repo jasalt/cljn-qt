@@ -184,6 +184,18 @@ Background:
 - [Design decisions](docs/adr) and [Qt signals vs reactive signals](docs/concepts/qt-signals-vs-datastar.md)
 - [Research background](docs/research/README.md) for the example experiments, and the archived [GitHub issues](docs/github-issues/README.md)
 
+## Known issues
+
+### Windows
+
+An AOT binary that has resolved a stack trace (for example with `ex-map`) can
+exit with code 139 and drop buffered output, about once in five runs. In
+`./run-tests` this appears as a test that `exited non-zero` with no output
+(usually `native-test`), and rerunning passes. The crash is in ClojureNative's
+cpptrace dependency at process exit, not in Qt. See the
+[reproducible draft](docs/upstream-issues/2026-12-21-cpptrace-exit-segfault/README.md)
+and [ClojureNative issues](docs/clojurenative-issues.md) #14.
+
 ## Limits
 
 Widgets classes are a whitelist (`JQT_CLASSES` in

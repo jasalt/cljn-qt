@@ -299,7 +299,7 @@ substitutes from cache.nixos.org instead of building from source.
 
 ## 14. AOT binaries can segfault at exit after resolving a stack trace (Windows)
 
-**Status:** not verified
+**Status:** not verified. Reproducible draft: [`docs/upstream-issues/2026-12-21-cpptrace-exit-segfault`](upstream-issues/2026-12-21-cpptrace-exit-segfault/README.md).
 
 With cpptrace's default `cache_mode::prioritize_speed`, the libdwarf resolvers are kept in a function-local static map (`get_resolver`'s `resolver_map`). On Windows, its exit-time destructor intermittently crashes in `dwarf_dealloc_die`, from `die_object::release` in `~compile_unit` in `~dwarf_resolver`. The process exits with 139 and buffered stdout is lost. Reproduction: an AOT `-main` that calls `(count (:trace (ex-map (ex-info "probe" {}))))` and prints `done`. 4 of 20 runs exited 139; without the `ex-map` call, 0 of 20 did. `cpptrace::experimental::set_cache_mode(cache_mode::hybrid)` before any trace avoids the crash (0/30). But then every `ex-info` trace repeats dbghelp `SymInitialize`, which serializes threads that throw: cljn-qt's `resource-test` went from about 10 s to over 300 s. `jank.exe` doesn't export cpptrace symbols, so JIT code can't call `set_cache_mode`.
 
