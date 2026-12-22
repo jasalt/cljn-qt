@@ -62,18 +62,16 @@ The renderer needs to map a vector head to a class key without creating an objec
 | C. Ask the head through a private sentinel argument | Works with deferred, compiled and old values. Parsing would call arbitrary functions, and calling an unrealized old value can revert the var (#6). |
 | D. Index the current var roots on each lookup | Doesn't call unknown functions, but misses a value captured before the swap. |
 | E. Constructor objects instead of functions | Requires a callable type, which isn't available. |
-| **F. Realize at definition time, then use an accumulating identity index** | Chosen: see below. |
+| F. Realize at definition time, then use an accumulating identity index | First design, replaced. Forcing the `defn` value to compile before registering it worked, but correctness depended on that call. Without it the lookup test failed under JIT (it passed in the AOT build). A variant of the macro that called the private factory through its var also failed with `Invalid call to var_unbound_root` in `widget-test` (cause not isolated), so it was dropped for the simpler form. |
+| **G. Anonymous `fn` values in an accumulating identity index** | Implemented. |
 
-The chosen option, F, combines C and D:
+Implemented as option G. A probe (2026-12-22) showed that an anonymous `fn` keeps its identity across calls, unlike a `defn` value, which the first call replaces. So `qt/make-constructor` returns an anonymous `fn` and records it in a map from function to class key that only grows. `qt/defconstructor` is `(def Name (make-constructor :QName))` with `:cljn-qt/class`, `:doc` and `:arglists` metadata on the var. `qt/constructor-class` is one map lookup and never calls its argument.
 
-1. Generate constructors with a `defconstructor`-style macro. The macro sets `:cljn-qt/class` metadata on the var and registers the var under the namespace-qualified string the macro already knows.
-2. The `[props]` arity returns the class key without allocating when passed a private sentinel. Only the macro uses this, immediately after `defn`, to force the compiled value before any caller can capture the deferred one.
-3. Then record `@var → class` in a map that only grows. Redefinition adds a new entry and keeps the old one. The class key doesn't change, so stale values held by mounted trees still resolve correctly, and the old functions remain callable.
-4. Lookup is a single map access. Never invoke an unknown head; reject it with the offending value and suggest the nearest registered constructor.
+- Redefinition adds an entry and keeps the old one, so values held by mounted trees still resolve to the class key.
+- Runtime classes (`dynamic/define!`) use `make-constructor` directly; the open question about anonymous functions is resolved by the same probe.
+- Unknown heads are rejected with the offending value and, for keywords, the constructor to use.
 
-The memory use is a few entries per redefinition, which is acceptable. Tests must cover lookup before and after first use, after redefinition (old and new values), same-named constructors in two namespaces and a non-constructor function head that is never invoked.
-
-Runtime-defined classes (`dynamic/define!`) return an anonymous `fn`. Check whether the same swap applies to anonymous functions. If it doesn't, register the value directly. If it does, realize it the same way.
+`test/cljn_qt/constructor_test.jank` covers lookup before and after first use, redefinition (old and new values), a non-constructor head that is never called, and coverage against the native class list.
 
 ## Implementation sequence
 
@@ -104,6 +102,12 @@ Migrate declarative examples and fixtures in the same commit. The parsed-node sh
 ### 4. Remove the old API and publish migration examples
 
 Convert remaining imperative calls in `src/`, `examples/`, `test/`, `bench/` and `dev/`. For computed classes, pass constructors rather than constructing symbols from strings. Remove the public generic factory. Update `README.md`, `docs/qt-api/`, namespace examples and the REPL tour. Keep historical records intact. Review remaining `:Q…` occurrences by purpose rather than globally replacing class keys.
+
+## Status (2026-12-22)
+
+Stages 0 to 4 are committed on `master` after `0.1.0`. `./run-tests` passes, `./run counter` launches, and the 7GUIs checks give the same results as `0.1.0` (`checks.flight-fade` fails on both: `cljn-qt-6ux`). The opt-in `dynamic-test` fails on `0.1.0` too (`cljn-qt-52x`). Its property, version and class-spec sections pass when run alone, and those cover the changed `define!` path.
+
+Not done: the three downstream migrations (`cljn-qt-e10`, `cljn-qt-igu`, `cljn-qt-0jm`), a REPL walk-through of reload with a mounted tree, and the `0.2.0` tag. Neither `dynamic-test` nor a Windows run was repeated after the migration. The `0.1.0` tag and the commits are local and unpushed.
 
 ## Release checks
 
