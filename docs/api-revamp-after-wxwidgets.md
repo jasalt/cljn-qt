@@ -106,9 +106,18 @@ Convert remaining imperative calls in `src/`, `examples/`, `test/`, `bench/` and
 
 ## Status (2026-12-22)
 
-Stages 0 to 4 are committed on `master` after `0.1.0`. `./run-tests` passes, `./run counter` launches, and the 7GUIs checks give the same results as `0.1.0` (`checks.flight-fade` fails on both: `cljn-qt-6ux`). The opt-in `dynamic-test` fails on `0.1.0` too (`cljn-qt-52x`). Its property, version and class-spec sections pass when run alone, and those cover the changed `define!` path.
+Stages 0 to 4 and the review follow-ups are committed on `master` after `0.1.0`.
 
-Not done: the three downstream migrations (`cljn-qt-e10`, `cljn-qt-igu`, `cljn-qt-0jm`), a REPL walk-through of reload with a mounted tree, and the `0.2.0` tag. Neither `dynamic-test` nor a Windows run was repeated after the migration. The `0.1.0` tag and the commits are local and unpushed.
+| Release check | Result |
+| --- | --- |
+| `./run-tests` (offscreen, clean `target/_cache`) | passes |
+| `./run counter` | builds, launches, stays up |
+| REPL reload (`scripts/reload-check.sh`, JIT) | passes. A mounted counter updates once per click after `require :reload`. A props change keeps widget IDs. A class change replaces only that widget, and a root class change replaces the tree. A keyword head is rejected with guidance and the tree is kept. Breaking `:on` handler replacement makes it fail. |
+| `core/make` not public, `[:QLabel]` rejected with guidance | covered by `constructor-test`, `ui-test` and the reload check |
+| 7GUIs checks | same results as `0.1.0` (`checks.flight-fade` fails on both: `cljn-qt-6ux`) |
+| Downstream projects build against `../cljn-qt-0.1.0` | not run: `cljn-qt-go9` |
+
+The opt-in `dynamic-test` fails on `0.1.0` too (`cljn-qt-52x`). Under JIT, `qt/start!` from `-main` segfaults on `0.1.0` too (`cljn-qt-ove`), so the reload check uses `qt/run!`. Windows and macOS were not rerun after the migration. The downstream migrations are `cljn-qt-e10`, `cljn-qt-igu` and `cljn-qt-0jm`. The `0.1.0` tag and the commits are local and unpushed.
 
 ## Release checks
 

@@ -106,6 +106,8 @@ Connect your editor to the printed port, open
 evaluate its forms in order (skip `qt/start!` when the app is already
 running). `./run <example>` builds and runs an AOT binary, and `./run-tests`
 (or `nix develop -c ./run-tests`) runs the headless test suite.
+`scripts/reload-check.sh` checks in JIT mode that a mounted view keeps working
+across `require :reload`.
 
 Without Nix, install ClojureNative, Qt 6 Widgets development files, `pkg-config`, a
 C++ toolchain and, for a Nix ClojureNative on a non-Nix host, `patchelf`.
