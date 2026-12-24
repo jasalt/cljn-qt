@@ -9,7 +9,7 @@ The grade book has 2,000 students × 1,000 assignments but only 8,000 scores, sh
 ## Run
 
 ```sh
-devenv shell
+nix develop
 examples/experimental/grade-grid/run reactive.grid     # page through averages; Rescore edits one score
 examples/experimental/grade-grid/run checks            # offscreen
 for p in full eager pull; do GRADE_POLICY=$p examples/experimental/grade-grid/run bench.grades; done

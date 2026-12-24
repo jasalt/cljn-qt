@@ -75,7 +75,7 @@ A cell scrolled out of view isn't evaluated until it is shown.
 From the repository root, with the `../clojurenative` checkout:
 
 ```sh
-devenv shell
+nix develop
 examples/7guis/run                       # list the runnable namespaces
 examples/7guis/run handles.cells
 examples/7guis/run mounted.crud

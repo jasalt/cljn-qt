@@ -9,7 +9,7 @@ A fault's trace is replayed before and after its fix. Does a viewer showing the 
 ## Run
 
 ```sh
-devenv shell
+nix develop
 examples/experimental/replay/run replay.viewer
 examples/experimental/replay/run checks          # offscreen
 ```

@@ -9,7 +9,7 @@ Async Flight refuses a second request. Here one window holds a debounce timer an
 ## Run
 
 ```sh
-devenv shell
+nix develop
 examples/experimental/search/run search.direct
 examples/experimental/search/run search.latest
 examples/experimental/search/run search.effects

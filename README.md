@@ -88,9 +88,7 @@ The recommended setup uses Nix with a
 [ClojureNative](https://github.com/clojurenative/clojurenative) checkout next
 to this one (`../clojurenative`, submodules initialized). The flake provides
 ClojureNative, Qt 6, a C++ toolchain and `pkg-config` from one pinned
-nixpkgs revision. [devenv](https://devenv.sh) also works (`devenv.nix` mirrors
-the flake) but its bootstrap is incompatible with the nono sandbox; plain
-`nix develop` is the supported path there.
+nixpkgs revision.
 
 ```sh
 git clone --recurse-submodules https://github.com/clojurenative/clojurenative.git

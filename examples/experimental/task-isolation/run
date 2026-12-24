@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run a namespace of the task-isolation experiment in JIT mode, inside the
-# repository's devenv shell:
+# repository's `nix develop` shell:
 #   examples/experimental/task-isolation/run reactive.tasks
 #   examples/experimental/task-isolation/run checks.intentions   # pure, no window
 #   examples/experimental/task-isolation/run checks              # every check, offscreen

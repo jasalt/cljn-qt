@@ -9,7 +9,7 @@ Two owners start native work that ignores cancellation, and owner A is cancelled
 ## Run
 
 ```sh
-devenv shell
+nix develop
 examples/experimental/task-isolation/run checks   # offscreen
 ```
 

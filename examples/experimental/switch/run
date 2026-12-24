@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run a namespace of the switch experiment in JIT mode, inside the
-# repository's devenv shell:
+# repository's `nix develop` shell:
 #   examples/experimental/switch/run reactive.tasks
 #   examples/experimental/switch/run checks.intentions   # pure, no window
 #   examples/experimental/switch/run checks              # every check, offscreen

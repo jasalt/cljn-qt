@@ -125,7 +125,7 @@ Also run scenarios under different schedules:
 
 Define equivalence explicitly: final state, settled-turn state, notification sequence, or complete occurrence history may legitimately differ. Counter clicks must not be coalesced away; display frames may be.
 
-> **Review:** a probe attached a fatal `QAbstractItemModelTester` (in `Qt6Test`, already in the devenv) to a `cljn-qt.model` list model. It drove `reactive.crud/update-rows!` through insert, remove, mixed, reorder-reset and empty transitions, and **passed**. This is the cheapest high-value step: [#1](../github-issues/1.md), together with seeded random CRUD traces. A `QSignalSpy` adds little where checks already record model signals with `qt/on!`. ClojureNative has no `test.check` and seeds `rand` from `std::random_device`, so traces need a small seeded generator.
+> **Review:** a probe attached a fatal `QAbstractItemModelTester` (in `Qt6Test`, already in the dev shell) to a `cljn-qt.model` list model. It drove `reactive.crud/update-rows!` through insert, remove, mixed, reorder-reset and empty transitions, and **passed**. This is the cheapest high-value step: [#1](../github-issues/1.md), together with seeded random CRUD traces. A `QSignalSpy` adds little where checks already record model signals with `qt/on!`. ClojureNative has no `test.check` and seeds `rand` from `std::random_device`, so traces need a small seeded generator.
 
 ## 4. Highest-value new variants
 

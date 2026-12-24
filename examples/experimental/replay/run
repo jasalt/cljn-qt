@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run a namespace of the replay experiment in JIT mode, inside the
-# repository's devenv shell:
+# repository's `nix develop` shell:
 #   examples/experimental/replay/run replay.viewer
 #   examples/experimental/replay/run checks.replay
 #   examples/experimental/replay/run checks              # every check, offscreen

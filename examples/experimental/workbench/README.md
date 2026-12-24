@@ -9,7 +9,7 @@ Apply a Saved and a Draft snapping rule to one recorded Circle Drawer input. Can
 ## Run
 
 ```sh
-devenv shell
+nix develop
 examples/experimental/workbench/run workbench.editor
 examples/experimental/workbench/run checks          # offscreen
 ```

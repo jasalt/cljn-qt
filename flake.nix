@@ -33,7 +33,7 @@
               ++ lib.optionals isLinux [ qt.qtwayland pkgs.gcc ];
             shellHook = ''
               # Use the same C library for ClojureNative and Qt; no host-binary
-              # patching is needed. Mirrors JQT_NIX_ENV from devenv.nix.
+              # patching is needed.
               export JQT_NIX_ENV=1
               export JANK="${jankPkg}/bin/jank"
               export QT_PLUGIN_PATH="${qt.qtbase}/${pluginPrefix}"

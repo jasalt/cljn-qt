@@ -3,7 +3,7 @@
 Examples that aren't one of the [7GUIs tasks](../7guis/README.md). Each one isolates a single question that 7GUIs doesn't raise, and has its own `run` script and checks:
 
 ```sh
-devenv shell
+nix develop
 examples/experimental/<name>/run               # list the runnable namespaces
 examples/experimental/<name>/run checks        # every check, offscreen
 ```

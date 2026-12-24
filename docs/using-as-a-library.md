@@ -10,44 +10,45 @@ git clone https://github.com/jasalt/cljn-qt.git
 mkdir my-app && cd my-app
 ```
 
-## devenv (recommended)
+## Nix flake (recommended)
 
 Use ClojureNative from Nix and take Qt from the **same nixpkgs revision** that ClojureNative is
-built with. ClojureNative and Qt then share one glibc, and ClojureNative's JIT loads Qt
-directly. These two files are this repository's own setup without its
-scripts:
+built with. ClojureNative and Qt then share one C library, and ClojureNative's JIT loads Qt
+directly. This is a reduced, Linux-only version of this repository's own
+[`flake.nix`](../flake.nix); on macOS, start from that file instead, since Qt's
+frameworks need the extra include setup in its `shellHook`.
 
-`devenv.yaml`:
-
-```yaml
-# Same nixpkgs revision as ../clojurenative/flake.lock; update both together.
-inputs:
-  nixpkgs:
-    url: github:NixOS/nixpkgs/02f5696b0e6097e589076d886b317b83ff0437d7
-  jank:
-    url: git+file:../clojurenative
-```
-
-`devenv.nix`:
+`flake.nix`:
 
 ```nix
-{ pkgs, inputs, ... }:
-let
-  qt = pkgs.qt6;
-  pluginPrefix = qt.qtbase.qtPluginPrefix;
-  jank = inputs.jank.packages.${pkgs.stdenv.system}.default;
-in
 {
-  packages = [ jank qt.qtbase qt.qtwayland pkgs.gcc pkgs.pkg-config ];
-  env = {
-    JANK = "${jank}/bin/jank";
-    QT_PLUGIN_PATH = "${qt.qtbase}/${pluginPrefix}:${qt.qtwayland}/${pluginPrefix}";
-    FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+  inputs = {
+    # Same nixpkgs revision as ../clojurenative/flake.lock; update both together.
+    nixpkgs.url = "github:NixOS/nixpkgs/02f5696b0e6097e589076d886b317b83ff0437d7";
+    jank.url = "git+file:../clojurenative?submodules=1";
   };
+
+  outputs = { nixpkgs, jank, ... }:
+    let
+      system = "x86_64-linux";
+      pkgs = nixpkgs.legacyPackages.${system};
+      qt = pkgs.qt6;
+      pluginPrefix = qt.qtbase.qtPluginPrefix;
+      jankPkg = jank.packages.${system}.default;
+    in
+    {
+      devShells.${system}.default = pkgs.mkShell {
+        packages = [ jankPkg qt.qtbase qt.qtwayland pkgs.gcc pkgs.pkg-config ];
+        JANK = "${jankPkg}/bin/jank";
+        QT_PLUGIN_PATH = "${qt.qtbase}/${pluginPrefix}:${qt.qtwayland}/${pluginPrefix}";
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+      };
+    };
 }
 ```
 
-The first `devenv shell` builds ClojureNative, which takes a long time.
+In a Git repository, `git add flake.nix` first: Nix ignores untracked files.
+The first `nix develop` builds ClojureNative, which takes a long time.
 
 ## Running
 
@@ -98,22 +99,22 @@ esac
 ```
 
 ```sh
-devenv shell -- bash run.sh        # JIT
-devenv shell -- bash run.sh aot    # AOT binary in target/my-app
+nix develop -c bash run.sh        # JIT
+nix develop -c bash run.sh aot    # AOT binary in target/my-app
 ```
 
 `QT_QPA_PLATFORM=offscreen` runs without a display, e.g. in tests.
 
 ## Notes
 
-- **Without devenv:** a Nix-built ClojureNative and a host Qt use different glibcs.
+- **Without the Nix shell:** a Nix-built ClojureNative and a host Qt use different glibcs.
   Use the host-loader workaround in this repository's `build.sh`, or a
   non-Nix ClojureNative.
 - **nREPL:** only available in JIT mode. Before `run!`, set
   `(reset! qt/nrepl-start jank.nrepl.server.core/background-main)` and pass
   `{:nrepl? true}`, as `examples/cljn_qt/dev_counter.jank` does.
 - **moc:** `cljn-qt.moc` (`defqobject`, `moc/raw`) runs Qt's `moc` while
-  macros expand. It is found through `QLibraryInfo` (the devenv Qt has it);
+  macros expand. It is found through `QLibraryInfo` (the Nix Qt has it);
   override with `JQT_MOC`. See [moc](qt-api/moc.md).
 - **Runtime classes:** `cljn-qt.dynamic` additionally needs Qt's private
   headers on the include path; see [runtime classes](qt-api/dynamic.md).

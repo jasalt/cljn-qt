@@ -9,7 +9,7 @@ Czaplicki's script: five clicks, switch counter A out, five more clicks, switch 
 ## Run
 
 ```sh
-devenv shell
+nix develop
 examples/experimental/switch/run handles.switch
 examples/experimental/switch/run mounted.switch
 examples/experimental/switch/run checks          # offscreen

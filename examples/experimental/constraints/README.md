@@ -11,7 +11,7 @@ Two parts:
 ## Run
 
 ```sh
-devenv shell
+nix develop
 examples/experimental/constraints/run handles.resize
 examples/experimental/constraints/run mounted.resize
 examples/experimental/constraints/run reactive.agenda-fragments

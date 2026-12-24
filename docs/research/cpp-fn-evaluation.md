@@ -8,8 +8,8 @@ RelWithDebInfo with the same clang 23 and bdwgc. Bead: `cljn-qt-ra4`.
 Tests live in `tmp/cpp-fn/` (`run.sh`, `suite-jit.sh`; logs in `out/`,
 `out-main/`, `suite-*`). The PR build is the
 `../scratch-cpp-fn-1271` worktree. Run the tests with
-`CPPFN_JANK=<jank> devenv shell -- tmp/cpp-fn/run.sh t01-basic.jank`. Set
-`CPPFN_JANK`, not `JANK`, because devenv overrides `JANK`.
+`CPPFN_JANK=<jank> nix develop -c tmp/cpp-fn/run.sh t01-basic.jank`. Set
+`CPPFN_JANK`, not `JANK`, because the dev shell overrides `JANK`.
 
 ## What `cpp/fn` is
 

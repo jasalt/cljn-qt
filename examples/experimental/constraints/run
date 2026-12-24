@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run a namespace of the constraints experiment in JIT mode, inside the
-# repository's devenv shell:
+# repository's `nix develop` shell:
 #   examples/experimental/constraints/run reactive.tasks
 #   examples/experimental/constraints/run checks.intentions   # pure, no window
 #   examples/experimental/constraints/run checks              # every check, offscreen

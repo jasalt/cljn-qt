@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run a namespace of the grade-grid experiment in JIT mode, inside the
-# repository's devenv shell:
+# repository's `nix develop` shell:
 #   examples/experimental/grade-grid/run reactive.grid
 #   examples/experimental/grade-grid/run checks.engines     # pure, no window
 #   examples/experimental/grade-grid/run bench.grades       # timings, by hand

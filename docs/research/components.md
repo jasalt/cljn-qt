@@ -45,7 +45,7 @@ The web examples suggest two different ways to make behavior visible: keep lifet
 Run from the root with the repository's Nix shell and sibling ClojureNative input:
 
 ```sh
-devenv shell -- bash -c 'set -e; export QT_QPA_PLATFORM=offscreen
+nix develop -c bash -c 'set -e; export QT_QPA_PLATFORM=offscreen
 ./run ui-test
 for ns in bench.components checks.render-cascade checks.cells-pull checks.flight-async; do
   examples/7guis/run "$ns"

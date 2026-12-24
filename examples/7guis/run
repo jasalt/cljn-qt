@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run a 7GUIs namespace in JIT mode inside the repository's devenv shell:
+# Run a 7GUIs namespace in JIT mode inside the repository's `nix develop` shell:
 #   examples/7guis/run handles.counter
 #   QT_QPA_PLATFORM=offscreen examples/7guis/run checks.counter
 #   examples/7guis/run checks          # routine regression checks, offscreen

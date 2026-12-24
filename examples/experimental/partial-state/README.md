@@ -14,7 +14,7 @@ This is outside 7GUIs: CRUD has one view and applies each command immediately, s
 ## Run
 
 ```sh
-devenv shell
+nix develop
 examples/experimental/partial-state/run reactive.tasks       # the window
 examples/experimental/partial-state/run checks.intentions    # pure, no Qt
 examples/experimental/partial-state/run checks.tasks         # offscreen Qt
