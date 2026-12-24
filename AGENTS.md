@@ -1,4 +1,4 @@
-Use `nix develop` and the ClojureNative checkout at `../clojurenative`.
+Use `nix develop`. It builds upstream ClojureNative, pinned in `flake.lock`; `../clojurenative` is a source checkout for reference.
 
 - "jank" was renamed ClojureNative 2026-12-11, see https://jank-lang.org/blog/2026-12-11-clojurenative/ if there's issues.
 

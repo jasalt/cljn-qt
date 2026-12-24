@@ -1,11 +1,9 @@
 # Using cljn-qt from another project
 
-cljn-qt has no package; projects load it from source. Put this repository,
-[ClojureNative](https://github.com/clojurenative/clojurenative) and your
-project side by side:
+cljn-qt has no package; projects load it from source. Put this repository
+and your project side by side:
 
 ```sh
-git clone --recurse-submodules https://github.com/clojurenative/clojurenative.git
 git clone https://github.com/jasalt/cljn-qt.git
 mkdir my-app && cd my-app
 ```
@@ -16,16 +14,16 @@ Use ClojureNative from Nix and take Qt from the **same nixpkgs revision** that C
 built with. ClojureNative and Qt then share one C library, and ClojureNative's JIT loads Qt
 directly. This is a reduced, Linux-only version of this repository's own
 [`flake.nix`](../flake.nix); on macOS, start from that file instead, since Qt's
-frameworks need the extra include setup in its `shellHook`.
+frameworks need the extra include setup in its `shellHook`, and ClojureNative
+needs a compiler flag there.
 
 `flake.nix`:
 
 ```nix
 {
   inputs = {
-    # Same nixpkgs revision as ../clojurenative/flake.lock; update both together.
-    nixpkgs.url = "github:NixOS/nixpkgs/02f5696b0e6097e589076d886b317b83ff0437d7";
-    jank.url = "git+file:../clojurenative?submodules=1";
+    jank.url = "git+https://github.com/clojurenative/clojurenative.git?ref=main&submodules=1";
+    nixpkgs.follows = "jank/nixpkgs";
   };
 
   outputs = { nixpkgs, jank, ... }:

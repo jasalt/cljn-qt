@@ -72,7 +72,7 @@ A cell scrolled out of view isn't evaluated until it is shown.
 
 ## Run
 
-From the repository root, with the `../clojurenative` checkout:
+From the repository root:
 
 ```sh
 nix develop

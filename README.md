@@ -84,14 +84,11 @@ cljn-qt is an independent community project. It is not affiliated with ClojureNa
 
 Requires a Unix system (tested on Linux x86-64, Fedora 44, Qt 6.11.2; and macOS 26,
 Apple Silicon, Qt 6.12.1, where the full `./run-tests` suite passes offscreen).
-The recommended setup uses Nix with a
-[ClojureNative](https://github.com/clojurenative/clojurenative) checkout next
-to this one (`../clojurenative`, submodules initialized). The flake provides
-ClojureNative, Qt 6, a C++ toolchain and `pkg-config` from one pinned
-nixpkgs revision.
+The recommended setup uses Nix. The flake provides upstream
+[ClojureNative](https://github.com/clojurenative/clojurenative) `main` (pinned in
+`flake.lock`), Qt 6, a C++ toolchain and `pkg-config` from one nixpkgs revision.
 
 ```sh
-git clone --recurse-submodules https://github.com/clojurenative/clojurenative.git
 git clone https://github.com/jasalt/cljn-qt.git
 cd cljn-qt
 nix develop -c ./dev        # first run builds ClojureNative

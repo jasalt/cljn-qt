@@ -2,13 +2,12 @@
   description = "cljn-qt development shell";
 
   inputs = {
-    # Same nixpkgs revision as ../clojurenative/flake.lock: Qt and ClojureNative
-    # then share one C library, so ClojureNative's JIT can load Qt without the
-    # host-binary patching in build.sh.
-    nixpkgs.url = "github:NixOS/nixpkgs/1e69be93f90631933f1b6cb823bc985c152d2575";
-    # A checkout of https://github.com/clojurenative/clojurenative next to this one,
-    # with submodules initialized.
-    jank.url = "git+file:../clojurenative?ref=llm-macos-fixes&submodules=1";
+    # Upstream ClojureNative, pinned in flake.lock. To use a local checkout:
+    # nix develop --override-input jank 'git+file:../clojurenative?submodules=1'
+    jank.url = "git+https://github.com/clojurenative/clojurenative.git?ref=main&submodules=1";
+    # Qt and ClojureNative must share one C library, so ClojureNative's JIT can
+    # load Qt without the host-binary patching in build.sh.
+    nixpkgs.follows = "jank/nixpkgs";
   };
 
   outputs = { self, nixpkgs, jank }:
@@ -24,7 +23,16 @@
           isLinux = pkgs.stdenv.hostPlatform.isLinux;
           qt = pkgs.qt6;
           pluginPrefix = qt.qtbase.qtPluginPrefix;
-          jankPkg = jank.packages.${system}.default;
+          # On macOS, Nix's libc++ headers otherwise leave future threads unknown
+          # to the GC, which aborts. Drop the flag once this is fixed:
+          # https://github.com/clojurenative/clojurenative/issues/1276
+          jankPkg = jank.packages.${system}.default.overrideAttrs (old:
+            pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+              NIX_CFLAGS_COMPILE = toString [
+                (old.NIX_CFLAGS_COMPILE or "")
+                "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES"
+              ];
+            });
         in
         {
           default = pkgs.mkShell {
