@@ -76,6 +76,7 @@
     (let [errors (atom []) reporter @qt/on-error]
       (try
         (reset! qt/on-error (fn [e ctx] (swap! errors conj [(ex-message e) (ex-data e) (:id ctx)])))
+        (assert (not (cpp/jqt_paint.valid_color (str "red" (char 0) "junk"))))
         (reset! commands [[:background "#102030"] [:polyline "#ff0000" -1 [[1 1]]]])
         (assert (= "#ffffff" (pixel canvas 5 5)))
         (let [[[msg data id]] @errors]

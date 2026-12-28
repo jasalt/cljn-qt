@@ -29,33 +29,35 @@ namespace jqt_qobject
 
   // The full signature of o's only method named name, for keyword calls.
   // Throws when there is none, or when overloads make it ambiguous.
-  inline std::string signature_of(long long id, char const *name)
+  inline std::string signature_of(long long id, jqt::object_ref name_text)
   {
+    auto const name = jqt::conv::plain_text(name_text);
     auto const *mo = jqt::object(id)->metaObject();
     std::vector<std::string> found;
     for(int i = 0; i < mo->methodCount(); ++i)
     {
       auto const m = mo->method(i);
-      if(m.name() == name) found.emplace_back(m.methodSignature().toStdString());
+      if(m.name() == name.c_str()) found.emplace_back(m.methodSignature().toStdString());
     }
     if(found.size() == 1) return found.front();
     if(found.empty())
-      throw std::runtime_error("unknown method " + std::string(name) + " on " + mo->className());
+      throw std::runtime_error("unknown method " + name + " on " + mo->className());
     std::string all;
     for(auto const &f : found) all += (all.empty() ? "" : ", ") + f;
-    throw std::runtime_error("method " + std::string(name) + " is overloaded (" + all
+    throw std::runtime_error("method " + name + " is overloaded (" + all
                              + "); pass the exact signature string");
   }
 
   // Public Qt API; direct call on the object's GUI thread. Supported
   // primitive results are converted back; void methods return nil.
-  inline jqt::object_ref call(long long id, char const *signature, jqt::object_ref args,
+  inline jqt::object_ref call(long long id, jqt::object_ref signature_text, jqt::object_ref args,
                               bool signal_only, bool allow_result)
   {
     auto *o = jqt::object(id);
-    auto const normalized = QMetaObject::normalizedSignature(signature);
+    auto const signature = jqt::conv::plain_text(signature_text);
+    auto const normalized = QMetaObject::normalizedSignature(signature.c_str());
     auto const index = o->metaObject()->indexOfMethod(normalized.constData());
-    if(index < 0) throw std::runtime_error("defqobject: unknown method " + std::string(signature));
+    if(index < 0) throw std::runtime_error("defqobject: unknown method " + signature);
     auto const m = o->metaObject()->method(index);
     if(signal_only && m.methodType() != QMetaMethod::Signal)
       throw std::runtime_error("defqobject: emit! requires a signal");
@@ -90,7 +92,7 @@ namespace jqt_qobject
     return has_result ? jqt::to_jank(result) : jank::runtime::jank_nil;
   }
 
-  inline void invoke(long long id, char const *signature, jqt::object_ref args, bool signal_only)
+  inline void invoke(long long id, jqt::object_ref signature, jqt::object_ref args, bool signal_only)
   {
     call(id, signature, args, signal_only, false);
   }

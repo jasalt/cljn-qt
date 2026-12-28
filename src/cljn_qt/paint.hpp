@@ -13,13 +13,14 @@ namespace jqt_paint
   inline bool valid_color(object_ref c)
   {
     return c.get_type() == jank::runtime::object_type::persistent_string
-      && QColor::isValidColorName(jqt::qstr(jank::runtime::to_string(c).c_str()));
+      && QColor::isValidColorName(jqt::conv::to_qstring(c))
+      && !jqt::conv::to_qstring(c).contains(QChar{ u'\0' });
   }
 
   inline QColor color(object_ref c)
   {
     if(!valid_color(c)) throw std::runtime_error{ "paint: invalid color" };
-    return QColor{ jqt::qstr(jank::runtime::to_string(c).c_str()) };
+    return jqt::conv::to_qcolor(c);
   }
 
   inline double coordinate(object_ref v)

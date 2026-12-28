@@ -27,7 +27,9 @@ inline bool const jqt_test_incomplete_registered = jqt::register_class(\"JqtTest
   (let [id (cpp/jqt.make "JqtTestIncompleteParameter" (cpp/cast cpp/qint64 0))]
     (doseq [message [(error-message #(qt/invoke! id :take 1))
                      (error-message #(moc/invoke! id :take 1))]]
-      (assert (str/includes? (str message) "unsupported Qt type")))))
+      (assert (str/includes? (str message) "unsupported Qt type")))
+    (assert (str/includes? (str (error-message #(moc/invoke! id (str "deleteLater()" (char 0) "x"))))
+                           "without NUL"))))
 
 ;; Captured locals become C++ members, not Qt macro invocations.
 (defn- capture-keywords [m]

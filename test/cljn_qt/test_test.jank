@@ -38,6 +38,9 @@
     (let [renders (atom 0)]
       (t/keys! edit "ab" #(swap! renders inc))
       (check "keys! calls f after each key" 2 @renders))
+    (let [other (qt/LineEdit {} w)]
+      (t/type! other (str "a" (char 0) "b"))
+      (check "type! keeps text after a NUL" 3 (count (qt/get other :text))))
     (check "key! beyond int" true (rejects? #(t/key! edit 4294967296)))
     (check "type! wrong widget" true (rejects? #(t/type! button "x")))
 

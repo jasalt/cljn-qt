@@ -60,6 +60,10 @@ inline jank::runtime::object_ref u64(bool max) {
   ;; Invalid runtime values throw jqt::convert_error, never a silent default.
   (assert (convert-error #(cpp/jqt_convert_test.same :not-a-color)))
   (assert (convert-error #(cpp/jqt_convert_test.same (str "nope"))))
+  ;; Color and enum names must not end at a NUL.
+  (assert (convert-error #(cpp/jqt_convert_test.same (str "red" (char 0) "junk"))))
+  (assert (convert-error #(cpp/jqt_convert_test.same (keyword (str "red" (char 0) "junk")))))
+  (assert (convert-error #(cpp/jqt_convert_test.sort (keyword (str "ascending-order" (char 0) "x")))))
   (assert (convert-error #(cpp/jqt_convert_test.flip {:x 1.5 :y 2})))
   (assert (convert-error #(cpp/jqt_convert_test.flip {:x 1})))
   (assert (convert-error #(cpp/jqt_convert_test.flip [1 2])))
@@ -127,6 +131,13 @@ inline jank::runtime::object_ref u64(bool max) {
           a (cpp/jqt_convert_test.animation (cpp/cast cpp/qint64 w))]
       (qt/set! w :object-name s)
       (assert (= s (qt/get w :object-name)))
+      (let [child (qt/Label {:object-name "a"} w)
+            tabs (qt/TabWidget {} w)]
+        (assert (nil? (qt/find w s)) "find must not match the text before the NUL")
+        (qt/set! child :object-name s)
+        (assert (= child (qt/find w s)))
+        (qt/add! tabs (qt/Widget {}) {:tab-title s})
+        (assert (= s (n/with [t QTabWidget tabs] (cpp/.tabText t (cpp/int 0))))))
       (doseq [v [s [s] {s s}]]
         (qt/set! a :start-value v)
         (assert (= v (qt/get a :start-value)) (pr-str v))))

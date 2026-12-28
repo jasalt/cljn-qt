@@ -19,9 +19,9 @@ namespace jqt_test
     QApplication::sendEvent(w, &e);
   }
 
-  inline void key(long long id, int type, int key, char const *text, int mods)
+  inline void key(long long id, int type, int key, jqt::object_ref text, int mods)
   {
-    QKeyEvent e(QEvent::Type(type), key, modifiers(mods), QString::fromUtf8(text));
+    QKeyEvent e(QEvent::Type(type), key, modifiers(mods), jqt::conv::to_qstring(text));
     QApplication::sendEvent(jqt::widget(id), &e);
   }
 
@@ -34,12 +34,12 @@ namespace jqt_test
   }
 
   // Replace a line edit's whole text in one edit, as a paste over a selection.
-  inline void type_text(long long id, char const *text)
+  inline void type_text(long long id, jqt::object_ref text)
   {
     auto *e{ qobject_cast<QLineEdit *>(jqt::object(id)) };
     if(!e) throw std::runtime_error{ "cljn-qt.test: type! needs a QLineEdit" };
     e->selectAll();
-    e->insert(QString::fromUtf8(text));
+    e->insert(jqt::conv::to_qstring(text));
   }
 
   inline void click(long long id)

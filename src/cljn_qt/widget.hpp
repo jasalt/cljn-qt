@@ -293,7 +293,7 @@ namespace jqt_widget
           throw std::runtime_error{ "cljn-qt: model role names must be strings" };
         if(!std::in_range<int>(jank::runtime::to_int(number)))
           throw std::runtime_error{ "cljn-qt: model role number out of range" };
-        result[static_cast<int>(jank::runtime::to_int(number))] = jank::runtime::to_string(name).c_str();
+        result[static_cast<int>(jank::runtime::to_int(number))] = jqt::conv::to_qstring(name).toUtf8();
       }
     }, "role-names", jqt::id_of(const_cast<QAbstractItemModel *>(self)), "override");
     return result;

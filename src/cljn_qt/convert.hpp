@@ -115,6 +115,19 @@ namespace jqt
       return from_text(jank::runtime::to_string(v));
     }
 
+    // A string, or a keyword without its colon, for an API that ends text at
+    // a NUL. Throws on an embedded NUL, which would name something else.
+    inline std::string plain_text(object_ref v)
+    {
+      auto const keyword{ v.get_type() == object_type::keyword };
+      if(!keyword && v.get_type() != object_type::persistent_string) fail("a string or keyword", v);
+      auto const s{ jank::runtime::to_string(v) };
+      std::string out{ s.data(), s.size() };
+      if(keyword) out.erase(0, 1);
+      if(out.find('\0') != std::string::npos) fail("text without NUL characters", v);
+      return out;
+    }
+
     inline object_ref strings(QStringList const &l)
     {
       jank::runtime::detail::native_persistent_vector out;
@@ -191,11 +204,10 @@ namespace jqt
     inline QColor to_qcolor(object_ref v)
     {
       QString name;
-      if(v.get_type() == object_type::persistent_string) name = to_qstring(v);
+      if(v.get_type() == object_type::persistent_string) name = QString::fromStdString(plain_text(v));
       else if(v.get_type() == object_type::keyword)
       {
-        auto const s{ jank::runtime::to_string(v) };
-        name = QString::fromUtf8(s.c_str() + 1).remove('-');
+        name = QString::fromStdString(plain_text(v)).remove('-');
       }
       else fail("a color string or keyword", v);
       if(!QColor::isValidColorName(name)) fail("a valid color", v);
@@ -251,7 +263,7 @@ namespace jqt
       if(v.get_type() != object_type::keyword) fail("an enum keyword or integer", v);
       auto const s{ jank::runtime::to_string(v) };
       bool ok{};
-      auto const n{ e.keyToValue(pascal_case(s.c_str() + 1).c_str(), &ok) };
+      auto const n{ e.keyToValue(pascal_case(plain_text(v)).c_str(), &ok) };
       if(!ok)
         throw convert_error{ std::string{ "cljn-qt: unknown " } + e.scope() + "::" + e.enumName() + " key "
                              + s.c_str() + "; expected one of " + valid_keys(e) };

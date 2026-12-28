@@ -476,9 +476,9 @@ namespace jqt
         v = v.push_back(make_box(id_of(o)));
     return make_box<persistent_vector>(v);
   }
-  inline long long find(long long id, char const *name)
+  inline long long find(long long id, object_ref name)
   {
-    auto *o{ object(id)->findChild<QObject *>(qstr(name), Qt::FindChildrenRecursively) };
+    auto *o{ object(id)->findChild<QObject *>(conv::to_qstring(name), Qt::FindChildrenRecursively) };
     return o ? id_of(o) : 0;
   }
   inline void destroy(long long id) { object(id)->deleteLater(); }
@@ -588,10 +588,7 @@ namespace jqt
     if(value.is_nil()) return {};
     auto const key_name = [](object_ref k) {
       if(k.get_type() == object_type::keyword)
-      {
-        auto const s{ to_string(k) };
-        return qstr(s.c_str() + 1);
-      }
+        return conv::from_text(to_string(k)).mid(1);
       return conv::from_text(to_string(k));
     };
     switch(value.get_type())
@@ -841,9 +838,8 @@ namespace jqt
     auto const e = QMetaEnum::fromType<Qt::ItemDataRole>();
     if(role.get_type() == jank::runtime::object_type::keyword)
     {
-      auto const key = jank::runtime::to_string(role);
       // Qt's role names end in Role. Allow both :tool-tip and :tool-tip-role.
-      auto const name = conv::pascal_case(key.c_str() + 1);
+      auto const name = conv::pascal_case(conv::plain_text(role));
       bool ok{};
       auto const n = e.keyToValue((name + "Role").c_str(), &ok);
       if(ok) return n;
@@ -971,9 +967,9 @@ namespace jqt
     for(auto const &p : m.parameterTypes()) params = params.push_back(make_box(p.constData()));
     return make_box<persistent_vector>(native_persistent_vector{ make_box(m.name().constData()), make_box(m.methodSignature().constData()), make_box<persistent_vector>(params) });
   }
-  inline object_ref normalized_signature(char const *signature)
+  inline object_ref normalized_signature(object_ref signature)
   {
-    return make_box(QMetaObject::normalizedSignature(signature).constData());
+    return make_box(QMetaObject::normalizedSignature(conv::plain_text(signature).c_str()).constData());
   }
 
   // The QMetaEnum of a registered (Q_ENUM / Q_ENUM_NS) enum type, or invalid.
@@ -1172,15 +1168,15 @@ namespace jqt
     return qobject_cast<QScrollArea *>(p) || qobject_cast<QStackedWidget *>(p)
         || qobject_cast<QTabWidget *>(p) || qobject_cast<QSplitter *>(p);
   }
-  inline void tab_title(long long parent, long long child, char const *title)
+  inline void tab_title(long long parent, long long child, object_ref title)
   {
     if(auto *tabs = qobject_cast<QTabWidget *>(object(parent)))
-      tabs->setTabText(tabs->indexOf(widget(child)), qstr(title));
+      tabs->setTabText(tabs->indexOf(widget(child)), conv::to_qstring(title));
   }
   // Child placement: a layout or a container's own slots (scroll content,
   // stack and tab pages, splitter panes). Public through cljn-qt.ui.
   inline bool child_add(long long parent, long long child, int stretch, int row, int col,
-                        char const *title, long long replacing)
+                        object_ref title, long long replacing)
   {
     auto *p{ qobject_cast<QWidget *>(object(parent)) };
     auto *w{ qobject_cast<QWidget *>(object(child)) };
@@ -1199,8 +1195,8 @@ namespace jqt
     else if(auto *tabs = qobject_cast<QTabWidget *>(p))
     {
       bool const selected = old && tabs->currentWidget() == old;
-      if(tabs->indexOf(w) < 0) tabs->insertTab(old ? tabs->indexOf(old) : -1, w, qstr(title));
-      else tabs->setTabText(tabs->indexOf(w), qstr(title));
+      if(tabs->indexOf(w) < 0) tabs->insertTab(old ? tabs->indexOf(old) : -1, w, conv::to_qstring(title));
+      else tabs->setTabText(tabs->indexOf(w), conv::to_qstring(title));
       if(selected) tabs->setCurrentWidget(w);
     }
     else if(auto *stack = qobject_cast<QStackedWidget *>(p))
