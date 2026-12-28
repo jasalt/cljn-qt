@@ -631,13 +631,21 @@ namespace jqt
     return QVariant::fromValue(rooted_value{ value });
   }
 
+  // A type's name for messages. Qt has none for an invalid type, which is what
+  // moc records for a parameter whose class is only declared.
+  inline char const *type_name(QMetaType type)
+  {
+    auto const *name{ type.name() };
+    return name ? name : "(incomplete or unregistered type)";
+  }
+
   // A QVariant whose metaType() is exactly `type`. For type QVariant the
   // result wraps the converted value, so constData() points at a QVariant.
   inline QVariant typed_variant(object_ref value, QMetaType type)
   {
     using namespace jank::runtime;
     auto const bad = [&] {
-      return std::runtime_error{ std::string{ "cljn-qt: invalid value for " } + type.name() + ": "
+      return std::runtime_error{ std::string{ "cljn-qt: invalid value for " } + type_name(type) + ": "
                                  + to_code_string(value).c_str() };
     };
     switch(type.id())
@@ -682,7 +690,7 @@ namespace jqt
       if(o && type.metaObject() && !o->metaObject()->inherits(type.metaObject())) throw bad();
       return QVariant{ type, &o };
     }
-    throw std::runtime_error{ std::string{ "cljn-qt: unsupported Qt type " } + type.name() };
+    throw std::runtime_error{ std::string{ "cljn-qt: unsupported Qt type " } + type_name(type) };
   }
 
   inline object_ref read(long long id, int index)
@@ -1035,7 +1043,7 @@ namespace jqt
       // An integer passed for a narrow enum must fit its 8 or 16 bits.
       if((type.sizeOf() == 1 && !std::in_range<qint8>(n) && !std::in_range<quint8>(n))
          || (type.sizeOf() == 2 && !std::in_range<qint16>(n) && !std::in_range<quint16>(n)))
-        conv::fail(type.name(), value);
+        conv::fail(type_name(type), value);
       QVariant v{ type };
       switch(type.sizeOf())
       {

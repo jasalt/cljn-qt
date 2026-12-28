@@ -1,7 +1,33 @@
 (ns cljn-qt.moc-test
-  (:require [cljn-qt.core :as qt]
+  (:require [clojure.string :as str]
+            [cljn-qt.core :as qt]
+            [cljn-qt.moc :as moc]
             [cljn-qt.moc-demo :as demo])
   (:include "QObject"))
+
+;; moc records no metatype, and so no type name, for a pointer to a class that
+;; is only declared.
+(moc/raw "
+#include \"cljn_qt/kernel.hpp\"
+class JqtTestIncomplete;
+class JqtTestIncompleteParameter : public QObject { Q_OBJECT
+public:
+  Q_INVOKABLE void take(JqtTestIncomplete *) {}
+};
+inline bool const jqt_test_incomplete_registered = jqt::register_class(\"JqtTestIncompleteParameter\",
+  [] { return static_cast<QObject *>(new JqtTestIncompleteParameter); });
+")
+
+(defn- error-message [f]
+  (try (f) nil
+       (catch cpp/jank.runtime.object_ref e (ex-message e))
+       (catch cpp/std.exception e (cpp/.what e))))
+
+(defn- incomplete-parameter-test []
+  (let [id (cpp/jqt.make "JqtTestIncompleteParameter" (cpp/cast cpp/qint64 0))]
+    (doseq [message [(error-message #(qt/invoke! id :take 1))
+                     (error-message #(moc/invoke! id :take 1))]]
+      (assert (str/includes? (str message) "unsupported Qt type")))))
 
 ;; Captured locals become C++ members, not Qt macro invocations.
 (defn- capture-keywords [m]
@@ -13,6 +39,7 @@
   (let [passed (atom false)]
     (qt/run!
       (fn []
+        (incomplete-parameter-test)
         (demo/ui)
         (demo/advance!)
         (assert (= 1 @demo/last-value))
