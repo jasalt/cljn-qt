@@ -47,6 +47,9 @@ static_assert(std::is_same_v<decltype(jqt::res::get<QByteArray>(std::declval<jqt
     (check "byte count" 9 (r/byte-count b))
     (check "bytes" [104 195 169] (subvec (r/bytes b) 0 3))
     (check "typed result (ASCII-only toUpper)" "HéLLO λ" (r/utf8 (cpp/jqt_resource_test.upper b))))
+  (let [s (str "a" (char 0) "b")]
+    (check "NUL in text" [97 0 98] (r/bytes (r/byte-array s)))
+    (check "NUL in utf8" s (r/utf8 (r/byte-array [97 0 98]))))
   (let [bad (r/byte-array [0xff 0xfe])]
     (check "invalid utf8 throws" "cljn-qt: byte array is not valid UTF-8" (thrown-message #(r/utf8 bad)))
     (check "raw bytes kept" [255 254] (r/bytes bad)))
@@ -65,6 +68,9 @@ static_assert(std::is_same_v<decltype(jqt::res::get<QByteArray>(std::declval<jqt
     (let [path "target/resource-test.png"]
       (check "save" true (r/save-image! img path))
       (check "load" "#336699" (r/pixel (r/load-image path) 2 2)))
+    (let [path (str "target/resource-test.png" (char 0) ".png")]
+      (check "NUL in load path" :convert (thrown-phase #(r/load-image path)))
+      (check "NUL in save path" :convert (thrown-phase #(r/save-image! img path))))
     (check "load failure" :convert (thrown-phase #(r/load-image "target/missing.png")))
     ;; release! frees now; later use throws.
     (check "release" true (r/release! img))

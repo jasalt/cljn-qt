@@ -163,15 +163,22 @@ namespace jqt::res
     i.fill(fill.is_nil() ? QColor{ Qt::transparent } : conv::to_qcolor(fill));
     return own(std::move(i));
   }
+  // The OS ends a path at a NUL, which would name a different file.
+  inline QString to_path(object_ref v)
+  {
+    auto const path{ conv::to_qstring(v) };
+    if(path.contains(QChar{ 0 })) conv::fail("a path without NUL characters", v);
+    return path;
+  }
   inline object_ref load_image(object_ref path)
   {
-    QImage i{ conv::to_qstring(path) };
+    QImage i{ to_path(path) };
     if(i.isNull()) throw convert_error{ "cljn-qt: could not load image " + conv::to_qstring(path).toStdString() };
     return own(std::move(i));
   }
   inline bool save_image(object_ref o, object_ref path)
   {
-    return get<QImage>(o).save(conv::to_qstring(path));
+    return get<QImage>(o).save(to_path(path));
   }
   inline object_ref image_size(object_ref o) { return conv::size(get<QImage>(o).size()); }
   inline object_ref pixel(object_ref o, int x, int y)

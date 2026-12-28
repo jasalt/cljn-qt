@@ -43,6 +43,10 @@ inline jank::runtime::object_ref u64(bool max) {
 (defn- interop-tests []
   ;; Implicit conversion of arguments and results, including non-ASCII text.
   (assert (= "hi λ" (cpp/jqt_convert_test.greet (str "λ"))))
+  ;; An embedded NUL doesn't end the string.
+  (let [s (str "a" (char 0) "λ")]
+    (assert (= (str "hi " s) (cpp/jqt_convert_test.greet s)))
+    (assert (= [s "b" s "b"] (cpp/jqt_convert_test.twice [s "b"]))))
   (assert (= {:x 0.5 :y 1.5 :width 4.0 :height 5.0}
              (cpp/jqt_convert_test.grow {:x 1 :y 2 :width 3 :height 4})))
   (assert (= {:x 2 :y 1} (cpp/jqt_convert_test.flip {:x 1 :y 2})))
@@ -112,6 +116,14 @@ inline jank::runtime::object_ref u64(bool max) {
       (doseq [n [-2147483648 2147483647]]
         (qt/set! spin :value n)
         (assert (= n (qt/get spin :value)))))
+    ;; Strings keep embedded NULs, also inside QVariant values.
+    (let [s (str "a" (char 0) "b")
+          a (cpp/jqt_convert_test.animation (cpp/cast cpp/qint64 w))]
+      (qt/set! w :object-name s)
+      (assert (= s (qt/get w :object-name)))
+      (doseq [v [s [s] {s s}]]
+        (qt/set! a :start-value v)
+        (assert (= v (qt/get a :start-value)) (pr-str v))))
     ;; Typed calls inside native/with see the same values.
     (n/with [x QWidget w]
       (cpp/.resize x (cpp/cast cpp/QSize {:width 64 :height 48})))

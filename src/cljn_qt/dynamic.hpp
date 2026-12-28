@@ -263,7 +263,7 @@ namespace jqt_dynamic
   }
   inline void prop_double(char const *c, char const *n, int s, double v) { add_property(c, n, "double", s, QVariant(v)); }
   inline void prop_bool(char const *c, char const *n, int s, bool v) { add_property(c, n, "bool", s, QVariant(v)); }
-  inline void prop_string(char const *c, char const *n, int s, char const *v) { add_property(c, n, "QString", s, QVariant(jqt::qstr(v))); }
+  inline void prop_string(char const *c, char const *n, int s, jqt::object_ref v) { add_property(c, n, "QString", s, QVariant(jqt::conv::to_qstring(v))); }
   inline void prop_value(char const *c, char const *n, char const *type_name, int s, jqt::object_ref v)
   {
     auto const type = QMetaType::fromName(type_name);

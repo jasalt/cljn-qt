@@ -99,11 +99,20 @@ namespace jqt
       if(v.is_nil() || !jank::runtime::is_map(v)) fail(type, v);
     }
 
-    inline object_ref string(QString const &s) { return make_box(s.toUtf8().constData()); }
+    // Text passes as pointer and size, so an embedded NUL doesn't end it.
+    inline object_ref string(QString const &s)
+    {
+      auto const utf8{ s.toUtf8() };
+      return make_box(jtl::immutable_string_view{ utf8.constData(), static_cast<size_t>(utf8.size()) });
+    }
+    inline QString from_text(jtl::immutable_string const &s)
+    {
+      return QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size()));
+    }
     inline QString to_qstring(object_ref v)
     {
       if(v.get_type() != object_type::persistent_string) fail("a string", v);
-      return QString::fromUtf8(jank::runtime::to_string(v).c_str());
+      return from_text(jank::runtime::to_string(v));
     }
 
     inline object_ref strings(QStringList const &l)

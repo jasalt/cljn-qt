@@ -592,7 +592,7 @@ namespace jqt
         auto const s{ to_string(k) };
         return qstr(s.c_str() + 1);
       }
-      return qstr(to_string(k).c_str());
+      return conv::from_text(to_string(k));
     };
     switch(value.get_type())
     {
@@ -608,7 +608,7 @@ namespace jqt
         return QVariant::fromValue<long long>(n);
       }
       case object_type::real: case object_type::small_real: return QVariant{ value.to_real() };
-      case object_type::persistent_string: return QVariant{ qstr(to_string(value).c_str()) };
+      case object_type::persistent_string: return QVariant{ conv::to_qstring(value) };
       case object_type::keyword: return QVariant{ key_name(value) };
       default: break;
     }
@@ -657,7 +657,7 @@ namespace jqt
         if(is_number(value)) return QVariant{ value.to_real() };
         throw bad();
       case QMetaType::QString:
-        if(value.get_type() == object_type::persistent_string) return QVariant{ qstr(to_string(value).c_str()) };
+        if(value.get_type() == object_type::persistent_string) return QVariant{ conv::to_qstring(value) };
         throw bad();
       case QMetaType::QVariant:
       {
@@ -758,7 +758,7 @@ namespace jqt
     auto const prop{ o->metaObject()->property(p) };
     return int_fits(prop.metaType(), v) && write_prop(o, prop, QVariant::fromValue(v), q);
   }
-  inline bool write_str(long long id, int p, char const *v, bool q) { return write_prop(id, p, qstr(v), q); }
+  inline bool write_str(long long id, int p, object_ref v, bool q) { return write_prop(id, p, conv::to_qstring(v), q); }
   inline bool write_color(long long id, int p, object_ref v, bool q)
   {
     try { return write_prop(id, p, conv::to_qcolor(v), q); }
