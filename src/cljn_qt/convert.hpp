@@ -26,6 +26,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace jqt
 {
@@ -62,6 +63,16 @@ namespace jqt
     inline bool is_int(object_ref v)
     {
       return v.get_type() == object_type::integer || v.get_type() == object_type::small_integer;
+    }
+
+    // An integer as the 32 bits of a Qt enum or flags value. Accepts the
+    // signed and unsigned ranges, since masks may use bit 31.
+    inline int int32_bits(object_ref v)
+    {
+      if(!is_int(v)) fail("an integer", v);
+      auto const n{ jank::runtime::to_int(v) };
+      if(!std::in_range<int>(n) && !std::in_range<unsigned>(n)) fail("a 32-bit integer", v);
+      return static_cast<int>(n);
     }
 
     // A required finite number under keyword k of map m.
@@ -227,7 +238,7 @@ namespace jqt
     // One enum value: a keyword (or an integer, the explicit escape).
     inline int enum_value(QMetaEnum const &e, object_ref v)
     {
-      if(is_int(v)) return static_cast<int>(jank::runtime::to_int(v));
+      if(is_int(v)) return int32_bits(v);
       if(v.get_type() != object_type::keyword) fail("an enum keyword or integer", v);
       auto const s{ jank::runtime::to_string(v) };
       bool ok{};

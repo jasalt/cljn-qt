@@ -195,7 +195,7 @@ namespace jqt_widget
         throw std::runtime_error{ "cljn-qt: invalid changed range" };
       QList<int> selected;
       for(auto it{ jank::runtime::seq(roles) }; it.is_some(); it = jank::runtime::next(it))
-        selected.push_back(static_cast<int>(jank::runtime::to_int(jank::runtime::first(it))));
+        selected.push_back(jqt::item_role(jank::runtime::first(it)));
       Q_EMIT this->dataChanged(this->index(row0, col0), this->index(row1, col1), selected);
     }
     QAbstractItemModel *item_model() override { return this; }
@@ -252,7 +252,7 @@ namespace jqt_widget
     if(!r || r->is_nil()) return result;
     jqt::guard([&] {
       if(!jank::runtime::is_integer(*r)) throw std::runtime_error{ "cljn-qt: model flags must return an integer or nil" };
-      result = Qt::ItemFlags{ static_cast<int>(jank::runtime::to_int(*r)) };
+      result = Qt::ItemFlags::fromInt(jqt::conv::int32_bits(*r));
     }, "flags", jqt::id_of(const_cast<QAbstractItemModel *>(self)), "override");
     return result;
   }
@@ -291,6 +291,8 @@ namespace jqt_widget
         auto const number{ jank::runtime::nth(e, jqt::make_box(1)) };
         if(name.get_type() != jank::runtime::object_type::persistent_string || !jank::runtime::is_integer(number))
           throw std::runtime_error{ "cljn-qt: model role names must be strings" };
+        if(!std::in_range<int>(jank::runtime::to_int(number)))
+          throw std::runtime_error{ "cljn-qt: model role number out of range" };
         result[static_cast<int>(jank::runtime::to_int(number))] = jank::runtime::to_string(name).c_str();
       }
     }, "role-names", jqt::id_of(const_cast<QAbstractItemModel *>(self)), "override");

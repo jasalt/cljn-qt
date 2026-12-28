@@ -58,6 +58,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <utility>
 #include <array>
 #include <exception>
 #include <functional>
@@ -522,8 +523,14 @@ namespace jqt
     {
       case QMetaType::Bool: return make_box(v.toBool());
       case QMetaType::Int: case QMetaType::UInt: case QMetaType::Short: case QMetaType::UShort:
-      case QMetaType::Long: case QMetaType::LongLong: case QMetaType::ULong: case QMetaType::ULongLong:
+      case QMetaType::Long: case QMetaType::LongLong:
         return make_box(v.toLongLong());
+      case QMetaType::ULong: case QMetaType::ULongLong:
+      {
+        auto const n{ v.toULongLong() };
+        if(std::in_range<long long>(n)) return make_box(static_cast<long long>(n));
+        return make_box(jank::native_big_integer{ n });
+      }
       case QMetaType::Double: case QMetaType::Float: return make_box(v.toDouble());
       case QMetaType::QString: return str(v.toString());
       case QMetaType::QModelIndex: return model_index(v.toModelIndex());
@@ -732,7 +739,25 @@ namespace jqt
   }
   inline bool write_bool(long long id, int p, bool v, bool q) { return write_prop(id, p, v, q); }
   inline bool write_real(long long id, int p, double v, bool q) { return write_prop(id, p, v, q); }
-  inline bool write_int(long long id, int p, long long v, bool q) { return write_prop(id, p, QVariant::fromValue(v), q); }
+  // QVariant's integer conversions wrap silently, so check the range first.
+  inline bool int_fits(QMetaType type, long long v)
+  {
+    switch(type.id())
+    {
+      case QMetaType::Int: return std::in_range<int>(v);
+      case QMetaType::UInt: return std::in_range<unsigned>(v);
+      case QMetaType::Short: return std::in_range<short>(v);
+      case QMetaType::UShort: return std::in_range<unsigned short>(v);
+      case QMetaType::ULongLong: return v >= 0;
+      default: return true;
+    }
+  }
+  inline bool write_int(long long id, int p, long long v, bool q)
+  {
+    auto *o{ object(id) };
+    auto const prop{ o->metaObject()->property(p) };
+    return int_fits(prop.metaType(), v) && write_prop(o, prop, QVariant::fromValue(v), q);
+  }
   inline bool write_str(long long id, int p, char const *v, bool q) { return write_prop(id, p, qstr(v), q); }
   inline bool write_color(long long id, int p, object_ref v, bool q)
   {
@@ -1007,6 +1032,10 @@ namespace jqt
     if(auto const e{ meta_enum(type) }; e.isValid())
     {
       auto const n{ e.isFlag() ? conv::flags_value(e, value) : conv::enum_value(e, value) };
+      // An integer passed for a narrow enum must fit its 8 or 16 bits.
+      if((type.sizeOf() == 1 && !std::in_range<qint8>(n) && !std::in_range<quint8>(n))
+         || (type.sizeOf() == 2 && !std::in_range<qint16>(n) && !std::in_range<quint16>(n)))
+        conv::fail(type.name(), value);
       QVariant v{ type };
       switch(type.sizeOf())
       {

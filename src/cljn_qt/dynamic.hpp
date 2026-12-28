@@ -256,7 +256,11 @@ namespace jqt_dynamic
     p.setStdCppSet(false);
     pending.at(cls)->props.push_back({ type, initial, notify, nullptr });
   }
-  inline void prop_int(char const *c, char const *n, int s, long long v) { add_property(c, n, "int", s, QVariant(static_cast<int>(v))); }
+  inline void prop_int(char const *c, char const *n, int s, long long v)
+  {
+    if(!std::in_range<int>(v)) throw std::runtime_error("dynamic: property default out of int range");
+    add_property(c, n, "int", s, QVariant(static_cast<int>(v)));
+  }
   inline void prop_double(char const *c, char const *n, int s, double v) { add_property(c, n, "double", s, QVariant(v)); }
   inline void prop_bool(char const *c, char const *n, int s, bool v) { add_property(c, n, "bool", s, QVariant(v)); }
   inline void prop_string(char const *c, char const *n, int s, char const *v) { add_property(c, n, "QString", s, QVariant(jqt::qstr(v))); }

@@ -19,6 +19,9 @@ inline Qt::SortOrder raw_sort(int n) { return static_cast<Qt::SortOrder>(n); }
 inline long long animation(long long parent) { return jqt::id_of(new QVariantAnimation(jqt::object(parent))); }
 inline jank::runtime::object_ref type_name(long long id, char const *p) {
   return jqt::str(QString::fromUtf8(jqt::object(id)->property(p).metaType().name()));
+}
+inline jank::runtime::object_ref u64(bool max) {
+  return jqt::to_jank(QVariant::fromValue<qulonglong>(max ? std::numeric_limits<qulonglong>::max() : 7));
 } }")
 
 (defn- convert-error [f]
@@ -71,7 +74,16 @@ inline jank::runtime::object_ref type_name(long long id, char const *p) {
   (assert (convert-error #(cpp/jqt_convert_test.sort (keyword "align-left"))))
   (assert (convert-error #(cpp/jqt_convert_test.sort (identity 1.0))))
   (assert (convert-error #(cpp/jqt_convert_test.align {:align-left true})))
-  (assert (convert-error #(cpp/jqt_convert_test.align [:align-left "x"]))))
+  (assert (convert-error #(cpp/jqt_convert_test.align [:align-left "x"])))
+  ;; Integers outside 32 bits are rejected, not wrapped. Bit 31 of an
+  ;; unsigned mask is valid.
+  (assert (convert-error #(cpp/jqt_convert_test.sort (identity 4294967296))))
+  (assert (convert-error #(cpp/jqt_convert_test.align (identity 4294967297))))
+  (assert (convert-error #(cpp/jqt_convert_test.align (identity -4294967295))))
+  (assert (= #{:align-left -2147483648} (cpp/jqt_convert_test.align (identity 0x80000001))))
+  ;; Unsigned 64-bit values beyond long become big integers, not negatives.
+  (assert (= 7 (cpp/jqt_convert_test.u64 false)))
+  (assert (= "18446744073709551615" (str (cpp/jqt_convert_test.u64 true)))))
 
 (defn- run-tests [passed]
   (interop-tests)
@@ -91,6 +103,15 @@ inline jank::runtime::object_ref type_name(long long id, char const *p) {
     ;; Bad values are rejected with the reflective API's ex-data.
     (assert (= :minimum-size (:prop (ex-data-of #(qt/set! w :minimum-size {:width 1.5 :height 2})))))
     (assert (= :minimum-size (:prop (ex-data-of #(qt/set! w :minimum-size [1 2])))))
+    ;; Integers outside the property's type are rejected, not truncated.
+    (let [spin (qt/SpinBox {:maximum 100 :value 3} w)]
+      (doseq [n [4294967301 -4294967291 2147483648]]
+        (assert (= :value (:prop (ex-data-of #(qt/set! spin :value n)))) (str n)))
+      (assert (= 3 (qt/get spin :value)))
+      (qt/set! spin {:minimum -2147483648 :maximum 2147483647})
+      (doseq [n [-2147483648 2147483647]]
+        (qt/set! spin :value n)
+        (assert (= n (qt/get spin :value)))))
     ;; Typed calls inside native/with see the same values.
     (n/with [x QWidget w]
       (cpp/.resize x (cpp/cast cpp/QSize {:width 64 :height 48})))
