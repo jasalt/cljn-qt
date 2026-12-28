@@ -7,6 +7,16 @@
 (cpp/raw "namespace jqt_resource_test {
 inline QImage inverted(QImage const &i) { QImage c{ i }; c.invertPixels(); return c; }
 inline QByteArray upper(QByteArray const &a) { return a.toUpper(); }
+// A weak link, in memory the GC doesn't scan, to the last value thrown.
+inline void **thrown_link() { static auto *l = static_cast<void **>(std::calloc(1, sizeof(void *))); return l; }
+inline void track(void *p) {
+  auto *base = GC_base(p);
+  *thrown_link() = reinterpret_cast<void *>(GC_HIDE_POINTER(base));
+  GC_general_register_disappearing_link(thrown_link(), base);
+}
+inline void throw_value() { auto v = jqt::make_box(\"pending value\"); track(v.raw()); throw jqt::object_ref{ v }; }
+inline void throw_error() { auto e = jank::error::internal_failure(\"pending error\"); track(e.data); throw e; }
+inline bool thrown_alive() { return *thrown_link() != nullptr; }
 inline int width_of(QImage const &i) { return i.width(); }
 static_assert(std::is_same_v<decltype(jqt::res::get<QImage>(std::declval<jqt::object_ref>())), QImage>);
 static_assert(std::is_same_v<decltype(jqt::res::get<QByteArray>(std::declval<jqt::object_ref>())), QByteArray>); }")
@@ -39,7 +49,29 @@ static_assert(std::is_same_v<decltype(jqt::res::get<QByteArray>(std::declval<jqt
   [n]
   (mapv (fn [i] (with-meta (r/image 2 2 "#00ff00") {:tag i})) (range n)))
 
+(defn- pending-survivors
+  "How many of 20 errors thrown by throw! survive the GC while pending."
+  [throw! expected]
+  (count (filter true?
+    (mapv (fn [_]
+            (cpp/jqt.run_setup throw!)
+            (dotimes [_ 2000] (str "garbage" 1))
+            (r/collect!)
+            (let [alive? (cpp/jqt_resource_test.thrown_alive)]
+              ;; A collected value can't be rethrown safely.
+              (if alive?
+                (= expected (try (cpp/jqt.rethrow_pending) nil
+                                 (catch cpp/jank.runtime.object_ref e e)
+                                 (catch cpp/jank.error_ref _ :error)))
+                (do (try (cpp/jqt.rethrow_pending)
+                         (catch cpp/jank.runtime.object_ref _ nil)
+                         (catch cpp/jank.error_ref _ nil))
+                    false))))
+          (range 20)))))
+
 (defn -main []
+  (check "pending value survives GC" 20 (pending-survivors #(cpp/jqt_resource_test.throw_value) "pending value"))
+  (check "pending runtime error survives GC" 20 (pending-survivors #(cpp/jqt_resource_test.throw_error) :error))
   ;; Byte arrays: explicit text and byte views.
   (let [b (r/byte-array "héllo λ")]
     (check "kind" :byte-array (r/kind b))

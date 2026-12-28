@@ -72,32 +72,39 @@
 #include <jank/runtime/obj/promise.hpp>
 #include <gc/gc.h>
 #include <memory>
+#include <new>
 
 namespace jqt
 {
+  // A cell the GC scans but never collects, for a GC reference whose owner
+  // lives in memory it doesn't scan. Freed with the last copy.
+  template <typename T>
+  std::shared_ptr<T> uncollectable(T value)
+  {
+    auto *p{ GC_malloc_uncollectable(sizeof(T)) };
+    if(!p) throw std::bad_alloc{};
+    return { new(p) T{ value }, [](T *cell) {
+              cell->~T();
+              GC_free(cell);
+            } };
+  }
+
   /* A ClojureNative value held only by Qt, inside a QVariant (experiment E2). The GC
    * doesn't scan Qt's heap, so the reference lives in an uncollectable cell:
    * the value stays reachable while any QVariant copy exists and becomes
    * collectable when the last copy goes away. */
   struct rooted_value
   {
-    struct cell
-    {
-      jank::runtime::object_ref value;
-    };
-    std::shared_ptr<cell> c;
+    std::shared_ptr<jank::runtime::object_ref> c;
 
     rooted_value() = default;
     explicit rooted_value(jank::runtime::object_ref v)
-      : c{ new(GC_malloc_uncollectable(sizeof(cell))) cell{ v }, [](cell *p) {
-            p->~cell();
-            GC_free(p);
-          } }
+      : c{ uncollectable(v) }
     {
     }
     jank::runtime::object_ref get() const
     {
-      return c ? c->value : jank::runtime::object_ref{ jank::runtime::jank_nil };
+      return c ? *c : jank::runtime::object_ref{ jank::runtime::jank_nil };
     }
     friend bool operator==(rooted_value const &a, rooted_value const &b)
     {
@@ -273,7 +280,28 @@ namespace jqt
     return true;
   }
   inline long long next_id{ 1 };
-  inline std::exception_ptr pending_exception;
+
+  /* A caught exception kept beyond its catch block. The GC doesn't scan C++
+   * exception storage, so a thrown ClojureNative value or runtime error needs
+   * a root of its own. Construct inside the catch block. */
+  struct caught_error
+  {
+    std::exception_ptr thrown;
+    std::shared_ptr<object_ref> value;
+    std::shared_ptr<jank::error_ref> error;
+
+    static caught_error current()
+    {
+      caught_error out;
+      out.thrown = std::current_exception();
+      try { throw; }
+      catch(object_ref const &e) { out.value = uncollectable(e); }
+      catch(jank::error_ref const &e) { out.error = uncollectable(e); }
+      catch(...) {}
+      return out;
+    }
+  };
+  inline std::optional<caught_error> pending_exception;
 
   inline void ensure_app()
   {
@@ -316,7 +344,7 @@ namespace jqt
     try { f(); }
     catch(...)
     {
-      auto thrown{ std::current_exception() };
+      auto const caught{ caught_error::current() };
       object_ref value{ jank_nil };
       char const *kind{ "unknown" };
       std::string what{ "unknown exception" };
@@ -327,7 +355,7 @@ namespace jqt
       catch(std::exception const &e) { kind = "exception"; what = e.what(); }
       catch(...) {}
       if(report_error(value, kind, what, ctx, id, phase)) return;
-      if(!pending_exception) pending_exception = thrown;
+      if(!pending_exception) pending_exception = caught;
       if(qApp) qApp->exit(1);
     }
   }
@@ -340,16 +368,16 @@ namespace jqt
     try { f.call(); }
     catch(...)
     {
-      if(!pending_exception) pending_exception = std::current_exception();
+      if(!pending_exception) pending_exception = caught_error::current();
       if(qApp) qApp->exit(1);
     }
   }
 
   inline void rethrow_pending()
   {
-    auto e{ pending_exception };
-    pending_exception = nullptr;
-    if(e) std::rethrow_exception(e);
+    // Still rooted while it is thrown; the caller's catch then holds it.
+    auto const e{ std::exchange(pending_exception, std::nullopt) };
+    if(e) std::rethrow_exception(e->thrown);
   }
 
   inline long long id_of(QObject *o)
