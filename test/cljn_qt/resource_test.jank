@@ -34,6 +34,11 @@ static_assert(std::is_same_v<decltype(jqt::res::get<QByteArray>(std::declval<jqt
   (dotimes [_ n] (r/image 64 64 "#ff0000"))
   nil)
 
+(defn- tagged-images
+  "n images reachable only through with-meta copies of their handles."
+  [n]
+  (mapv (fn [i] (with-meta (r/image 2 2 "#00ff00") {:tag i})) (range n)))
+
 (defn -main []
   ;; Byte arrays: explicit text and byte views.
   (let [b (r/byte-array "héllo λ")]
@@ -92,4 +97,14 @@ static_assert(std::is_same_v<decltype(jqt::res::get<QByteArray>(std::declval<jqt
     (let [after (r/live-count)]
       (check "finalizers free unreachable images" true (< after (+ before 50)))
       (check "reachable image survives" "#00ff00" (r/pixel kept 0 0))))
+  ;; with-meta copies the handle; the copy shares and keeps the value.
+  (let [kept (tagged-images 200)]
+    (churn 200)
+    (r/collect!)
+    (check "copies keep the value" {"#00ff00" 200}
+           (frequencies (map #(or (thrown-message (fn [] (r/pixel % 0 0))) (r/pixel % 0 0)) kept)))
+    (check "metadata kept" {:tag 0} (meta (first kept))))
+  (let [img (r/image 1 1) copy (with-meta img {:tag 1})]
+    (check "release through a copy" true (r/release! copy))
+    (check "original sees the release" true (r/released? img)))
   (println "native resources passed"))

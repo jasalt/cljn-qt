@@ -1,7 +1,7 @@
 #pragma once
 // Native resources (contracts ADR, experiment E1): a Qt value that is not
-// converted to data lives in an opaque box that owns a heap copy. A Boehm
-// finalizer frees the copy when the box is collected; release! frees it
+// converted to data lives in a holder that an opaque box points at. A Boehm
+// finalizer frees the value when the holder is collected; release! frees it
 // early. Only reentrant types (QImage, QByteArray) qualify: the finalizer
 // can run on any thread. GUI-thread-only types (QPixmap, QIcon) don't.
 // Public headers only.
@@ -10,6 +10,7 @@
 #include <QImage>
 #include <atomic>
 #include <memory>
+#include <new>
 #include <gc/gc.h>
 #include <jank/runtime/obj/opaque_box.hpp>
 
@@ -26,7 +27,9 @@ namespace jqt::res
   inline std::atomic<long long> live{ 0 };
 
   // The box points at a holder, so release! can free the value while the
-  // box (immutable after construction) stays valid.
+  // box (immutable after construction) stays valid. It is GC-allocated and
+  // carries the finalizer itself: with-meta copies the box, and every copy
+  // must keep the value alive.
   template <typename T>
   struct holder
   {
@@ -42,21 +45,23 @@ namespace jqt::res
   }
 
   template <typename T>
-  void finalize(void *, void *data)
+  void finalize(void *data, void *)
   {
     auto *h{ static_cast<holder<T> *>(data) };
     free_value(h);
-    delete h;
+    std::destroy_at(h); // the GC reclaims the memory
   }
 
   template <typename T>
   object_ref own(T value)
   {
-    auto *h{ new holder<T>{ std::make_shared<T>(std::move(value)) } };
+    auto v{ std::make_shared<T>(std::move(value)) };
+    auto *memory{ GC_MALLOC(sizeof(holder<T>)) };
+    if(!memory) throw std::bad_alloc{};
+    auto *h{ ::new(memory) holder<T>{ std::move(v) } };
     ++live;
-    auto box{ jank::runtime::make_box<opaque_box>(h, name<T>()) };
-    GC_register_finalizer_no_order(GC_base(&*box), finalize<T>, h, nullptr, nullptr);
-    return box;
+    GC_register_finalizer_no_order(h, finalize<T>, nullptr, nullptr, nullptr);
+    return jank::runtime::make_box<opaque_box>(h, name<T>());
   }
 
   template <typename T>
