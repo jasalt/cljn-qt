@@ -10,6 +10,19 @@ Never report anything upstream (no issues, PRs or comments on ClojureNative or o
 
 GitHub issues of this repository are sunset (archived in `docs/github-issues/`). Track tasks only in beads (`bd`); don't open or comment on GitHub issues.
 
+## Native helpers
+
+Follow "Native C++ interop" in [../AGENTS.md](../AGENTS.md). Reuse these:
+
+- `jqt::rooted_value`: a ClojureNative value held by Qt
+- `jqt::guard`: wraps every callback invoked by Qt
+- `jqt::conv::*`: value conversions; don't write new ones inline
+- `jqt::id_of` / `jqt::object`: ids instead of stored QObject pointers
+
+Known gaps, don't copy these patterns: `conv::string` and `conv::to_qstring`
+truncate at an embedded NUL; `conv::enum_value` and `jqt::write_int` don't
+range-check. Remove this note when they are fixed.
+
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:1105d646 -->
 ## Beads Issue Tracker
 
