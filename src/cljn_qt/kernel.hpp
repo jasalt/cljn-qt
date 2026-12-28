@@ -322,7 +322,7 @@ namespace jqt
     return v->deref().call(args...);
   }
 
-  inline bool report_error(object_ref value, char const *kind, std::string const &what,
+  [[nodiscard]] inline bool report_error(object_ref value, char const *kind, std::string const &what,
                            char const *ctx, long long id, char const *phase)
   {
     try
@@ -730,7 +730,7 @@ namespace jqt
     }
     return to_jank(v);
   }
-  inline bool write_prop(QObject *o, QMetaProperty const &prop, QVariant const &v, bool quiet)
+  [[nodiscard]] inline bool write_prop(QObject *o, QMetaProperty const &prop, QVariant const &v, bool quiet)
   {
     // An equal value is not written: setters such as QLineEdit::setText reset
     // the cursor and undo history even when nothing changes, which breaks
@@ -740,13 +740,13 @@ namespace jqt
     if(quiet) blocker.emplace(o);
     return prop.write(o, v);
   }
-  inline bool write_prop(long long id, int index, QVariant const &v, bool quiet)
+  [[nodiscard]] inline bool write_prop(long long id, int index, QVariant const &v, bool quiet)
   {
     auto *o{ object(id) };
     return write_prop(o, o->metaObject()->property(index), v, quiet);
   }
   // Convert and write against the same property, including QStringList.
-  inline bool write_value(long long id, int index, object_ref value, bool quiet)
+  [[nodiscard]] inline bool write_value(long long id, int index, object_ref value, bool quiet)
   {
     auto *o{ object(id) };
     auto const prop{ o->metaObject()->property(index) };
@@ -770,8 +770,8 @@ namespace jqt
     catch(convert_error const &) { return false; }
     return write_prop(o, prop, v, quiet);
   }
-  inline bool write_bool(long long id, int p, bool v, bool q) { return write_prop(id, p, v, q); }
-  inline bool write_real(long long id, int p, double v, bool q) { return write_prop(id, p, v, q); }
+  [[nodiscard]] inline bool write_bool(long long id, int p, bool v, bool q) { return write_prop(id, p, v, q); }
+  [[nodiscard]] inline bool write_real(long long id, int p, double v, bool q) { return write_prop(id, p, v, q); }
   // QVariant's integer conversions wrap silently, so check the range first.
   inline bool int_fits(QMetaType type, long long v)
   {
@@ -785,19 +785,19 @@ namespace jqt
       default: return true;
     }
   }
-  inline bool write_int(long long id, int p, long long v, bool q)
+  [[nodiscard]] inline bool write_int(long long id, int p, long long v, bool q)
   {
     auto *o{ object(id) };
     auto const prop{ o->metaObject()->property(p) };
     return int_fits(prop.metaType(), v) && write_prop(o, prop, QVariant::fromValue(v), q);
   }
-  inline bool write_str(long long id, int p, object_ref v, bool q) { return write_prop(id, p, conv::to_qstring(v), q); }
-  inline bool write_color(long long id, int p, object_ref v, bool q)
+  [[nodiscard]] inline bool write_str(long long id, int p, object_ref v, bool q) { return write_prop(id, p, conv::to_qstring(v), q); }
+  [[nodiscard]] inline bool write_color(long long id, int p, object_ref v, bool q)
   {
     try { return write_prop(id, p, conv::to_qcolor(v), q); }
     catch(convert_error const &) { return false; }
   }
-  inline bool reset(long long id, int index, bool quiet)
+  [[nodiscard]] inline bool reset(long long id, int index, bool quiet)
   {
     auto *o{ object(id) }; auto const prop{ o->metaObject()->property(index) };
     if(!prop.isResettable()) return false;
@@ -1166,7 +1166,7 @@ namespace jqt
     long long id;
     std::vector<QMetaMethod> wired;
   };
-  inline bool connect(long long id, int method)
+  [[nodiscard]] inline bool connect(long long id, int method)
   {
     auto *o{ object(id) };
     receiver *r{};
@@ -1203,7 +1203,7 @@ namespace jqt
   }
   // Child placement: a layout or a container's own slots (scroll content,
   // stack and tab pages, splitter panes). Public through cljn-qt.ui.
-  inline bool child_add(long long parent, long long child, int stretch, int row, int col,
+  [[nodiscard]] inline bool child_add(long long parent, long long child, int stretch, int row, int col,
                         object_ref title, long long replacing)
   {
     auto *p{ qobject_cast<QWidget *>(object(parent)) };
@@ -1368,7 +1368,7 @@ namespace jqt
     if(left >= 0) l->setContentsMargins(left, top, right, bottom);
   }
 
-  inline bool post(long long job, int delay)
+  [[nodiscard]] inline bool post(long long job, int delay)
   {
     if(!qApp) return false;
     return QMetaObject::invokeMethod(qApp, [job, delay] {

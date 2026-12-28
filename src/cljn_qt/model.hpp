@@ -30,7 +30,7 @@ namespace jqt_model
   inline void end_insert(long long id) { get(id)->end_insert(); }
   inline void begin_remove(long long id, int first, int last) { get(id)->begin_remove(first, last); }
   inline void end_remove(long long id) { get(id)->end_remove(); }
-  inline bool begin_move(long long id, int first, int last, int to) { return get(id)->begin_move(first, last, to); }
+  [[nodiscard]] inline bool begin_move(long long id, int first, int last, int to) { return get(id)->begin_move(first, last, to); }
   inline void end_move(long long id) { get(id)->end_move(); }
   inline void changed(long long id, int first, int last, jqt::object_ref roles) { get(id)->changed(first, last, roles); }
   inline void changed_cells(long long id, int row0, int col0, int row1, int col1, jqt::object_ref roles)

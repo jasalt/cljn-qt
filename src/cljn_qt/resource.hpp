@@ -176,7 +176,7 @@ namespace jqt::res
     if(i.isNull()) throw convert_error{ "cljn-qt: could not load image " + conv::to_qstring(path).toStdString() };
     return own(std::move(i));
   }
-  inline bool save_image(object_ref o, object_ref path)
+  [[nodiscard]] inline bool save_image(object_ref o, object_ref path)
   {
     return get<QImage>(o).save(to_path(path));
   }

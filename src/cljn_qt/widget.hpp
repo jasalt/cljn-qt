@@ -142,7 +142,7 @@ namespace jqt_widget
     virtual void end_insert() = 0;
     virtual void begin_remove(int first, int last) = 0;
     virtual void end_remove() = 0;
-    virtual bool begin_move(int first, int last, int to) = 0;
+    [[nodiscard]] virtual bool begin_move(int first, int last, int to) = 0;
     virtual void end_move() = 0;
     // Rows [first,last], all columns.
     virtual void changed(int first, int last, object_ref roles) = 0;
