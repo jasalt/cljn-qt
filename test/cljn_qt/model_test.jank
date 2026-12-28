@@ -1,5 +1,6 @@
 (ns cljn-qt.model-test
-  (:require [cljn-qt.core :as qt]
+  (:require [clojure.string :as str]
+            [cljn-qt.core :as qt]
             [cljn-qt.model :as model]
             [cljn-qt.model-demo :as demo]
             [cljn-qt.model-tester :as mt]
@@ -10,7 +11,9 @@
 
 ; Takes a native jank::error_ref from catch, which a fn can't receive.
 (cpp/raw "namespace jqt_model_test {
-inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e->message); } }")
+inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e->message); }
+inline void detach(long long view) { qobject_cast<QAbstractItemView *>(jqt::object(view))->setModel(nullptr); }
+inline void destroy_now(long long id) { delete jqt::object(id); } }")
 
 (n/defnative QAbstractItemModel)
 (n/defnative QListView)
@@ -95,6 +98,31 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
     (assert (thrown (fn [] (model/remove! m 9 9 #(identity nil)))))
     (assert (thrown (fn [] (model/insert! m 9 9 #(identity nil)))))
     (qt/destroy! m)))
+
+(defn- reentrant-write-tests []
+  ;; A set-data handler that removes the written row: no notification for it.
+  (let [values (atom ["a" "b"]) changes (atom [])
+        m (model/make {:row-count (fn [_] (count @values))
+                       :data (fn [_ index _] (get @values (:row index)))
+                       :set-data (fn [id index _ _]
+                                   (model/remove! id (:row index) (:row index) #(swap! values pop))
+                                   true)})]
+    (qt/on! m :data-changed (fn [top-left _] (swap! changes conj (:row top-left))))
+    (assert (write m 1 :edit "x"))
+    (assert (= [["a"] []] [@values @changes]))
+    (qt/destroy! m))
+  ;; Handlers that take the model from the view, or destroy the view.
+  (doseq [[f! message quiet] [[#(cpp/jqt_model_test.detach (cpp/cast cpp/qint64 %)) "view has no model" false]
+                              [#(cpp/jqt_model_test.destroy_now (cpp/cast cpp/qint64 %)) "dead or unknown object" true]]]
+    (let [view (qt/ListView {})
+          m (model/make {:row-count (fn [_] 2)
+                         :data (fn [_ _ _] "x")
+                         :set-data (fn [_ _ _ _] (f! view) true)})]
+      (model/attach! view m)
+      (let [e (thrown (fn [] (model/set-cells! view [[0 0 "p"] [1 0 "q"]] {:quiet quiet})))]
+        (assert (str/includes? (str (ex-message e)) message) (pr-str e)))
+      (when (qt/alive? view) (qt/destroy! view))
+      (qt/destroy! m))))
 
 (defn- move-tests []
   (let [values (atom ["a" "b" "c" "d"])
@@ -474,7 +502,7 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
 
 (defn -main [& _]
   (let [passed (atom false)]
-    (qt/run! (fn [] (checked (fn [] (println "model: API tests") (api-tests) (move-tests) (cell-tests) (selection-tests) (table-tests) (fetch-tests)
+    (qt/run! (fn [] (checked (fn [] (println "model: API tests") (api-tests) (reentrant-write-tests) (move-tests) (cell-tests) (selection-tests) (table-tests) (fetch-tests)
     (opaque-value-tests) (println "model: demo tests") (demo-tests passed)))) {:on-error :quit})
     (assert (zero? @failures))
     (assert @passed)
