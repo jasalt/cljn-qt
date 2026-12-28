@@ -123,4 +123,4 @@ nix develop -c bash run.sh aot    # AOT binary in target/my-app
   the headers it needs, e.g. `(:include "cljn_qt/native.hpp" "QComboBox")`.
 
 [jank-synth](https://github.com/jasalt/jank-synth) uses cljn-qt this way
-(`devenv.nix`, `scripts/env.sh`).
+(`flake.nix`, `scripts/env.sh`).

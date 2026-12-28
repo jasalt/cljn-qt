@@ -159,7 +159,7 @@ C++ toolchain and, for a Nix ClojureNative on a non-Nix host, `patchelf`.
 To use cljn-qt from your own project, see
 [using it as a library](docs/using-as-a-library.md).
 [jank-synth](https://github.com/jasalt/jank-synth), a live-coded synthesizer
-with a cljn-qt patch editor, is a complete example (`devenv.nix`,
+with a cljn-qt patch editor, is a complete example (`flake.nix`,
 `scripts/env.sh`).
 
 ## Examples
