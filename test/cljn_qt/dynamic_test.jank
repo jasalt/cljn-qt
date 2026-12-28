@@ -2,7 +2,14 @@
   (:require [cljn-qt.core :as qt]
             [cljn-qt.class :as cls]
             [cljn-qt.dynamic :as d]
-            [cljn-qt.dynamic-demo :as demo]))
+            [cljn-qt.dynamic-demo :as demo])
+  (:include "cljn_qt/kernel.hpp"))
+
+(cpp/raw "namespace jqt_dynamic_test {
+inline bool show_title(long long from, long long label) {
+  return QObject::connect(jqt::object(from), SIGNAL(titleChanged(QString)),
+                          jqt::object(label), SLOT(setText(QString)));
+} }")
 
 (defonce received (atom nil))
 (defn receive! [self & args] (reset! received [self (vec args)]))
@@ -56,6 +63,13 @@
     (assert (= 1 @ticks))
     (assert (rejects? #(qt/set! o :count "three")))
     (assert (= 3 (qt/get o :count)))
+    ;; A nested write doesn't change the argument later receivers get.
+    (let [nested (cls {} w) label (qt/Label {} w)]
+      (qt/on! nested :title-changed #(when (= "outer" %) (qt/set! nested :title "nested")))
+      (assert (cpp/jqt_dynamic_test.show_title (cpp/cast cpp/qint64 nested) (cpp/cast cpp/qint64 label)))
+      (qt/set! nested :title "outer")
+      (assert (= "nested" (qt/get nested :title)))
+      (assert (= "outer" (qt/get label :text))))
     ;; Inherited QObject properties keep working.
     (qt/set! o :object-name "props")
     (assert (= o (qt/find w "props")))))

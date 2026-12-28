@@ -103,7 +103,10 @@ namespace jqt_dynamic
       if(values[index] == next) return;
       values[index] = next;
       watch(index);
-      void *args[]{ nullptr, values[index].data() };
+      // A handler may write the property again, replacing values[index] while
+      // later receivers still read the argument: pass a copy.
+      QVariant emitted{ next };
+      void *args[]{ nullptr, emitted.data() };
       QMetaObject::activate(this, p.owner, p.notify, args);
     }
 
