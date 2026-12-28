@@ -9,6 +9,7 @@
  * convert<T> specializations are global to the process. cljn-qt owns those
  * for the types below; include this header (via kernel.hpp) before any code
  * that converts them, so every translation unit sees the same definitions. */
+#include <jank/prelude.hpp>
 #include <QColor>
 #include <QMetaEnum>
 #include <QModelIndex>

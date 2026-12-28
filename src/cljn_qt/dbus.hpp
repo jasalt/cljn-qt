@@ -2,10 +2,15 @@
 #include "kernel.hpp"
 #include <QDBusConnection>
 #include <QDBusError>
+#include <QDBusMessage>
 #include <QDateTime>
-// Included after the moc/raw receiver declaration in dbus_monitor.jank.
+#include <memory>
 
-inline void JqtBusReceiver::receive(QDBusMessage const &message)
+namespace jqt_bus
+{
+// The body of the receiver's slot. The receiver class itself needs moc, so
+// dbus_monitor.jank declares it and passes start a function that makes one.
+inline void receive(QDBusMessage const &message)
 {
   jqt::guard([&] {
     jqt::native_persistent_vector args;
@@ -21,9 +26,7 @@ inline void JqtBusReceiver::receive(QDBusMessage const &message)
   }, "D-Bus signal");
 }
 
-namespace jqt_bus
-{
-  inline JqtBusReceiver *receiver{};
+  inline QObject *receiver{};
   inline QStringList interfaces;
   inline void stop()
   {
@@ -35,7 +38,7 @@ namespace jqt_bus
     receiver->deleteLater();
     receiver = nullptr;
   }
-  inline void start(char const *names)
+  inline void start(char const *names, QObject *(*make_receiver)())
   {
     auto requested{ QString::fromUtf8(names).split(' ', Qt::SkipEmptyParts) };
     requested.removeDuplicates();
@@ -44,15 +47,12 @@ namespace jqt_bus
     stop();
     auto bus{ QDBusConnection::sessionBus() };
     if(!bus.isConnected()) throw std::runtime_error("D-Bus session connection failed: " + bus.lastError().message().toStdString());
-    auto *r{ new JqtBusReceiver };
+    std::unique_ptr<QObject> r{ make_receiver() };
     for(auto const &interface : requested)
-      if(!bus.connect({}, {}, interface, {}, r, SLOT(receive(QDBusMessage))))
-      {
-        delete r;
+      if(!bus.connect({}, {}, interface, {}, r.get(), SLOT(receive(QDBusMessage))))
         throw std::runtime_error("D-Bus subscription failed for " + interface.toStdString()
                                  + ": " + bus.lastError().message().toStdString());
-      }
-    receiver = r;
+    receiver = r.release();
     interfaces = requested;
   }
   inline bool ping()

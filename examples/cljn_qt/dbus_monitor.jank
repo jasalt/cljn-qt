@@ -15,6 +15,11 @@ public Q_SLOTS:
 // Keep the slot definition in the same JIT unit as its generated meta-object.
 #ifndef Q_MOC_RUN
 #include <cljn_qt/dbus.hpp>
+inline void JqtBusReceiver::receive(QDBusMessage const &message) { jqt_bus::receive(message); }
+namespace jqt_bus
+{
+  inline void start(char const *names) { start(names, []() -> QObject * { return new JqtBusReceiver; }); }
+}
 #endif
 ")
 
