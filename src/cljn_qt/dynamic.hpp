@@ -36,6 +36,9 @@ namespace jqt_dynamic
     std::size_t inherited_methods{}, inherited_props{};
     std::vector<method_def> methods; // indexed by local method index
     std::vector<property_def> props; // indexed by local property index
+    definition() = default;
+    definition(definition const &) = delete; // owns meta
+    definition &operator=(definition const &) = delete;
     ~definition() { free(meta); } // toMetaObject allocates one malloc block
   };
   inline std::unordered_map<std::string, std::unique_ptr<QMetaObjectBuilder>> building;
