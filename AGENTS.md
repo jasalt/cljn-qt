@@ -1,4 +1,4 @@
-Use `nix develop`. It builds upstream ClojureNative, pinned in `flake.lock`; `../clojurenative` is a source checkout for reference.
+Use `nix develop`. It builds upstream ClojureNative, pinned in `flake.lock`; `../clojurenative` is a source checkout for reference. Do not add devenv.
 
 - "jank" was renamed ClojureNative 2026-12-11, see https://jank-lang.org/blog/2026-12-11-clojurenative/ if there's issues.
 
@@ -6,7 +6,7 @@ Use `nix develop`. It builds upstream ClojureNative, pinned in `flake.lock`; `..
 
 Do not refer anything "hand-written" or other way in which can be mixed up as content being human-made so that distinction of LLM generated content stays clear. Do not use "We" or other anthropomorphisms, prefer e.g. "Clankers" and preferably singular form when there's no reason.
 
-Never report anything upstream (no issues, PRs or comments on ClojureNative or other external projects). Bugs found go only as local drafts in `docs/clojurenative-issues.md`.
+Never report anything upstream (no issues, PRs or comments on ClojureNative or other external projects). Bugs found go only as local drafts in `docs/upstream-issues/<date>-<slug>/` with reproducible examples, as in [../AGENTS.md](../AGENTS.md). Earlier drafts are in `docs/clojurenative-issues.md`; check them for duplicates, but don't add new ones there.
 
 GitHub issues of this repository are sunset (archived in `docs/github-issues/`). Track tasks only in beads (`bd`); don't open or comment on GitHub issues.
 
@@ -16,12 +16,37 @@ Follow "Native C++ interop" in [../AGENTS.md](../AGENTS.md). Reuse these:
 
 - `jqt::rooted_value`: a ClojureNative value held by Qt
 - `jqt::guard`: wraps every callback invoked by Qt
+- `jqt::caught_error`: an exception kept beyond its catch block
+- `jqt::uncollectable`: a GC root for any other reference kept in memory the GC doesn't scan
 - `jqt::conv::*`: value conversions; don't write new ones inline
+- `jqt::conv::plain_text`: text for an API that ends at a NUL; rejects embedded NULs
+- `cljn-qt.convert/int32`: wrap every caller-supplied argument of `(cpp/cast cpp/int ...)`,
+  which otherwise drops the upper bits
+- `jqt::diagnostic::runtime_exception`: a caught `jank::error_ref` as ex-info, keeping its details
 - `jqt::id_of` / `jqt::object`: ids instead of stored QObject pointers
 
-Known gaps, don't copy these patterns: `conv::string` and `conv::to_qstring`
-truncate at an embedded NUL; `conv::enum_value` and `jqt::write_int` don't
-range-check. Remove this note when they are fixed.
+Positive examples and their regression tests:
+
+- `resource.hpp`: shared GC-owned holder, explicit destruction and finalization;
+  tested by `resource_test.jank`, including `with-meta`, forced GC and racing release
+- `convert.hpp`: length-aware strings and checked conversions; tested by `convert_test.jank`
+- `kernel.hpp::int_fits`: checked property narrowing
+- `widget.hpp`: safe base/fallback behaviour for Qt overrides
+- `native.jank`: scoped typed pointers and exception translation
+
+Project-specific rules:
+
+- Follow [the threading contract](docs/qt-api/threads.md). Never block the GUI
+  thread on a worker. Qt thread pools are for pure C++ until ClojureNative
+  execution and GC thread registration have been tested in a throwaway process.
+- Make each native header self-contained: `#pragma once`, direct includes, and
+  `inline` header functions/globals. Run `scripts/check-headers.sh [header.hpp ...]`
+  in `nix develop` after changing one.
+- Avoid `thread_local` in JIT headers; see
+  `../jank-time-tracker/docs/upstream-issues/2026-12-14-jank-inline-thread-local-jit/`.
+- For reflective calls, validate `QMetaType`, use `jqt::type_name(type)`
+  in messages (`type.name()` can be null), and keep correctly typed argument/result storage alive
+  through `invoke`.
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:1105d646 -->
 ## Beads Issue Tracker
