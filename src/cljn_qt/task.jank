@@ -13,7 +13,7 @@
    (an object id) cancels the task when that object is destroyed."
   (:refer-clojure :exclude [run!])
   (:require [cljn-qt.core :as qt])
-  (:include "cljn_qt/kernel.hpp" "QThread"))
+  (:include "cljn_qt/native.hpp" "QThread"))
 
 (defonce ^:private last-id (atom 0))
 (defonce ^:private by-owner (atom {}))  ; owner id -> #{task}
@@ -26,8 +26,8 @@
          [:error (if (ex-message e) e (ex-info (pr-str e) {:thrown e}))])
        (catch cpp/std.exception e
          [:error (ex-info (cpp/.what e) {:kind :exception})])
-       (catch cpp/jank.error_ref _
-         [:error (ex-info "jank runtime error" {:kind :error})])))
+       (catch cpp/jank.error_ref e
+         [:error (cpp/jqt.diagnostic.runtime_exception e {:kind :error})])))
 
 (defn- report!
   "An error no :on-error callback handled. Under {:on-error :quit} this

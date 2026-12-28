@@ -27,7 +27,7 @@
   (:require [cljn-qt.core :as qt]
             [cljn-qt.convert :as c]
             [clojure.string :as str])
-  (:include "cljn_qt/kernel.hpp"))
+  (:include "cljn_qt/native.hpp"))
 
 (def ^:private reserved #{:id :key :layout :on :on-create :quiet :cell :stretch :items :current-value :tab-title :window-type})
 
@@ -433,10 +433,10 @@
          (let [msg (cpp/.what e)]
            (when-not (qt/callback-error! nil "exception" msg phase 0 phase)
              (throw (ex-info msg {:kind :exception})))))
-       (catch cpp/jank.error_ref _
-         (let [msg "ClojureNative runtime error"]
-           (when-not (qt/callback-error! nil "error" msg phase 0 phase)
-             (throw (ex-info (str "cljn-qt: " msg " in " phase) {:kind :error})))))))
+       (catch cpp/jank.error_ref e
+         (let [e (cpp/jqt.diagnostic.runtime_exception e {:kind :error})]
+           (when-not (qt/callback-error! e "error" (ex-message e) phase 0 phase)
+             (throw e))))))
 
 (defn- after-render!
   "Run m's :after-render callback for a committed render. GUI thread."

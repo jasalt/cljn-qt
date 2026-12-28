@@ -5,6 +5,9 @@
             [cljn-qt.task :as task])
   (:include "cljn_qt/kernel.hpp" "cstdlib" "QThread"))
 
+; A native jank::error, which a Clojure throw can't produce.
+(cpp/raw "namespace jqt_task_test { inline void runtime_error() { throw jank::error::internal_failure(\"native detail\"); } }")
+
 (defonce failures (atom []))
 
 (defn- check [label ok]
@@ -56,13 +59,16 @@
         reporter @qt/on-error]
     (task/start! (fn [_] (throw (ex-info "own handler" {:x 1})))
                  {:on-error (fn [e] (swap! seen assoc :own [(ex-message e) (ex-data e)]))})
+    (task/start! (fn [_] (cpp/jqt_task_test.runtime_error))
+                 {:on-error (fn [e] (swap! seen assoc :native (ex-message e)))})
     (reset! qt/on-error (fn [e ctx] (swap! reported conj [(ex-message e) (:phase ctx) (:phase (ex-data e))])))
     (task/start! (fn [_] (throw (ex-info "unhandled" {}))) {})
     (task/start! (fn [_] 1) {:on-done (fn [_] (throw (ex-info "callback" {})))})
-    (wait-until "errors" 5000 #(and (:own @seen) (= 2 (count @reported)))
+    (wait-until "errors" 5000 #(and (:own @seen) (:native @seen) (= 2 (count @reported)))
       (fn []
         (reset! qt/on-error reporter)
         (check "own on-error" (= ["own handler" {:x 1}] (:own @seen)))
+        (check "runtime error keeps its message" (re-find #"native detail" (str (:native @seen))))
         (check "unhandled error goes to qt/on-error with :phase :task"
                (some #(= ["unhandled" :task :task] %) @reported))
         (check "callback error reported" (some #(= "callback" (first %)) @reported))

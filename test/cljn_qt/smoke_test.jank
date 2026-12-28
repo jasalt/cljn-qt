@@ -1,6 +1,7 @@
 (ns cljn-qt.smoke-test
   (:refer-clojure :exclude [run!])
-  (:require [cljn-qt.core :as qt]
+  (:require [clojure.string :as str]
+            [cljn-qt.core :as qt]
             [cljn-qt.counter :as counter]
             [cljn-qt.test :as t])
   (:include "cljn_qt/kernel.hpp" "cstdlib"))
@@ -256,6 +257,12 @@
                 (check "error context" [button :clicked :handler]
                        ((juxt :id :signal :phase) (second (first @errors))))
                 (reset! errors [])
+                (qt/on! button :clicked (fn [] (cpp/jqt_test.reporter_error)))
+                (t/click! button)
+                (check "runtime error in a handler keeps its message" true
+                       (str/includes? (str (ffirst @errors)) "bad runtime reporter"))
+                (qt/on! button :clicked (fn [] (throw (ex-info "boom" {}))))
+                (reset! errors [])
                 (let [seen (atom [])]
                   (qt/on! button :clicked :later (fn [] (swap! seen conj :later)))
                   (t/click! button)
@@ -302,6 +309,7 @@
            #(let [r (:r @state)]
               (future (dotimes [i 100] (qt/set! r :value i) (qt/get r :value))
                       (swap! state assoc :dead-msg (ex-message (thrown (fn [] (qt/get 999999 :text)))))
+                      (swap! state assoc :runtime-error (thrown (fn [] (qt/gui (fn [] (cpp/jqt_test.reporter_error))))))
                       (qt/assoc-state! r :from-worker true)
                       (swap! state assoc :worker-state (qt/state r :from-worker))
                       (swap! state assoc :cross (qt/get r :value))))
@@ -317,6 +325,10 @@
            #(if-let [value (:cross @state)]
               (do (check "cross-thread calls" 99.0 value)
                   (check "state from worker thread" true (:worker-state @state))
+                  (let [e (:runtime-error @state)]
+                    (check "runtime error from the GUI thread keeps its details" [true :jank-error true]
+                           [(str/includes? (str (ex-message e)) "bad runtime reporter") (:kind (ex-data e))
+                            (some? (get-in (ex-data e) [:cljn-qt.native/debug :runtime-error]))]))
                   (check "C++ error message" "cljn-qt: dead or unknown object id 999999" (:dead-msg @state)))
               :wait)]
           ran)))
