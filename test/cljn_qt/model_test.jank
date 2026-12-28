@@ -89,6 +89,9 @@ inline jqt::object_ref error_message(jank::error_ref e) { return jqt::make_box(e
     (assert (= 2 (count @changes)))
     (model/layout-changed! m #(identity nil))
     (assert (thrown (fn [] (model/insert! m -1 0 #(identity nil)))))
+    ;; Rows beyond int are rejected, not wrapped to row 0.
+    (assert (= :convert (:phase (ex-data (thrown (fn [] (model/changed! m 4294967296 4294967296)))))))
+    (assert (= :convert (:phase (ex-data (thrown (fn [] (model/insert! m 4294967296 4294967296 #(identity nil))))))))
     (assert (thrown (fn [] (model/remove! m 9 9 #(identity nil)))))
     (assert (thrown (fn [] (model/insert! m 9 9 #(identity nil)))))
     (qt/destroy! m)))

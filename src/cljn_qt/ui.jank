@@ -25,6 +25,7 @@
    build is not reactive. mount! keeps a tree in sync with a view function,
    following docs/adr/2026-12-09-declarative-ui-reconciliation.md."
   (:require [cljn-qt.core :as qt]
+            [cljn-qt.convert :as c]
             [clojure.string :as str])
   (:include "cljn_qt/kernel.hpp"))
 
@@ -120,8 +121,8 @@
    area, no layout)."
   ([parent child i] (move-child! parent child i {}))
   ([parent child i opts]
-   (qt/gui #(boolean (cpp/jqt.child_move parent child (cpp/cast cpp/int i)
-                                         (cpp/cast cpp/int (or (:stretch opts) 0)))))))
+   (qt/gui #(boolean (cpp/jqt.child_move parent child (cpp/cast cpp/int (c/int32 i))
+                                         (cpp/cast cpp/int (c/int32 (or (:stretch opts) 0))))))))
 
 (defn remove-child!
   "Take child out of parent's layout or container slot, hide it and delete
@@ -283,10 +284,10 @@
                            ;; is a no-op (false) for other parents.
                            (when (not= (:cell prev) (:cell props))
                              (let [[row col rows cols] (or (:cell props) [0 0])]
-                               (cpp/jqt.grid_add id cid (cpp/cast cpp/int row) (cpp/cast cpp/int col)
-                                                 (cpp/cast cpp/int (or rows 1)) (cpp/cast cpp/int (or cols 1)))))
+                               (cpp/jqt.grid_add id cid (cpp/cast cpp/int (c/int32 row)) (cpp/cast cpp/int (c/int32 col))
+                                                 (cpp/cast cpp/int (c/int32 (or rows 1))) (cpp/cast cpp/int (c/int32 (or cols 1))))))
                            (when (not= (:stretch prev) (:stretch props))
-                             (cpp/jqt.layout_stretch id cid (cpp/cast cpp/int (or (:stretch props) 0))))
+                             (cpp/jqt.layout_stretch id cid (cpp/cast cpp/int (c/int32 (or (:stretch props) 0)))))
                            child)
                          (do (swap! stats update :created inc)
                              (create-tree! node id scroll-content))))
@@ -301,7 +302,7 @@
       (doseq [[i child] (map-indexed vector (filter #(not= -1 (cpp/jqt.child_index id (:id %))) result))
               :let [cid (:id child) props (:props child)]
               :when (and (or (nil? (:cell props)) (cpp/jqt.container id)) (not= i (cpp/jqt.child_index id cid)))]
-        (when (cpp/jqt.child_move id cid (cpp/cast cpp/int i) (cpp/cast cpp/int (or (:stretch props) 0)))
+        (when (cpp/jqt.child_move id cid (cpp/cast cpp/int (c/int32 i)) (cpp/cast cpp/int (c/int32 (or (:stretch props) 0))))
           (swap! stats update :moved inc))))
     result))
 

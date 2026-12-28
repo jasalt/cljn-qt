@@ -116,6 +116,12 @@ inline jank::runtime::object_ref u64(bool max) {
       (doseq [n [-2147483648 2147483647]]
         (qt/set! spin :value n)
         (assert (= n (qt/get spin :value)))))
+    ;; So are integers passed as plain C++ int arguments.
+    (doseq [[label f] {"spacing" #(qt/configure-layout! w [:vbox {:spacing %}])
+                       "margins" #(qt/configure-layout! w [:vbox {:margins %}])
+                       "stretch" #(qt/add! w (qt/Label {}) {:stretch %})
+                       "delay" #(qt/later! % (fn [] (swap! failures inc) (println "convert test failed: wrapped delay ran")))}]
+      (assert (= {:phase :convert :value 4294967296} (ex-data-of #(f 4294967296))) label))
     ;; Strings keep embedded NULs, also inside QVariant values.
     (let [s (str "a" (char 0) "b")
           a (cpp/jqt_convert_test.animation (cpp/cast cpp/qint64 w))]

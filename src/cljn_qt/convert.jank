@@ -32,6 +32,16 @@
   (apply str (map #(if (seq %) (str (upper-char (first %)) (subs % 1)) %)
                   (str/split s #"-"))))
 
+(defn int32
+  "n if it fits a C++ int, else throw ex-info. Wrap the argument of every
+   (cpp/cast cpp/int ...) that comes from a caller: the cast itself drops the
+   upper bits. Reals pass and are truncated by the cast."
+  [n]
+  (if (and (number? n) (<= -2147483648 n 2147483647))
+    n
+    (throw (ex-info (str "cljn-qt: expected a 32-bit integer, got " (pr-str n))
+                    {:phase :convert :value n}))))
+
 (defn qt-name [k]
   (if (keyword? k)
     (let [s (pascal (name k))]

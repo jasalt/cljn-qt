@@ -185,7 +185,7 @@
   [id first last f]
   (range! first last)
   (qt/gui (fn []
-            (cpp/jqt_model.begin_insert id (cpp/cast cpp/int first) (cpp/cast cpp/int last))
+            (cpp/jqt_model.begin_insert id (cpp/cast cpp/int (c/int32 first)) (cpp/cast cpp/int (c/int32 last)))
             (try (f) (finally (cpp/jqt_model.end_insert id)))))
   nil)
 
@@ -194,7 +194,7 @@
   [id first last f]
   (range! first last)
   (qt/gui (fn []
-            (cpp/jqt_model.begin_remove id (cpp/cast cpp/int first) (cpp/cast cpp/int last))
+            (cpp/jqt_model.begin_remove id (cpp/cast cpp/int (c/int32 first)) (cpp/cast cpp/int (c/int32 last)))
             (try (f) (finally (cpp/jqt_model.end_remove id)))))
   nil)
 
@@ -210,8 +210,8 @@
   (when-not (and (integer? to) (<= 0 to))
     (throw (ex-info "cljn-qt: invalid move destination" {:to to})))
   (qt/gui (fn []
-            (if (cpp/jqt_model.begin_move id (cpp/cast cpp/int first) (cpp/cast cpp/int last)
-                                          (cpp/cast cpp/int to))
+            (if (cpp/jqt_model.begin_move id (cpp/cast cpp/int (c/int32 first)) (cpp/cast cpp/int (c/int32 last))
+                                          (cpp/cast cpp/int (c/int32 to)))
               (try (f) (finally (cpp/jqt_model.end_move id)))
               (f))))
   nil)
@@ -222,7 +222,7 @@
   ([id first last] (changed! id first last []))
   ([id first last selected]
    (range! first last)
-   (qt/gui #(cpp/jqt_model.changed id (cpp/cast cpp/int first) (cpp/cast cpp/int last)
+   (qt/gui #(cpp/jqt_model.changed id (cpp/cast cpp/int (c/int32 first)) (cpp/cast cpp/int (c/int32 last))
                                   (mapv role selected)))
    nil))
 
@@ -234,8 +234,8 @@
   ([id [row0 col0] [row1 col1] selected]
    (range! row0 row1)
    (range! col0 col1)
-   (qt/gui #(cpp/jqt_model.changed_cells id (cpp/cast cpp/int row0) (cpp/cast cpp/int col0)
-                                        (cpp/cast cpp/int row1) (cpp/cast cpp/int col1)
+   (qt/gui #(cpp/jqt_model.changed_cells id (cpp/cast cpp/int (c/int32 row0)) (cpp/cast cpp/int (c/int32 col0))
+                                        (cpp/cast cpp/int (c/int32 row1)) (cpp/cast cpp/int (c/int32 col1))
                                         (mapv role selected)))
    nil))
 
@@ -280,7 +280,7 @@
    and scrolls."
   ([view row] (set-current! view row nil))
   ([view row {:keys [quiet]}]
-   (let [set! #(cpp/jqt_model.set_current_index view (cpp/cast cpp/int row))]
+   (let [set! #(cpp/jqt_model.set_current_index view (cpp/cast cpp/int (c/int32 row)))]
      (if quiet (quietly view set!) (qt/gui set!)))
    nil))
 
@@ -300,7 +300,7 @@
      view)))
 
 (defn edit! [view row]
-  (qt/gui #(cpp/jqt_model.edit_index view (cpp/cast cpp/int row)))
+  (qt/gui #(cpp/jqt_model.edit_index view (cpp/cast cpp/int (c/int32 row))))
   nil)
 
 ;; Cell access through a view's model. These work for any model type

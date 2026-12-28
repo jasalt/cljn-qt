@@ -46,7 +46,8 @@
 (defn- stopped-error [] (ex-info "cljn-qt: GUI event loop is stopped" {:started? false}))
 
 (defn- post-job! [delay-ms job]
-  (let [id (swap! last-job inc)]
+  (let [delay-ms (c/int32 delay-ms) ; before the job is queued
+        id (swap! last-job inc)]
     ;; A gui caller can lose a race with the stopping loop: refuse the job
     ;; here, since nothing would run it or wake the caller.
     (when-not (get-in (swap! queue (fn [q] (if (and (:waiter job) (not (:open? q)))
@@ -524,9 +525,9 @@
   ([parent child opts]
    (when (and (contains? opts :tab-title) (not (string? (:tab-title opts))))
      (throw (ex-info "cljn-qt: :tab-title must be a string" {:child child})))
-   (gui #(when-not (cpp/jqt.child_add parent child (cpp/cast cpp/int (or (:stretch opts) 0))
-                                       (cpp/cast cpp/int (or (:row opts) 0))
-                                       (cpp/cast cpp/int (or (:column opts) 0))
+   (gui #(when-not (cpp/jqt.child_add parent child (cpp/cast cpp/int (c/int32 (or (:stretch opts) 0)))
+                                       (cpp/cast cpp/int (c/int32 (or (:row opts) 0)))
+                                       (cpp/cast cpp/int (c/int32 (or (:column opts) 0)))
                                        (or (:tab-title opts) "") (or (::replacing opts) 0))
            (throw (ex-info "cljn-qt: unsupported parent/child or occupied scroll area" {:parent parent :child child}))))
    child))
@@ -554,9 +555,9 @@
                 [l t r b] (cond (nil? margins) [-1 -1 -1 -1]
                                 (integer? margins) [margins margins margins margins]
                                 :else margins)]
-            (cpp/jqt.layout_config id (cpp/cast cpp/int (or spacing -1))
-                                   (cpp/cast cpp/int l) (cpp/cast cpp/int t)
-                                   (cpp/cast cpp/int r) (cpp/cast cpp/int b))))))
+            (cpp/jqt.layout_config id (cpp/cast cpp/int (c/int32 (or spacing -1)))
+                                   (cpp/cast cpp/int (c/int32 l)) (cpp/cast cpp/int (c/int32 t))
+                                   (cpp/cast cpp/int (c/int32 r)) (cpp/cast cpp/int (c/int32 b)))))))
 
 (defn window-type-code
   "Validate a construction-only :window-type and return its native code."
@@ -579,8 +580,8 @@
           (if (and (cpp/jqt.is_widget child) (not (cpp/jqt.is_owned_window child))
                    (cpp/jqt.places_children parent))
             (let [[row col rows cols] (:cell opts)]
-              (when-not (and row (cpp/jqt.grid_add parent child (cpp/cast cpp/int row) (cpp/cast cpp/int col)
-                                                   (cpp/cast cpp/int (or rows 1)) (cpp/cast cpp/int (or cols 1))))
+              (when-not (and row (cpp/jqt.grid_add parent child (cpp/cast cpp/int (c/int32 row)) (cpp/cast cpp/int (c/int32 col))
+                                                   (cpp/cast cpp/int (c/int32 (or rows 1))) (cpp/cast cpp/int (c/int32 (or cols 1)))))
                 (add! parent child opts)))
             (when (not= parent (cpp/jqt.parent child))
               (cpp/jqt.reparent child parent)))))

@@ -58,7 +58,7 @@
   "Qt::Key for a kebab keyword (:return, :page-up, :f1, :a) or an integer."
   [k]
   (cond
-    (integer? k) k
+    (integer? k) (c/int32 k)
     (keyword? k) (or (clojure.core/get @key-codes k)
                      (let [n (cpp/jqt_test.key_code (str (cpp/jqt.conv.pascal_case (name k))))]
                        (when (neg? n)
@@ -104,7 +104,7 @@
   "Drag a slider (any QAbstractSlider) to v: valueChanged arrives while the
    slider is down, then sliderReleased."
   [id v]
-  (native! :drag! id #(cpp/jqt_test.drag id (cpp/cast cpp/int v))))
+  (native! :drag! id #(cpp/jqt_test.drag id (cpp/cast cpp/int (c/int32 v)))))
 
 (defn choose!
   "Pick entry index of a QComboBox, as selecting it in the popup does."
@@ -173,4 +173,4 @@
     (let [image (cpp/QImage (cpp/.size w) cpp/QImage.Format_ARGB32)]
       (cpp/.fill image cpp/Qt.transparent)
       (cpp/.render w (cpp/& image))
-      (cpp/jqt.str (cpp/.name (cpp/.pixelColor image (cpp/cast cpp/int x) (cpp/cast cpp/int y)))))))
+      (cpp/jqt.str (cpp/.name (cpp/.pixelColor image (cpp/cast cpp/int (c/int32 x)) (cpp/cast cpp/int (c/int32 y))))))))

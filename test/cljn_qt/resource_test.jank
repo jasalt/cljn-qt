@@ -64,6 +64,8 @@ static_assert(std::is_same_v<decltype(jqt::res::get<QByteArray>(std::declval<jqt
     (check "typed parameter" 4 (cpp/jqt_resource_test.width_of img))
     (check "typed result" "#cc9966" (r/pixel (cpp/jqt_resource_test.inverted img) 0 0))
     (check "pixel bounds" "cljn-qt: pixel outside the image" (thrown-message #(r/pixel img 9 9)))
+    (check "pixel x beyond int" :convert (thrown-phase #(r/pixel img 4294967296 0)))
+    (check "image width beyond int" :convert (thrown-phase #(r/image 4294967297 1)))
     (check "native errors become ex-info" :convert (thrown-phase #(r/pixel img 9 9)))
     (let [path "target/resource-test.png"]
       (check "save" true (r/save-image! img path))

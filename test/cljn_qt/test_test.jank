@@ -38,6 +38,7 @@
     (let [renders (atom 0)]
       (t/keys! edit "ab" #(swap! renders inc))
       (check "keys! calls f after each key" 2 @renders))
+    (check "key! beyond int" true (rejects? #(t/key! edit 4294967296)))
     (check "type! wrong widget" true (rejects? #(t/type! button "x")))
 
     (reset! log [])

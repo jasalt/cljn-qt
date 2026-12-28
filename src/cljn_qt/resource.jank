@@ -5,6 +5,7 @@
    parameters take handles and results become new handles. Handles are
    values, not QObjects: they have no id and need no GUI thread."
   (:refer-clojure :exclude [byte-array bytes])
+  (:require [cljn-qt.convert :as c])
   (:include "cljn_qt/resource.hpp"))
 
 (defn- native
@@ -56,7 +57,7 @@
   "A new ARGB image of width x height, filled with color (default transparent)."
   ([width height] (image width height nil))
   ([width height color]
-   (native #(cpp/jqt.res.image (cpp/cast cpp/int width) (cpp/cast cpp/int height) color))))
+   (native #(cpp/jqt.res.image (cpp/cast cpp/int (c/int32 width)) (cpp/cast cpp/int (c/int32 height)) color))))
 
 (defn load-image
   "Load an image file; throws if it can't be read."
@@ -73,7 +74,7 @@
 (defn pixel
   "The color at x, y as \"#rrggbb\" (or \"#aarrggbb\")."
   [img x y]
-  (native #(cpp/jqt.res.pixel img (cpp/cast cpp/int x) (cpp/cast cpp/int y))))
+  (native #(cpp/jqt.res.pixel img (cpp/cast cpp/int (c/int32 x)) (cpp/cast cpp/int (c/int32 y)))))
 
 (defn live-count
   "Owned values not yet freed, across all handles. For leak checks."
