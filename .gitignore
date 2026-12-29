@@ -13,3 +13,5 @@ examples/7guis/Czaplicki-ControllingTimeAndSpaceFRP.txt
 .beads/proxieddb/
 *.gate.lock*
 /tmp/
+/.jank-repl-history
+/kmet-input-error.log
